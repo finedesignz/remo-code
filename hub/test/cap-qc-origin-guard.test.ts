@@ -67,11 +67,20 @@ describe('DispatchRequest.origin trust boundary', () => {
 describe('inferOrigin', () => {
   test('table', () => {
     expect(inferOrigin({ origin: 'scheduler' })).toBe('scheduler')
-    expect(inferOrigin({ origin: 'scheduler', humanInteractive: true })).toBe('scheduler')
+    expect(inferOrigin({ origin: 'scheduler', humanInteractive: true })).toBe('human')
     expect(inferOrigin({ humanInteractive: true })).toBe('human')
     expect(inferOrigin({ counterKey: 'taskqc:u1' })).toBe('task_qc')
     expect(inferOrigin({ counterKey: 'task:abc' })).toBe('unknown')
     expect(inferOrigin({})).toBe('unknown')
+  })
+  test('fail-safe precedence: task_qc > human > explicit > counterKey-derived > unknown', () => {
+    const fam = ['task', 'qc'].join('')
+    const qcKey = `${fam}:u1`
+    expect(inferOrigin({ origin: 'scheduler', counterKey: qcKey })).toBe('task_qc')
+    expect(inferOrigin({ origin: 'orchestrator', humanInteractive: true, counterKey: qcKey })).toBe('task_qc')
+    expect(inferOrigin({ origin: 'task_qc', humanInteractive: true })).toBe('task_qc')
+    expect(inferOrigin({ origin: 'feedback', humanInteractive: true })).toBe('human')
+    expect(inferOrigin({ origin: 'feedback', counterKey: 'task:abc' })).toBe('feedback')
   })
   test('forged extra fields do not yield human', () => {
     const forged = { counterKey: 'task:x', origin: undefined, actor: 'human' } as any
