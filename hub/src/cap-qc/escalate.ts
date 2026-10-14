@@ -3,7 +3,7 @@
 // every DB-derived value passes safeText and is HTML-escaped.
 import { randomUUID } from 'node:crypto'
 import { escalationThrottleMs, dedupeWindowMs, windowBucket } from './flags.ts'
-import { defaultDb, insertLedger, releaseEscalationSlot, tryEscalationSlot, userEmailAndTz, type Db } from './dal.ts'
+import { defaultDb, insertLedger, releaseEscalationSlot, setLedgerDisposition, tryEscalationSlot, userEmailAndTz, type Db } from './dal.ts'
 import { DISPOSITION_FOR_REASON, type Cap, type CapHitEvent, type EscalationReason } from './types.ts'
 import { safeText } from '../task-qc/types.ts'
 
@@ -70,12 +70,21 @@ export async function escalate(
   deps: EscalateDeps = {},
 ): Promise<void> {
   let slotWon = false
+  let claimedAt: Date | null = null
   const db = deps.db ?? (await defaultDb().catch(() => null))
   try {
     if (!db) throw new Error('db_unavailable')
     const nowMs = (deps.now ?? Date.now)()
+    // 0. a decision that already has a (claimed) ledger row records its FINAL disposition,
+    //    throttled or not: the audit row must not keep saying qc_enqueued after an escalation.
+    if (ctx.ledgerId) {
+      await setLedgerDisposition(db, event.user_id, ctx.ledgerId, DISPOSITION_FOR_REASON[reason]).catch((err: any) =>
+        console.error(`[cap-qc] cap_qc.ledger_disposition_failed: ${err?.message ?? err}`),
+      )
+    }
     // 1. atomic throttle: the losers log and write nothing
-    slotWon = await tryEscalationSlot(db, event.user_id, event.cap, new Date(nowMs), new Date(nowMs - escalationThrottleMs()))
+    claimedAt = new Date(nowMs)
+    slotWon = await tryEscalationSlot(db, event.user_id, event.cap, claimedAt, new Date(nowMs - escalationThrottleMs()))
     if (!slotWon) {
       console.log(`[cap-qc] cap_qc.escalation_throttled cap=${event.cap} reason=${reason}`)
       return
@@ -104,17 +113,17 @@ export async function escalate(
     if (!email) {
       console.warn(`[cap-qc] cap_qc.no_recipient cap=${event.cap}`)
       slotWon = false
-      await releaseEscalationSlot(db, event.user_id, event.cap)
+      await releaseEscalationSlot(db, event.user_id, event.cap, claimedAt)
       return
     }
     const send = deps.send ?? (async (m) => (await import('../lib/email.ts')).sendEmail(m))
     const ok = await send({ to: email, ...buildEscalationEmail(event, reason) })
     if (!ok) {
       slotWon = false
-      await releaseEscalationSlot(db, event.user_id, event.cap)
+      await releaseEscalationSlot(db, event.user_id, event.cap, claimedAt)
     }
   } catch (err: any) {
     console.error(`[cap-qc] cap_qc.escalate_failed: ${err?.message ?? err}`)
-    if (slotWon && db) await releaseEscalationSlot(db, event.user_id, event.cap).catch(() => {})
+    if (slotWon && db && claimedAt) await releaseEscalationSlot(db, event.user_id, event.cap, claimedAt).catch(() => {})
   }
 }
