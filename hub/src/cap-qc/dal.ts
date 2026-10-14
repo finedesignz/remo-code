@@ -55,3 +55,101 @@ export async function topSpendersByTask(db: Db, userId: string, since: Date, lim
     total: Number(r.total),
   }))
 }
+
+// ── claim + budget (AR-2, AR-3) ──────────────────────────────────────────────
+
+export type BeginDb = Db & { begin<T>(fn: (tx: Db) => Promise<T>): Promise<T> }
+
+export async function defaultBeginDb(): Promise<BeginDb> {
+  return (await import('../db/postgres.ts')).sql as unknown as BeginDb
+}
+
+export type ClaimResult =
+  | { kind: 'claimed'; eventId: string }
+  | { kind: 'deduped' }
+  | { kind: 'no_budget'; reason: 'over_cap_qc_daily_runs' }
+
+/**
+ * ONE transaction under a per-user advisory lock: existing claim for the PK => deduped (no
+ * write); rolling-24h claim count >= ceiling => no_budget (ceiling 0 always refuses); else
+ * INSERT ... ON CONFLICT DO NOTHING RETURNING (no row => deduped). Losers write nothing.
+ */
+export async function claimQcRunTx(
+  db: BeginDb,
+  a: { userId: string; cap: string; taskKey: string; bucket: string; ceiling: number; since: Date; eventId: string },
+): Promise<ClaimResult> {
+  return await db.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext(${'capqc:' + a.userId})::bigint)`
+    const existing = await tx`
+      SELECT 1 AS one FROM cap_qc_claims
+       WHERE user_id = ${a.userId} AND cap = ${a.cap} AND task_key = ${a.taskKey} AND window_bucket = ${a.bucket}
+       LIMIT 1`
+    if (existing.length > 0) return { kind: 'deduped' } as const
+    const counted = await tx`
+      SELECT COUNT(*)::int AS n FROM cap_qc_claims WHERE user_id = ${a.userId} AND created_at >= ${a.since}`
+    if (Number(counted[0]?.n ?? 0) >= a.ceiling) return { kind: 'no_budget', reason: 'over_cap_qc_daily_runs' } as const
+    const inserted = await tx`
+      INSERT INTO cap_qc_claims (user_id, cap, task_key, window_bucket, event_id)
+      VALUES (${a.userId}, ${a.cap}, ${a.taskKey}, ${a.bucket}, ${a.eventId})
+      ON CONFLICT DO NOTHING
+      RETURNING event_id`
+    if (inserted.length === 0) return { kind: 'deduped' } as const
+    return { kind: 'claimed', eventId: a.eventId } as const
+  })
+}
+
+// ── ledger (append-only audit; qc_run_id back-fill only) ─────────────────────
+
+export interface LedgerRow {
+  id: string
+  user_id: string
+  cap: string
+  origin: string
+  task_id: string | null
+  session_id: string | null
+  top_spender_task_id: string | null
+  share_pct: number | null
+  window_bucket: string
+  disposition: string
+}
+
+export async function insertLedger(db: Db, r: LedgerRow): Promise<void> {
+  await db`
+    INSERT INTO cap_hit_events (id, user_id, cap, origin, task_id, session_id, top_spender_task_id, share_pct, window_bucket, disposition)
+    VALUES (${r.id}, ${r.user_id}, ${r.cap}, ${r.origin}, ${r.task_id}, ${r.session_id}, ${r.top_spender_task_id}, ${r.share_pct}, ${r.window_bucket}, ${r.disposition})`
+}
+
+export async function setLedgerRun(db: Db, userId: string, id: string, qcRunId: string): Promise<void> {
+  await db`UPDATE cap_hit_events SET qc_run_id = ${qcRunId} WHERE id = ${id} AND user_id = ${userId}`
+}
+
+export async function setLedgerDisposition(db: Db, userId: string, id: string, disposition: string): Promise<void> {
+  await db`UPDATE cap_hit_events SET disposition = ${disposition} WHERE id = ${id} AND user_id = ${userId}`
+}
+
+// ── lookups used by the runner / escalation ──────────────────────────────────
+
+export async function findQcTaskId(db: Db, userId: string): Promise<string | null> {
+  const rows = await db`SELECT id FROM scheduled_tasks WHERE user_id = ${userId} AND task_type = 'task_qc' ORDER BY created_at ASC LIMIT 1`
+  return rows[0]?.id ? String(rows[0].id) : null
+}
+
+export async function userEmailAndTz(db: Db, userId: string): Promise<{ email: string | null; timezone: string }> {
+  const rows = await db`SELECT email, timezone FROM users WHERE id = ${userId} LIMIT 1`
+  return { email: rows[0]?.email ? String(rows[0].email) : null, timezone: rows[0]?.timezone ? String(rows[0].timezone) : 'UTC' }
+}
+
+/** Atomic throttle upsert: true => this caller won the slot and should send. */
+export async function tryEscalationSlot(db: Db, userId: string, cap: string, now: Date, cutoff: Date): Promise<boolean> {
+  const rows = await db`
+    INSERT INTO cap_qc_escalations (user_id, cap, last_sent_at) VALUES (${userId}, ${cap}, ${now})
+    ON CONFLICT (user_id, cap) DO UPDATE SET last_sent_at = ${now}
+      WHERE cap_qc_escalations.last_sent_at < ${cutoff}
+    RETURNING user_id`
+  return rows.length > 0
+}
+
+/** Best-effort: make the slot immediately re-claimable after a failed send. */
+export async function releaseEscalationSlot(db: Db, userId: string, cap: string): Promise<void> {
+  await db`UPDATE cap_qc_escalations SET last_sent_at = to_timestamp(0) WHERE user_id = ${userId} AND cap = ${cap}`
+}

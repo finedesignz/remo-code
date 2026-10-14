@@ -60,3 +60,83 @@ describe('reserveTaskQcSlot / releaseTaskQcSlot', () => {
     expect(state.ledger[0].counter_key).toBe('taskqc:u-other')
   })
 })
+
+// ── Task 6: budget + claim ceiling, spend caps, kill switch, fix allowlist ────
+
+import { claimQcRun, killSwitchHalted, spendCapExceeded } from '../src/cap-qc/budget.ts'
+import { createCapQcFakeSql } from './fixtures/cap-qc-fake-sql.ts'
+import { SAFE_FIXES, applyFix } from '../src/task-qc/safe-fixes.ts'
+
+const NOW = 1_800_000_000_000
+const BUDGET_ENV = ['REMO_CAP_QC_DAILY_RUNS', 'REMO_CAP_QC_DEDUPE_WINDOW_MS']
+
+describe('daily ceiling (AR-3)', () => {
+  let cq = createCapQcFakeSql()
+  beforeEach(() => {
+    for (const k of BUDGET_ENV) delete process.env[k]
+    cq = createCapQcFakeSql()
+    cq.state.now = NOW
+  })
+  const claim = (taskKey: string, now = NOW) => claimQcRun({ userId: USER, cap: 'session_inject_rate', taskKey, now }, cq.sql)
+
+  test('default 3: the 4th distinct-cause claim within 24h is refused', async () => {
+    for (const t of ['a', 'b', 'c']) expect((await claim(t)).kind).toBe('claimed')
+    expect(await claim('d')).toEqual({ kind: 'no_budget', reason: 'over_cap_qc_daily_runs' })
+    expect(cq.state.claims).toHaveLength(3)
+  })
+
+  test('claims older than 24h do not count', async () => {
+    process.env.REMO_CAP_QC_DAILY_RUNS = '1'
+    expect((await claim('a')).kind).toBe('claimed')
+    cq.state.now = NOW + 25 * 3_600_000
+    expect((await claim('b', NOW + 25 * 3_600_000)).kind).toBe('claimed')
+  })
+
+  test.each(['abc', '0', '-1', 'Infinity', '2.5'])('DAILY_RUNS=%s fails CLOSED: the first claim is refused', async (v) => {
+    process.env.REMO_CAP_QC_DAILY_RUNS = v
+    expect(await claim('a')).toEqual({ kind: 'no_budget', reason: 'over_cap_qc_daily_runs' })
+    expect(cq.state.claims).toHaveLength(0)
+  })
+})
+
+describe('spend caps and kill switch fail closed', () => {
+  test('token cap over => exceeded; cost cap over => exceeded; both under => not exceeded', async () => {
+    const base = { timezone: async () => 'UTC' }
+    expect(await spendCapExceeded(USER, { ...base, tokenOver: async () => true, costOver: async () => false })).toBe(true)
+    expect(await spendCapExceeded(USER, { ...base, tokenOver: async () => false, costOver: async () => true })).toBe(true)
+    expect(await spendCapExceeded(USER, { ...base, tokenOver: async () => false, costOver: async () => false })).toBe(false)
+  })
+
+  test('a probe error reads as exceeded', async () => {
+    const boom = async (): Promise<boolean> => {
+      throw new Error('db down')
+    }
+    expect(await spendCapExceeded(USER, { timezone: async () => 'UTC', tokenOver: boom, costOver: async () => false })).toBe(true)
+    expect(await spendCapExceeded(USER, { timezone: boom as any })).toBe(true)
+  })
+
+  test('kill switch engaged => halted; clear => not; error => halted', async () => {
+    expect(await killSwitchHalted(USER, { halt: async () => ({ ok: false }) })).toBe(true)
+    expect(await killSwitchHalted(USER, { halt: async () => ({ ok: true }) })).toBe(false)
+    expect(
+      await killSwitchHalted(USER, {
+        halt: async () => {
+          throw new Error('x')
+        },
+      }),
+    ).toBe(true)
+  })
+})
+
+describe('no cap-raising fix exists (AR-3)', () => {
+  test('SAFE_FIXES is exactly the three Phase-8 kinds', () => {
+    expect([...SAFE_FIXES].sort()).toEqual(['backfill_payload_from_sibling', 'normalize_timezone', 'rebind_dead_session'])
+  })
+
+  test.each(['raise_cap', 'set_env'])('applyFix rejects %s with unlisted_fix_kind before touching the db', async (kind) => {
+    let touched = false
+    const db: any = new Proxy(() => (touched = true), { get: () => () => (touched = true) })
+    await expect(applyFix(db, { kind } as any, {} as any)).rejects.toMatchObject({ code: 'unlisted_fix_kind' })
+    expect(touched).toBe(false)
+  })
+})
