@@ -203,6 +203,7 @@ async function dispatchFeedbackLegacy(
     token: sub.submissionId,
     prompt,
     images,
+    origin: 'feedback',
   }
   const outcome = await dispatch(req, deps)
 

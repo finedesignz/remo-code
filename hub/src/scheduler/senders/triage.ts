@@ -179,6 +179,7 @@ export async function sendTriage(
     token: ctx.runId,
     prompt,
     counterKey: `triage:${payload.application_uuid}`,
+    origin: 'scheduler',
   }
   const outcome = await dispatch(req, deps)
   if (outcome.kind === 'parked_offline') {
