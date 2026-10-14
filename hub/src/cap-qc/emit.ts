@@ -13,6 +13,35 @@ const STORM_TTL_MS = 30_000
 const STORM_MAX = 1000
 const seen = new Map<string, number>()
 
+// Bounded admission: a cap-hit storm (thousands of distinct keys) must not fan out into thousands
+// of concurrent attribution/DB handlers. Excess events are SHED (counted + logged); the DB claim
+// dedupe stays authoritative, so shedding can only drop a notification opportunity, never double-run.
+const MAX_INFLIGHT = 32
+const MAX_INFLIGHT_PER_USER = 4
+let inflight = 0
+let shed = 0
+const inflightByUser = new Map<string, number>()
+
+function admit(userId: string): boolean {
+  const mine = inflightByUser.get(userId) ?? 0
+  if (inflight >= MAX_INFLIGHT || mine >= MAX_INFLIGHT_PER_USER) return false
+  inflight++
+  inflightByUser.set(userId, mine + 1)
+  return true
+}
+
+function leave(userId: string): void {
+  inflight--
+  const mine = (inflightByUser.get(userId) ?? 1) - 1
+  if (mine <= 0) inflightByUser.delete(userId)
+  else inflightByUser.set(userId, mine)
+}
+
+/** Test seam: number of events shed by bounded admission since the last reset. */
+export function _shedCount(): number {
+  return shed
+}
+
 function stormKey(req: DispatchRequest, cap: string, origin: string): string {
   return [req.userId, cap, origin, req.counterKey ?? req.sessionId].join('|')
 }
@@ -32,12 +61,21 @@ function stormSuppressed(key: string, nowMs: number): boolean {
 /** Test seam: clear the storm guard. */
 export function _resetStormGuard(): void {
   seen.clear()
+  inflight = 0
+  shed = 0
+  inflightByUser.clear()
 }
 
 export async function emitCapHit(req: DispatchRequest, reason: string): Promise<void> {
+  const cap0 = capFromReason(reason)
+  if (!cap0) return
+  if (!admit(req.userId)) {
+    shed++
+    console.warn(`[cap-qc] cap_qc.emit_shed cap=${cap0} shed_total=${shed}`)
+    return
+  }
   try {
-    const cap = capFromReason(reason)
-    if (!cap) return
+    const cap = cap0
     const origin = inferOrigin(req)
     const now = Date.now()
     if (stormSuppressed(stormKey(req, cap, origin), now)) return
@@ -57,5 +95,7 @@ export async function emitCapHit(req: DispatchRequest, reason: string): Promise<
     await handleCapHit(event)
   } catch (err: any) {
     console.error(`[cap-qc] cap_qc.emit_failed: ${err?.message ?? err}`)
+  } finally {
+    leave(req.userId)
   }
 }
