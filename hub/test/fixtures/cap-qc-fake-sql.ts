@@ -9,11 +9,13 @@ export interface FakeState {
   ledger: any[]
   escalations: Map<string, Date>
   statements: string[]
-  tasks: Array<{ id: string; user_id: string; task_type: string }>
+  tasks: Array<{ id: string; user_id: string; task_type: string; enabled?: boolean }>
   users: Array<{ id: string; email: string | null; timezone: string }>
   beginCalls: number
   failOn: RegExp | null
   delivered: string[][]
+  /** task ids with a non-terminal run */
+  openRuns: string[]
   /** clock used for claim created_at */
   now: number
 }
@@ -29,6 +31,7 @@ export function createCapQcFakeSql() {
     beginCalls: 0,
     failOn: null,
     delivered: [],
+    openRuns: [],
     now: Date.now(),
   }
   const text = (s: TemplateStringsArray) => s.join('?').replace(/\s+/g, ' ').trim()
@@ -39,13 +42,17 @@ export function createCapQcFakeSql() {
     await Promise.resolve()
     if (state.failOn && state.failOn.test(t)) throw new Error('fake_sql_failure')
     if (t.startsWith('SELECT pg_advisory_xact_lock')) return []
+    if (t.startsWith('SELECT floor(extract(epoch FROM clock_timestamp())')) {
+      return [{ bucket: String(Math.floor(state.now / Number(v[0]))) }]
+    }
     if (t.startsWith('SELECT 1 AS one FROM cap_qc_claims')) {
       const [u, cap, tk, wb] = v
       return state.claims.some((c) => c.user_id === u && c.cap === cap && c.task_key === tk && c.window_bucket === wb) ? [{ one: 1 }] : []
     }
     if (t.startsWith('SELECT COUNT(*)::int AS n FROM cap_qc_claims')) {
-      const [u, since] = v
-      return [{ n: state.claims.filter((c) => c.user_id === u && c.created_at >= since).length }]
+      const [u] = v // cutoff is the DB clock (state.now) - 24h, never an app-supplied parameter
+      const cutoff = state.now - 86_400_000
+      return [{ n: state.claims.filter((c) => c.user_id === u && c.created_at.getTime() >= cutoff).length }]
     }
     if (t.startsWith('INSERT INTO cap_qc_claims')) {
       const [u, cap, tk, wb, ev] = v
@@ -70,8 +77,8 @@ export function createCapQcFakeSql() {
       if (r) r.disposition = d
       return []
     }
-    if (t.startsWith("SELECT id FROM scheduled_tasks WHERE user_id = ? AND task_type = 'task_qc'")) {
-      const r = state.tasks.find((x) => x.user_id === v[0] && x.task_type === 'task_qc')
+    if (t.startsWith("SELECT id FROM scheduled_tasks WHERE user_id = ? AND task_type = 'task_qc' AND enabled = true")) {
+      const r = state.tasks.find((x) => x.user_id === v[0] && x.task_type === 'task_qc' && x.enabled !== false)
       return r ? [{ id: r.id }] : []
     }
     if (t.startsWith('SELECT email, timezone FROM users')) {
@@ -89,8 +96,13 @@ export function createCapQcFakeSql() {
       return []
     }
     if (t.startsWith('UPDATE cap_qc_escalations SET last_sent_at = to_timestamp(0)')) {
-      state.escalations.set(`${v[0]}|${v[1]}`, new Date(0))
+      const key = `${v[0]}|${v[1]}`
+      const cur = state.escalations.get(key)
+      if (cur !== undefined && cur.getTime() === (v[2] as Date).getTime()) state.escalations.set(key, new Date(0))
       return []
+    }
+    if (t.startsWith('SELECT id FROM scheduled_task_runs WHERE task_id')) {
+      return state.openRuns.includes(String(v[0])) ? [{ id: 'open-run' }] : []
     }
     if (t.startsWith('UPDATE task_qc_findings SET digest_sent_at')) {
       state.delivered.push(v[1])

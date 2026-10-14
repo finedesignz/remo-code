@@ -143,6 +143,7 @@ describe('origin gating and early exits (no run)', () => {
     isTaskQcEnabled: () => true,
     killSwitchHalted: async () => false,
     spendCapExceeded: async () => false,
+    qcPrecheck: async () => 'ok' as const,
   }
   const spies = () => {
     const s = { claim: 0, run: 0 }
@@ -152,7 +153,7 @@ describe('origin gating and early exits (no run)', () => {
         ...passAll,
         claimQcRun: async () => {
           s.claim++
-          return { kind: 'claimed', eventId: 'e1' } as const
+          return { kind: 'claimed', eventId: 'e1', bucket: '1' } as const
         },
         runCapQc: async () => void s.run++,
         recordClaimed: async () => {},
@@ -205,7 +206,7 @@ describe('origin gating and early exits (no run)', () => {
     expect(escalations.map((e) => e.reason)).toEqual(['no_budget'])
     expect(run).toHaveLength(0)
 
-    await handleCapHit(ev({ origin: 'scheduler', candidates: ['t1', 't2'] }), { ...base, claimQcRun: async () => ({ kind: 'claimed', eventId: 'e1' }) })
+    await handleCapHit(ev({ origin: 'scheduler', candidates: ['t1', 't2'] }), { ...base, claimQcRun: async () => ({ kind: 'claimed', eventId: 'e1', bucket: '1' }) })
     expect(run).toHaveLength(1)
     expect(run[0].candidates).toEqual(['t1', 't2'])
     expect(run[0].eventId).toBe('e1')

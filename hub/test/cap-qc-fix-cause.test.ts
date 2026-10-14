@@ -100,6 +100,9 @@ async function drive(autofix: boolean, candidates: string[]): Promise<Harness> {
     },
     {
       db: capFake.sql,
+      isTaskQcEnabled: () => true,
+      killSwitchHalted: async () => false,
+      spendCapExceeded: async () => false,
       claimTaskQcRun: async () => ({ id: 'run-1' }),
       reserveTaskQcSlot: async () => ({ ok: true }),
       releaseTaskQcSlot: async () => {},

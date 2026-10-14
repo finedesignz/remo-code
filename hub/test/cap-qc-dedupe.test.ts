@@ -69,7 +69,8 @@ describe('claimQcRun dedupe', () => {
     process.env.REMO_CAP_QC_DEDUPE_WINDOW_MS = '60000'
     expect((await claim()).kind).toBe('claimed')
     expect((await claim()).kind).toBe('deduped')
-    expect((await claim({ now: NOW + 61_000 })).kind).toBe('claimed')
+    fake.state.now = NOW + 61_000 // the DB clock advances, not the app clock
+    expect((await claim()).kind).toBe('claimed')
   })
 
   test('different users do not dedupe each other', async () => {

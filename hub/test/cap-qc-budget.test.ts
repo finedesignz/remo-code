@@ -77,7 +77,7 @@ describe('daily ceiling (AR-3)', () => {
     cq = createCapQcFakeSql()
     cq.state.now = NOW
   })
-  const claim = (taskKey: string, now = NOW) => claimQcRun({ userId: USER, cap: 'session_inject_rate', taskKey, now }, cq.sql)
+  const claim = (taskKey: string, appNow?: number) => claimQcRun({ userId: USER, cap: 'session_inject_rate', taskKey, ...(appNow ? { now: appNow } : {}) } as any, cq.sql)
 
   test('default 3: the 4th distinct-cause claim within 24h is refused', async () => {
     for (const t of ['a', 'b', 'c']) expect((await claim(t)).kind).toBe('claimed')
@@ -89,7 +89,19 @@ describe('daily ceiling (AR-3)', () => {
     process.env.REMO_CAP_QC_DAILY_RUNS = '1'
     expect((await claim('a')).kind).toBe('claimed')
     cq.state.now = NOW + 25 * 3_600_000
-    expect((await claim('b', NOW + 25 * 3_600_000)).kind).toBe('claimed')
+    expect((await claim('b')).kind).toBe('claimed')
+  })
+
+  test('skew: an app clock +48h ahead still counts fresh claims (budget is on the DB clock)', async () => {
+    process.env.REMO_CAP_QC_DAILY_RUNS = '1'
+    expect((await claim('a')).kind).toBe('claimed')
+    expect(await claim('b', NOW + 48 * 3_600_000)).toEqual({ kind: 'no_budget', reason: 'over_cap_qc_daily_runs' })
+    expect(cq.state.claims).toHaveLength(1)
+  })
+
+  test('the claimed result carries the DB-derived window bucket', async () => {
+    const r = await claim('a')
+    expect(r).toMatchObject({ kind: 'claimed', bucket: String(Math.floor(NOW / 86_400_000)) })
   })
 
   test.each(['abc', '0', '-1', 'Infinity', '2.5'])('DAILY_RUNS=%s fails CLOSED: the first claim is refused', async (v) => {

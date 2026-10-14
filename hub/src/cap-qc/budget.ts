@@ -1,18 +1,15 @@
 // PTYCAP-09 budget + claim (AR-2, AR-3). Every probe FAILS CLOSED: an error reads as
 // "exceeded" / "halted", never as permission to run.
 import { randomUUID } from 'node:crypto'
-import { capQcDailyRuns, dedupeWindowMs, windowBucket } from './flags.ts'
+import { capQcDailyRuns, dedupeWindowMs } from './flags.ts'
 import { claimQcRunTx, defaultBeginDb, defaultDb, userEmailAndTz, type BeginDb, type ClaimResult } from './dal.ts'
-import type { Cap } from './types.ts'
-
-const DAY_MS = 86_400_000
+import type { Cap, CapHitEvent, EscalationReason } from './types.ts'
 
 export interface ClaimArgs {
   userId: string
   cap: Cap
   /** top spender task id, or '' (never null) */
   taskKey: string
-  now: number
 }
 
 export async function claimQcRun(a: ClaimArgs, db?: BeginDb): Promise<ClaimResult> {
@@ -21,9 +18,8 @@ export async function claimQcRun(a: ClaimArgs, db?: BeginDb): Promise<ClaimResul
     userId: a.userId,
     cap: a.cap,
     taskKey: a.taskKey,
-    bucket: windowBucket(a.now, dedupeWindowMs()),
+    windowMs: dedupeWindowMs(),
     ceiling: capQcDailyRuns(),
-    since: new Date(a.now - DAY_MS),
     eventId: randomUUID(),
   })
 }
@@ -61,4 +57,25 @@ export async function killSwitchHalted(userId: string, deps: HaltDeps = {}): Pro
   } catch {
     return true
   }
+}
+
+export interface EligibilityDeps {
+  isTaskQcEnabled?: () => boolean
+  killSwitchHalted?: (userId: string) => Promise<boolean>
+  spendCapExceeded?: (userId: string) => Promise<boolean>
+}
+
+/**
+ * The ordered "may a cap-triggered QC run start/continue" checks: engine flag, kill switch,
+ * spend caps (token + cost; a programmatic_halt cap-hit IS a spend-cap state). Returns the
+ * escalation reason that blocks, or null when eligible. Used before the claim (handle.ts) and
+ * again right before the engine pass (run.ts), so state that flipped in between is honoured.
+ */
+export async function eligibilityBlock(event: CapHitEvent, deps: EligibilityDeps = {}): Promise<EscalationReason | null> {
+  const engineOn = deps.isTaskQcEnabled ?? (await import('../task-qc/flags.ts')).isTaskQcEnabled
+  if (!engineOn()) return 'engine_off'
+  if (await (deps.killSwitchHalted ?? killSwitchHalted)(event.user_id)) return 'kill_switch'
+  if (event.cap === 'programmatic_halt') return 'spend_cap_exceeded'
+  if (await (deps.spendCapExceeded ?? spendCapExceeded)(event.user_id)) return 'spend_cap_exceeded'
+  return null
 }

@@ -65,36 +65,41 @@ export async function defaultBeginDb(): Promise<BeginDb> {
 }
 
 export type ClaimResult =
-  | { kind: 'claimed'; eventId: string }
+  | { kind: 'claimed'; eventId: string; bucket: string }
   | { kind: 'deduped' }
   | { kind: 'no_budget'; reason: 'over_cap_qc_daily_runs' }
 
 /**
- * ONE transaction under a per-user advisory lock: existing claim for the PK => deduped (no
+ * ONE transaction under a per-user advisory lock. The window bucket and the rolling-24h cutoff
+ * are derived from the POSTGRES clock inside the transaction (clock_timestamp(), read after the
+ * lock is held), never from the app clock, so app/DB skew cannot reopen the budget. Existing claim for the PK => deduped (no
  * write); rolling-24h claim count >= ceiling => no_budget (ceiling 0 always refuses); else
  * INSERT ... ON CONFLICT DO NOTHING RETURNING (no row => deduped). Losers write nothing.
  */
 export async function claimQcRunTx(
   db: BeginDb,
-  a: { userId: string; cap: string; taskKey: string; bucket: string; ceiling: number; since: Date; eventId: string },
+  a: { userId: string; cap: string; taskKey: string; windowMs: number; ceiling: number; eventId: string },
 ): Promise<ClaimResult> {
   return await db.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${'capqc:' + a.userId})::bigint)`
+    const clock = await tx`
+      SELECT floor(extract(epoch FROM clock_timestamp()) * 1000 / ${a.windowMs})::bigint::text AS bucket`
+    const bucket = String(clock[0]?.bucket)
     const existing = await tx`
       SELECT 1 AS one FROM cap_qc_claims
-       WHERE user_id = ${a.userId} AND cap = ${a.cap} AND task_key = ${a.taskKey} AND window_bucket = ${a.bucket}
+       WHERE user_id = ${a.userId} AND cap = ${a.cap} AND task_key = ${a.taskKey} AND window_bucket = ${bucket}
        LIMIT 1`
     if (existing.length > 0) return { kind: 'deduped' } as const
     const counted = await tx`
-      SELECT COUNT(*)::int AS n FROM cap_qc_claims WHERE user_id = ${a.userId} AND created_at >= ${a.since}`
+      SELECT COUNT(*)::int AS n FROM cap_qc_claims WHERE user_id = ${a.userId} AND created_at >= clock_timestamp() - interval '24 hours'`
     if (Number(counted[0]?.n ?? 0) >= a.ceiling) return { kind: 'no_budget', reason: 'over_cap_qc_daily_runs' } as const
     const inserted = await tx`
-      INSERT INTO cap_qc_claims (user_id, cap, task_key, window_bucket, event_id)
-      VALUES (${a.userId}, ${a.cap}, ${a.taskKey}, ${a.bucket}, ${a.eventId})
+      INSERT INTO cap_qc_claims (user_id, cap, task_key, window_bucket, event_id, created_at)
+      VALUES (${a.userId}, ${a.cap}, ${a.taskKey}, ${bucket}, ${a.eventId}, clock_timestamp())
       ON CONFLICT DO NOTHING
       RETURNING event_id`
     if (inserted.length === 0) return { kind: 'deduped' } as const
-    return { kind: 'claimed', eventId: a.eventId } as const
+    return { kind: 'claimed', eventId: a.eventId, bucket } as const
   })
 }
 
@@ -130,8 +135,18 @@ export async function setLedgerDisposition(db: Db, userId: string, id: string, d
 // ── lookups used by the runner / escalation ──────────────────────────────────
 
 export async function findQcTaskId(db: Db, userId: string): Promise<string | null> {
-  const rows = await db`SELECT id FROM scheduled_tasks WHERE user_id = ${userId} AND task_type = 'task_qc' ORDER BY created_at ASC LIMIT 1`
+  const rows = await db`SELECT id FROM scheduled_tasks WHERE user_id = ${userId} AND task_type = 'task_qc' AND enabled = true ORDER BY created_at ASC LIMIT 1`
   return rows[0]?.id ? String(rows[0].id) : null
+}
+
+/** true when the QC task still has a non-terminal run (mirrors the claimTaskQcRun open-run probe). */
+export async function hasOpenQcRun(db: Db, taskId: string): Promise<boolean> {
+  const rows = await db`
+    SELECT id FROM scheduled_task_runs
+     WHERE task_id = ${taskId} AND status IN ('running', 'pending', 'in_flight')
+       AND finished_at IS NULL AND completed_at IS NULL
+     LIMIT 1`
+  return rows.length > 0
 }
 
 export async function userEmailAndTz(db: Db, userId: string): Promise<{ email: string | null; timezone: string }> {
@@ -149,7 +164,10 @@ export async function tryEscalationSlot(db: Db, userId: string, cap: string, now
   return rows.length > 0
 }
 
-/** Best-effort: make the slot immediately re-claimable after a failed send. */
-export async function releaseEscalationSlot(db: Db, userId: string, cap: string): Promise<void> {
-  await db`UPDATE cap_qc_escalations SET last_sent_at = to_timestamp(0) WHERE user_id = ${userId} AND cap = ${cap}`
+/**
+ * Best-effort, compare-and-set: make the slot re-claimable after a failed send ONLY if it still
+ * carries the timestamp this caller claimed. A later winner's slot is never released.
+ */
+export async function releaseEscalationSlot(db: Db, userId: string, cap: string, claimedAt: Date): Promise<void> {
+  await db`UPDATE cap_qc_escalations SET last_sent_at = to_timestamp(0) WHERE user_id = ${userId} AND cap = ${cap} AND last_sent_at = ${claimedAt}`
 }
