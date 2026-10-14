@@ -14,6 +14,7 @@ const ALLOWED = new Set([
   'dispatch/pipeline.ts', //      the type declaration
   'dispatch/gates.ts', //         the one reader (dailyCostCapGate)
   'dispatch/pty-preflight.ts', // the one writer (runChain, human actor)
+  'cap-qc/origin.ts', //         PTYCAP-09: read-only (infers origin 'human' for the cap-hit event; never sets it)
 ])
 
 function walk(dir: string): string[] {

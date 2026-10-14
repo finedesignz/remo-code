@@ -223,6 +223,9 @@ Plans:
 fix the CAUSE, and escalates to the human when it cannot.
 **Spec**: `.planning/phases/PTYCAP-09-cap-hit-qc-trigger/09-SPEC.md`
 **Depends on**: Phase 4 **and** Phase 8 (the QC pass IS the Phase-8 engine, re-targeted at one cause).
+**Plans**: 1 plan
+- [x] 09-01-PLAN.md - cap-hit event, handler, bounded runner, dedupe/budget, escalation, guards, e2e, docs
+
 **Success Criteria**:
   1. A `dailyTokenCapGate` / `sessionInjectRateGate` / lifetime-counter block emits ONE typed
      cap-hit event carrying the attributed cause.
@@ -244,7 +247,7 @@ fix the CAUSE, and escalates to the human when it cannot.
 | 6. Hardening + Docs + Release | Not started |
 | 7. Unified Self-Heal Routing | Executed (11/11 plans) - QC BLOCKED (1 open MAJOR), draft PR |
 | 8. Periodic Task QC + Optimization | Executed (10/10 plans) - QC BLOCKED (1 open MAJOR), draft PR |
-| 9. Cap-Hit → QC Trigger | Specced, not started (blocked on Phases 4 + 8) |
+| 9. Cap-Hit → QC Trigger | Executed (1/1 plans) - pending /qc, draft PR |
 
 ## Dependency graph
 
