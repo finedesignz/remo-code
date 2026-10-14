@@ -300,6 +300,15 @@ describe.skipIf(!HAS_TEST_DB)('schema.sql double-apply (boot idempotency)', () =
     // skips; executes only in Woodpecker (postgres:16). See ./task-qc-checks.ts.
     const { runTaskQcSchemaChecks } = await import('./task-qc-checks.ts')
     await runTaskQcSchemaChecks({ sql, applySchema: () => applySchemaStrict(sql) })
+
+    // PTYCAP-09: cap-hit QC tables converge on re-apply, and the claim/throttle/ceiling run on
+    // real postgres:16 (advisory lock + PK). Same convention: zero new tests, runs in Woodpecker.
+    const { runCapQcDbChecks } = await import('./cap-qc-checks.ts')
+    await runCapQcDbChecks({
+      sql,
+      applySchema: () => applySchemaStrict(sql),
+      reopen: () => postgres(process.env.REMO_E2E_DB_URL!, { max: 2, idle_timeout: 5, connect_timeout: 10, connection: { search_path: NS } }),
+    })
   }, 120_000)
 
   // PTYCAP Phase 1, plan 02 (SC-2) — token_usage_runner_type_check is LIVE against
