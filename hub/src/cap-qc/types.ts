@@ -46,3 +46,32 @@ export function capFromReason(reason: string): Cap | null {
   }
   return null
 }
+
+/** Why a cap-hit was escalated instead of (or after) a QC run. Drives disposition + email wording. */
+export type EscalationReason =
+  | 'qc_origin'
+  | 'not_eligible'
+  | 'engine_off'
+  | 'kill_switch'
+  | 'spend_cap_exceeded'
+  | 'no_budget'
+  | 'unattributed'
+  | 'unfixable'
+  | 'no_qc_task'
+  | 'qc_busy'
+  | 'engine_error'
+
+/** Ledger disposition recorded for each escalation reason. */
+export const DISPOSITION_FOR_REASON: Readonly<Record<EscalationReason, Disposition>> = Object.freeze({
+  qc_origin: 'escalated_qc_origin',
+  not_eligible: 'escalated_not_eligible',
+  engine_off: 'escalated_unfixable',
+  kill_switch: 'escalated_kill_switch',
+  spend_cap_exceeded: 'escalated_spend_cap_exceeded',
+  no_budget: 'escalated_no_budget',
+  unattributed: 'escalated_unfixable',
+  unfixable: 'escalated_unfixable',
+  no_qc_task: 'escalated_unfixable',
+  qc_busy: 'escalated_unfixable',
+  engine_error: 'escalated_unfixable',
+})

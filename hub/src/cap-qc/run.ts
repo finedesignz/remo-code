@@ -1,0 +1,132 @@
+// PTYCAP-09 cap-triggered QC runner (D-06). Re-targets the Phase 8 machinery; adds no engine,
+// no fix kind, and never dispatches, injects, launches a session or retries the capped work.
+// Only reachable after handle.ts obtained a `claimed` result (eventId proves the claim).
+import type { BeginDb } from './dal.ts'
+import type { CapHitEvent } from './types.ts'
+import { escalate } from './escalate.ts'
+import type { TaskQcResult } from '../task-qc/types.ts'
+
+export interface RunArgs {
+  event: CapHitEvent
+  /** the ONLY audit scope: never widened */
+  candidates: string[]
+  /** claim event id (ledger row id) */
+  eventId: string
+}
+
+type Claimed = { id: string } | null
+
+export interface RunDeps {
+  db?: BeginDb
+  claimTaskQcRun?: (a: { taskId: string; userId: string; scheduledFor: Date }) => Promise<Claimed>
+  reserveTaskQcSlot?: (userId: string, token: string) => Promise<{ ok: true } | { ok: false; reason: string }>
+  releaseTaskQcSlot?: (userId: string, token: string) => Promise<void>
+  runTaskQcPass?: (a: any) => Promise<TaskQcResult>
+  deliverDigest?: (report: any, user: { email: string }, opts: { sendTimeoutMs?: number }) => Promise<{ delivered: boolean; shown: unknown[] }>
+  finalizeRun?: (id: string, status: 'success' | 'failed' | 'skipped', error: string | null, fields?: Record<string, unknown>) => Promise<void>
+  haltBeforeMachineSend?: (a: { userId: string }) => Promise<{ ok: boolean }>
+  passTimeoutMs?: () => number
+  /** re-enters the handler with an origin:'task_qc' event (AR-1 recursion closure) */
+  handleQcOrigin?: (event: CapHitEvent) => Promise<void>
+}
+
+export async function runCapQc(args: RunArgs, deps: RunDeps = {}): Promise<void> {
+  const { event, candidates, eventId } = args
+  const dal = await import('./dal.ts')
+  const db = deps.db ?? (await dal.defaultBeginDb())
+  const userId = event.user_id
+
+  const taskId = await dal.findQcTaskId(db, userId)
+  if (!taskId) return await escalate(event, 'no_qc_task', { ledgerId: eventId })
+
+  const claimTaskQcRun = deps.claimTaskQcRun ?? (await import('../task-qc/run-claim.ts')).claimTaskQcRun
+  const run = await claimTaskQcRun({ taskId, userId, scheduledFor: new Date() })
+  if (!run) return await escalate(event, 'qc_busy', { ledgerId: eventId })
+  await dal.setLedgerRun(db, userId, eventId, run.id).catch((err: any) =>
+    console.error(`[cap-qc] cap_qc.ledger_run_failed: ${err?.message ?? err}`),
+  )
+
+  const finalize = deps.finalizeRun ?? (await import('../scheduler/dispatcher.ts')).finalizeRun
+  const controls = await import('../dispatch/automation-controls.ts')
+  const reserve = deps.reserveTaskQcSlot ?? controls.reserveTaskQcSlot
+  const release = deps.releaseTaskQcSlot ?? controls.releaseTaskQcSlot
+  const halt = deps.haltBeforeMachineSend ?? controls.haltBeforeMachineSend
+
+  const reserved = await reserve(userId, run.id)
+  if (!reserved.ok) {
+    await finalize(run.id, 'skipped', reserved.reason, { only_if_active: true })
+    // the runner's own refusal is a task_qc-origin cap-hit: it spawns nothing and escalates once
+    const handleQcOrigin = deps.handleQcOrigin ?? (async (e: CapHitEvent) => (await import('./handle.ts')).handleCapHit(e))
+    return await handleQcOrigin({ ...event, origin: 'task_qc', reason: reserved.reason })
+  }
+
+  const passTimeoutMs = (deps.passTimeoutMs ?? (() => 60_000))()
+  const deadline = Date.now() + passTimeoutMs
+  let result: TaskQcResult
+  try {
+    const pass = deps.runTaskQcPass ?? (await import('../task-qc/engine.ts')).runTaskQcPass
+    result = await pass({
+      userId,
+      scope: { taskIds: candidates },
+      origin: 'run_now',
+      deps: { deadline, haltCheck: async () => ({ halted: !(await halt({ userId })).ok }) },
+    })
+  } catch (err: any) {
+    await release(userId, run.id)
+    console.error(`[cap-qc] cap_qc.engine_failed: ${err?.message ?? err}`)
+    await finalize(run.id, 'failed', 'cap_qc_engine_error', { only_if_active: true })
+    return await escalate(event, 'engine_error', { ledgerId: eventId })
+  }
+
+  const report = {
+    findings: [...result.applied.map((a) => a.finding), ...result.proposals],
+    applied: result.applied,
+    truncated: result.truncated,
+  }
+  let delivered = false
+  if (report.findings.length > 0) {
+    const { email } = await dal.userEmailAndTz(db, userId)
+    const left = Math.floor(deadline - Date.now())
+    if (email && left > 0) {
+      const deliver = deps.deliverDigest ?? (await import('../task-qc/digest.ts')).deliverDigest
+      const sent = await deliver(report, { email }, { sendTimeoutMs: left })
+      delivered = sent.delivered
+      if (delivered) {
+        const shown = new Set<unknown>(sent.shown)
+        const ids = (result.recorded ?? []).filter((r) => shown.has(r.finding)).map((r) => r.id)
+        await markDelivered(db, userId, ids, deadline)
+      }
+    } else {
+      console.warn(`[cap-qc] cap_qc.digest_skipped: ${email ? 'deadline' : 'no_recipient'}`)
+    }
+  }
+
+  const snippet = JSON.stringify({
+    applied: result.applied.length,
+    proposals: result.proposals.length,
+    digest_delivered: delivered,
+  })
+  await finalize(run.id, 'success', null, { output_snippet: snippet, only_if_active: true })
+
+  // nothing was fixed: the owner still hears about the cap, once (throttled)
+  if (result.applied.length === 0) await escalate(event, 'unfixable', { ledgerId: eventId })
+}
+
+/** Only a DELIVERED digest marks its rows mailed. Deadline-bounded, scoped to the user, never throws. */
+async function markDelivered(db: BeginDb, userId: string, ids: string[], deadline: number): Promise<void> {
+  if (ids.length === 0) return
+  try {
+    const { boundedBegin, makeDeadlineArmer } = await import('../task-qc/findings.ts')
+    const arm = makeDeadlineArmer(deadline)
+    await boundedBegin(
+      (cb) => db.begin(cb as any) as Promise<void>,
+      arm,
+      async (tx: any) => {
+        await arm(tx)
+        await tx`UPDATE task_qc_findings SET digest_sent_at = now() WHERE user_id = ${userId} AND id = ANY(${ids}::text[])`
+      },
+    )
+  } catch (err: any) {
+    console.error(`[cap-qc] cap_qc.mark_delivered_failed: ${err?.message ?? err}`)
+  }
+}

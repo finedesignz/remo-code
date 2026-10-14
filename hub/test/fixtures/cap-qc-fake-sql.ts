@@ -13,6 +13,7 @@ export interface FakeState {
   users: Array<{ id: string; email: string | null; timezone: string }>
   beginCalls: number
   failOn: RegExp | null
+  delivered: string[][]
   /** clock used for claim created_at */
   now: number
 }
@@ -27,6 +28,7 @@ export function createCapQcFakeSql() {
     users: [],
     beginCalls: 0,
     failOn: null,
+    delivered: [],
     now: Date.now(),
   }
   const text = (s: TemplateStringsArray) => s.join('?').replace(/\s+/g, ' ').trim()
@@ -90,11 +92,16 @@ export function createCapQcFakeSql() {
       state.escalations.set(`${v[0]}|${v[1]}`, new Date(0))
       return []
     }
+    if (t.startsWith('UPDATE task_qc_findings SET digest_sent_at')) {
+      state.delivered.push(v[1])
+      return []
+    }
     throw new Error(`cap-qc fake sql: unrecognised statement: ${t}`)
   }
 
   let chain: Promise<unknown> = Promise.resolve()
   const sql: any = (s: TemplateStringsArray, ...v: any[]) => run(s, v)
+  sql.unsafe = async () => []
   sql.begin = (cb: (tx: any) => Promise<any>) => {
     state.beginCalls++
     const next = chain.then(() => cb(sql))
