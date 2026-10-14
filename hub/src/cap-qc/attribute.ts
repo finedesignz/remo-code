@@ -8,7 +8,7 @@ const QUERY_TIMEOUT_MS = 2000
 export interface AttributionInput {
   userId: string
   sessionId?: string | null
-  counterKey?: string | null
+  budgetKey?: string | null
   now?: Date
 }
 
@@ -34,7 +34,7 @@ export async function attribute(input: AttributionInput, deps: AttributeDeps = {
   const sessionId = input.sessionId ?? null
   try {
     // (a) exact: the dispatcher named the task.
-    const m = typeof input.counterKey === 'string' ? /^task:(.+)$/.exec(input.counterKey) : null
+    const m = typeof input.budgetKey === 'string' ? /^task:(.+)$/.exec(input.budgetKey) : null
     if (m && SAFE_ID.test(m[1]!)) {
       const id = m[1]!
       return { task_id: id, session_id: sessionId, top_spender_task_id: id, share_pct: null, candidates: [id], cause: 'attributed' }

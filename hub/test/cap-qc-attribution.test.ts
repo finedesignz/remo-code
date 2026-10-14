@@ -40,7 +40,7 @@ describe('cap-qc attribute', () => {
 
   test('task:<id> counterKey wins over token share and does no DB read', async () => {
     const { db, calls } = fakeDb([{ task_id: 't9', session_id: 's9', tokens: '900', total: '1000' }])
-    const a = await attribute({ userId: USER, counterKey: 'task:abc-1' }, { db })
+    const a = await attribute({ userId: USER, budgetKey: 'task:abc-1' }, { db })
     expect(a.top_spender_task_id).toBe('abc-1')
     expect(a.task_id).toBe('abc-1')
     expect(a.share_pct).toBeNull()
@@ -50,7 +50,7 @@ describe('cap-qc attribute', () => {
 
   test('unsafe counterKey id falls through to token attribution', async () => {
     const { db } = fakeDb([])
-    const a = await attribute({ userId: USER, counterKey: 'task:x; DROP' }, { db })
+    const a = await attribute({ userId: USER, budgetKey: 'task:x; DROP' }, { db })
     expect(a.cause).toBe('unattributed')
   })
 
