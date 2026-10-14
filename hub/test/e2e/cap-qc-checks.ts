@@ -104,8 +104,7 @@ export async function runCapQcDbChecks(a: CapQcDbChecksArgs): Promise<void> {
     process.env.REMO_CAP_QC_DAILY_RUNS = '10'
     process.env.REMO_CAP_QC_DEDUPE_WINDOW_MS = '3600000'
     const UA = await mkUser(sql, P, 'conc')
-    const now = Date.now()
-    const claimArgs = { userId: UA, cap: 'daily_token' as const, taskKey: `${P}-task`, now }
+    const claimArgs = { userId: UA, cap: 'daily_token' as const, taskKey: `${P}-task` }
     const results = await Promise.all(Array.from({ length: 50 }, () => budget.claimQcRun(claimArgs, sql)))
     expect(results.filter((r) => r.kind === 'claimed').length).toBe(1)
     expect(results.filter((r) => r.kind === 'deduped').length).toBe(49)
@@ -126,7 +125,7 @@ export async function runCapQcDbChecks(a: CapQcDbChecksArgs): Promise<void> {
     const UD = await mkUser(sql, P, 'ceil')
     const kinds: string[] = []
     for (const k of ['k1', 'k2', 'k3', 'k4']) {
-      kinds.push((await budget.claimQcRun({ userId: UD, cap: 'daily_token', taskKey: `${P}-${k}`, now }, sql)).kind)
+      kinds.push((await budget.claimQcRun({ userId: UD, cap: 'daily_token', taskKey: `${P}-${k}` }, sql)).kind)
     }
     expect(kinds).toEqual(['claimed', 'claimed', 'claimed', 'no_budget'])
     expect((await sql`SELECT count(*)::int AS n FROM cap_qc_claims WHERE user_id = ${UD}`)[0].n).toBe(3)

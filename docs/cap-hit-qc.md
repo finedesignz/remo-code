@@ -96,6 +96,16 @@ Plain fixed template, ASCII only, one per (user, cap) per throttle window. Subje
 unattributed), what QC tried, what to do (per-cap remediation), throttle note. Every DB-derived value passes
 `safeText` and is HTML-escaped. Sent through `lib/email.ts` (`from_inbox_id`).
 
+## Deviations from spec
+
+- Unattributed cap-hits (no candidate task) escalate and never run QC: scope may only narrow, so a user-wide audit is not a fallback.
+- The dedupe/budget claim lives in a `cap_qc_claims` table (PK `user_id, cap, task_key, window_bucket`, advisory-locked tx) instead of a partial unique index on the ledger. The window bucket and rolling-24h cutoff come from the Postgres clock inside that transaction, not the app clock.
+- Deduped losers are not written to the `cap_hit_events` ledger; only claimed and escalated decisions have rows.
+- A claimed run that ends unfixable can produce two emails: the Phase 8 digest (if findings exist) and the throttled cap escalation.
+- Direct gate paths outside `dispatch()` (pty-preflight, cloud/send, the Phase-8 sender) emit no `CapHitEvent` in v1. Follow-up.
+- CQ-04 is read conservatively: if the cost or token cap is already exceeded (or the cap-hit is `programmatic_halt`), the hit escalates and no QC run starts. The same check is repeated right before the engine pass.
+- Bounded admission in the emitter (32 in flight globally, 4 per user) sheds excess events with a log line; DB dedupe remains the authority.
+
 ## Runbook
 
 Read the ledger:
