@@ -806,3 +806,28 @@ and never replaces, the daily cost and token caps.
 - **Not a per-proof bound:** the 20M default `REMO_ORCHESTRATOR_DAILY_TOKEN_CAP` is a daily ceiling.
 
 Cap blocks can trigger one bounded QC pass or an owner email (PTYCAP Phase 9): see [cap-hit-qc.md](cap-hit-qc.md).
+
+## PTYCAP Phase 6 - hardening, e2e proof, release (summary of Phases 5-9)
+
+Phases 5-9 in one place; each linked doc is the source of truth.
+
+| Phase | What shipped | Default | Where |
+|---|---|---|---|
+| 5 | Throwaway-repo due-to-PR proof machinery, proof budget (`proofBudgetGate`) | nothing armed | section above, `docs/ptycap-05-proof-runbook.md` |
+| 7 | Unified self-heal seam, one routing decision for every failure source | `REMO_HEAL_UNIFIED` OFF | [self-heal-routing.md](self-heal-routing.md) |
+| 8 | Task QC auditor, report-only by default, counter key `taskqc:<userId>` | `REMO_TASK_QC_ENABLED` OFF | [scheduled-tasks.md](scheduled-tasks.md) |
+| 9 | Cap-hit to bounded QC pass or owner email | `REMO_CAP_QC_ENABLED` OFF | [cap-hit-qc.md](cap-hit-qc.md) |
+
+### Real-Postgres proof (Phase 6)
+
+`hub/test/e2e/pty-gate.e2e.test.ts` drives the REAL `checkPtyTurnPreflight` against real Postgres
+(Woodpecker `postgres:16`, `REMO_E2E_DB_URL`; skips without it): the human chain admits under the
+daily token cap and refuses over it on cache-read alone, and an engaged kill switch never gates a
+human; the automation chain refuses with the flag OFF, refuses with the halt reason while the kill
+switch is engaged (no ledger row written), re-admits after release and counts exactly one inject
+(idempotent per turn token), and fails closed on a missing counter key. The SQL-level proofs for the
+controls, task QC, proof budget and cap-hit QC already ran in `automation-controls-checks.ts`,
+`task-qc-checks.ts`, `proof-checks.ts` and `cap-qc-checks.ts`.
+
+Release: hub/web `0.1.0`; no supervisor code changed in PTYCAP since `supervisor-v0.14.5`, so no
+supervisor release. Every PTYCAP flag ships OFF; flipping any of them in prod is an owner-only cutover.
