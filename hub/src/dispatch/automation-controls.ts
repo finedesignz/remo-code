@@ -485,7 +485,7 @@ export async function reserveTaskQcSlot(userId: string, token: string): Promise<
 
 /** Append-only compensation for reserveTaskQcSlot. Never throws. */
 export async function releaseTaskQcSlot(userId: string, token: string): Promise<void> {
-  return releaseInject({ counterKey: taskQcKey(userId), token })
+  await releaseInject({ counterKey: taskQcKey(userId), token })
 }
 
 /**

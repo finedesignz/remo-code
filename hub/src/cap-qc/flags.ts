@@ -37,7 +37,8 @@ function positiveMs(name: string, dflt: number): number {
   const raw = process.env[name]
   if (raw === undefined || raw.trim() === '') return dflt
   const n = Number(raw.trim())
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : dflt
+  const ms = Math.floor(n)
+  return Number.isFinite(n) && ms > 0 ? ms : dflt
 }
 
 /** Invalid/non-positive => default (never "no dedupe"). */

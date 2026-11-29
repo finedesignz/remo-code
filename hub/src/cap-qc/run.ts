@@ -59,10 +59,26 @@ export async function runCapQc(args: RunArgs, deps: RunDeps = {}): Promise<void>
   // ANY throw releases the lifetime slot (if held), finalizes the run row failed (only_if_active,
   // so a terminal row is never rewritten) and escalates. A pending row would block every later claim.
   let slotHeld = false
+  let reserveAttempted = false
+  let engineDone = false
   let appliedCount = 0
   let delivered = false
+  // ONE deadline bounds the whole run (reserve, eligibility, engine, recipient lookup, cleanup), so a
+  // stalled DB call can never leave the claimed run pending and block every later QC claim.
+  const passTimeoutMs = (deps.passTimeoutMs ?? (() => 60_000))()
+  const deadline = Date.now() + passTimeoutMs
+  const within = <T,>(p: Promise<T>, ms: number): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const t = new Promise<never>((_, rej) => {
+      timer = setTimeout(() => rej(new Error('cap_qc_deadline')), Math.max(1, ms))
+    })
+    return Promise.race([p, t]).finally(() => clearTimeout(timer))
+  }
+  const bound = <T,>(p: Promise<T>): Promise<T> => within(p, deadline - Date.now())
+  const cleanup = <T,>(p: Promise<T>): Promise<T> => within(p, 5_000)
   try {
-    const reserved = await reserve(userId, run.id)
+    reserveAttempted = true
+    const reserved = await bound(reserve(userId, run.id))
     if (!reserved.ok) {
       await finalize(run.id, 'skipped', reserved.reason, { only_if_active: true })
       // the runner's own refusal is a task_qc-origin cap-hit: it spawns nothing and escalates once
@@ -72,7 +88,7 @@ export async function runCapQc(args: RunArgs, deps: RunDeps = {}): Promise<void>
     slotHeld = true
 
     // state may have flipped between the claim and now: revalidate immediately before the engine pass
-    const blocked = await eligibilityBlock(event, deps)
+    const blocked = await bound(eligibilityBlock(event, deps))
     if (blocked) {
       await release(userId, run.id)
       slotHeld = false
@@ -80,8 +96,6 @@ export async function runCapQc(args: RunArgs, deps: RunDeps = {}): Promise<void>
       return await escalate(event, blocked, { ledgerId: eventId }, deps.escalateDeps)
     }
 
-    const passTimeoutMs = (deps.passTimeoutMs ?? (() => 60_000))()
-    const deadline = Date.now() + passTimeoutMs
     const pass = deps.runTaskQcPass ?? (await import('../task-qc/engine.ts')).runTaskQcPass
     const result: TaskQcResult = await pass({
       userId,
@@ -90,6 +104,7 @@ export async function runCapQc(args: RunArgs, deps: RunDeps = {}): Promise<void>
       deps: { deadline, haltCheck: async () => ({ halted: !(await halt({ userId })).ok }) },
     })
 
+    engineDone = true // fixes may be applied: the lifetime slot is spent from here on, never released
     appliedCount = result.applied.length
     const report = {
       findings: [...result.applied.map((a) => a.finding), ...result.proposals],
@@ -97,7 +112,7 @@ export async function runCapQc(args: RunArgs, deps: RunDeps = {}): Promise<void>
       truncated: result.truncated,
     }
     if (report.findings.length > 0) {
-      const { email } = await dal.userEmailAndTz(db, userId)
+      const { email } = await bound(dal.userEmailAndTz(db, userId))
       const left = Math.floor(deadline - Date.now())
       if (email && left > 0) {
         const deliver = deps.deliverDigest ?? (await import('../task-qc/digest.ts')).deliverDigest
@@ -121,8 +136,12 @@ export async function runCapQc(args: RunArgs, deps: RunDeps = {}): Promise<void>
     await finalize(run.id, 'success', null, { output_snippet: snippet, only_if_active: true })
   } catch (err: any) {
     console.error(`[cap-qc] cap_qc.engine_failed: ${err?.message ?? err}`)
-    if (slotHeld) await release(userId, run.id).catch((e: any) => console.error(`[cap-qc] cap_qc.release_failed: ${e?.message ?? e}`))
-    await finalize(run.id, 'failed', 'cap_qc_engine_error', { only_if_active: true }).catch((e: any) =>
+    // a reserve that timed out may still land later, so release whenever it was attempted; release is
+    // keyed by token and idempotent. A completed engine pass keeps its slot (fixes were applied).
+    const reserveUnknown = reserveAttempted && !slotHeld && err?.message === 'cap_qc_deadline'
+    if ((slotHeld || reserveUnknown) && !engineDone)
+      await cleanup(release(userId, run.id)).catch((e: any) => console.error(`[cap-qc] cap_qc.release_failed: ${e?.message ?? e}`))
+    await cleanup(finalize(run.id, 'failed', 'cap_qc_engine_error', { only_if_active: true })).catch((e: any) =>
       console.error(`[cap-qc] cap_qc.finalize_failed: ${e?.message ?? e}`),
     )
     return await escalate(event, 'engine_error', { ledgerId: eventId }, deps.escalateDeps)

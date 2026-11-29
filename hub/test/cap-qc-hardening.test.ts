@@ -64,7 +64,7 @@ function runHarness(over: Record<string, any> = {}) {
 }
 
 describe('1: run.ts guarded region', () => {
-  test('deliverDigest throws => run finalized failed, slot released, next claim succeeds', async () => {
+  test('deliverDigest throws after the engine pass => run finalized failed, slot KEPT (work was applied), next claim succeeds', async () => {
     const { h, deps } = runHarness({
       deliverDigest: async () => {
         throw new Error('smtp down')
@@ -72,9 +72,20 @@ describe('1: run.ts guarded region', () => {
     })
     await runCapQc({ event: ev(), candidates: ['t1'], eventId: 'e1' }, deps)
     expect(h.finalized.map((f) => f.status)).toEqual(['failed'])
-    expect(h.released).toBe(1)
+    expect(h.released).toBe(0)
     expect(h.open).toBe(false)
     expect(await deps.claimTaskQcRun()).not.toBeNull()
+  })
+
+  test('reserve that never settles is bounded by the run deadline: run finalized failed, release attempted', async () => {
+    const { h, deps } = runHarness({
+      passTimeoutMs: () => 20,
+      reserveTaskQcSlot: () => new Promise(() => {}),
+    })
+    await runCapQc({ event: ev(), candidates: ['t1'], eventId: 'e1' }, deps)
+    expect(h.finalized.map((f) => f.status)).toEqual(['failed'])
+    expect(h.released).toBe(1)
+    expect(h.open).toBe(false)
   })
 
   test('reserve itself throwing finalizes the run failed; no slot to release', async () => {
@@ -183,5 +194,25 @@ describe('7: re-entry cap, ledger disposition, compare-and-set release', () => {
     expect(fake.state.escalations.get(`${USER}|daily_token`)!.getTime()).toBe(t2.getTime())
     await releaseEscalationSlot(fake.sql, USER, 'daily_token', t2)
     expect(fake.state.escalations.get(`${USER}|daily_token`)!.getTime()).toBe(0)
+  })
+})
+
+describe('window knobs reject values that floor to zero', () => {
+  test('fractional ms falls back to the default (never a zero window)', async () => {
+    const f = await import('../src/cap-qc/flags.ts')
+    const prev = [process.env[f.DEDUPE_WINDOW_ENV], process.env[f.ESCALATION_THROTTLE_ENV]]
+    try {
+      process.env[f.DEDUPE_WINDOW_ENV] = '0.5'
+      process.env[f.ESCALATION_THROTTLE_ENV] = '0.5'
+      expect(f.dedupeWindowMs()).toBeGreaterThan(0)
+      expect(f.dedupeWindowMs()).toBe(f.dedupeWindowMs())
+      expect(f.escalationThrottleMs()).toBeGreaterThanOrEqual(1)
+      expect(f.dedupeWindowMs()).not.toBe(0)
+    } finally {
+      for (const [k, v] of [[f.DEDUPE_WINDOW_ENV, prev[0]], [f.ESCALATION_THROTTLE_ENV, prev[1]]] as const) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    }
   })
 })
