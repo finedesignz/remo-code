@@ -303,11 +303,7 @@ export async function injectOrchestratorPrompt(
     return { kind: 'failed', reason: `counter_key_unresolved:${err?.message ?? err}` }
   }
 
-<<<<<<< HEAD
-  const req: DispatchRequest = { userId, sessionId, token, prompt, counterKey, ...(input.proofRunId ? { proofRunId: input.proofRunId } : {}) }
-=======
-  const req: DispatchRequest = { userId, sessionId, token, prompt, counterKey, origin: 'orchestrator' }
->>>>>>> 77617538 (feat(ptycap-09): cap-qc types, origin inference, DispatchRequest.origin tagging)
+  const req: DispatchRequest = { userId, sessionId, token, prompt, counterKey, origin: 'orchestrator', ...(input.proofRunId ? { proofRunId: input.proofRunId } : {}) }
   const outcome = await deps.dispatch(req, deployDeps)
   return mapDispatchOutcome(outcome)
 }
@@ -420,11 +416,7 @@ async function maybeAutospawnOffline(
     async markFailed() {},
   }
   const send = buildSend(prompt, token, deps)
-<<<<<<< HEAD
-  const req: DispatchRequest = { userId, sessionId, token, prompt, counterKey, ...(input.proofRunId ? { proofRunId: input.proofRunId } : {}) }
-=======
-  const req: DispatchRequest = { userId, sessionId, token, prompt, counterKey, origin: 'orchestrator' }
->>>>>>> 77617538 (feat(ptycap-09): cap-qc types, origin inference, DispatchRequest.origin tagging)
+  const req: DispatchRequest = { userId, sessionId, token, prompt, counterKey, origin: 'orchestrator', ...(input.proofRunId ? { proofRunId: input.proofRunId } : {}) }
   const deployDeps: PipelineDeps = {
     // PTYCAP-04: same composition as the online path - kill switch first, lifetime
     // counter last, the original four unchanged between.

@@ -51,17 +51,14 @@ export interface DispatchRequest {
    *  populated from client input. dispatch() reserves against it atomically
    *  before the send when present. */
   counterKey?: string
-<<<<<<< HEAD
   /** PTYCAP-05 (QC r1): the proof run this dispatch was built for. Set ONLY by the server-side
    *  orchestrator inject for a claimed proof run - never from client input. The proof gates and
    *  the final pre-send check require an exact match with the ACTIVE run. */
   proofRunId?: string
-=======
   /** PTYCAP-09: server-inferred dispatch source, used ONLY by the cap-hit QC trigger.
    *  Set ONLY by allowlisted server dispatchers (cap-qc-origin-guard.test.ts) - never
    *  populated from client input. Untagged callers resolve to 'unknown' (notify-only). */
   origin?: DispatchOrigin
->>>>>>> 77617538 (feat(ptycap-09): cap-qc types, origin inference, DispatchRequest.origin tagging)
 }
 
 export type DispatchOrigin = 'scheduler' | 'orchestrator' | 'error_capture' | 'feedback' | 'task_qc'
