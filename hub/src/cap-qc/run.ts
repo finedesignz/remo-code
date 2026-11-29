@@ -80,7 +80,7 @@ export async function runCapQc(args: RunArgs, deps: RunDeps = {}): Promise<void>
     reserveAttempted = true
     const reserved = await bound(reserve(userId, run.id))
     if (!reserved.ok) {
-      await finalize(run.id, 'skipped', reserved.reason, { only_if_active: true })
+      await cleanup(finalize(run.id, 'skipped', reserved.reason, { only_if_active: true }))
       // the runner's own refusal is a task_qc-origin cap-hit: it spawns nothing and escalates once
       const handleQcOrigin = deps.handleQcOrigin ?? (async (e: CapHitEvent) => (await import('./handle.ts')).handleCapHit(e))
       return await handleQcOrigin({ ...event, origin: 'task_qc', reason: reserved.reason, cap: capFromReason(reserved.reason) ?? event.cap })
@@ -90,9 +90,9 @@ export async function runCapQc(args: RunArgs, deps: RunDeps = {}): Promise<void>
     // state may have flipped between the claim and now: revalidate immediately before the engine pass
     const blocked = await bound(eligibilityBlock(event, deps))
     if (blocked) {
-      await release(userId, run.id)
+      await cleanup(release(userId, run.id))
       slotHeld = false
-      await finalize(run.id, 'skipped', `cap_qc_${blocked}`, { only_if_active: true })
+      await cleanup(finalize(run.id, 'skipped', `cap_qc_${blocked}`, { only_if_active: true }))
       return await escalate(event, blocked, { ledgerId: eventId }, deps.escalateDeps)
     }
 
@@ -133,7 +133,7 @@ export async function runCapQc(args: RunArgs, deps: RunDeps = {}): Promise<void>
       proposals: result.proposals.length,
       digest_delivered: delivered,
     })
-    await finalize(run.id, 'success', null, { output_snippet: snippet, only_if_active: true })
+    await cleanup(finalize(run.id, 'success', null, { output_snippet: snippet, only_if_active: true }))
   } catch (err: any) {
     console.error(`[cap-qc] cap_qc.engine_failed: ${err?.message ?? err}`)
     // a reserve that timed out may still land later, so release whenever it was attempted; release is
