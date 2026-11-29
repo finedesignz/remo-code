@@ -190,11 +190,13 @@ export async function runCapQcDispatchChecks(a: CapQcDispatchChecksArgs): Promis
 
     const U = await mkUser(sql, P, 'u')
     await sql`UPDATE users SET daily_cost_cap_usd = 100000.0000 WHERE id = ${U}`
+    // both sessions share one repo_key (the Phase 8 sibling-backfill detector only matches same-repo siblings);
+    // the sibling's is_rootless=true exempts it from the (user_id, repo_key) unique index
     const mkSession = async (tag: string): Promise<string> =>
       (
         await sql<{ id: string }[]>`
-          INSERT INTO sessions (user_id, name, project_dir, token_hash, status)
-          VALUES (${U}, ${`${P}-${tag}`}, ${`/tmp/${P}-${tag}`}, ${'th-' + randomUUID()}, 'online') RETURNING id`
+          INSERT INTO sessions (user_id, name, project_dir, token_hash, status, repo_key, is_rootless)
+          VALUES (${U}, ${`${P}-${tag}`}, ${`/tmp/${P}-${tag}`}, ${'th-' + randomUUID()}, 'online', ${`${P}-repo`}, ${tag === 'sibling'}) RETURNING id`
       )[0].id
     const mkTask = async (name: string, sessionId: string, payload: Record<string, unknown>): Promise<string> =>
       (
@@ -202,7 +204,7 @@ export async function runCapQcDispatchChecks(a: CapQcDispatchChecksArgs): Promis
           INSERT INTO scheduled_tasks (user_id, session_id, name, cron_expression, cron_expr, prompt, enabled, task_type,
                                        target_kind, target_id, payload, timezone, schedule_kind, next_fire_at)
           VALUES (${U}, ${sessionId}, ${name}, '0 9 * * *', '0 9 * * *', ${name}, true, 'log_check',
-                  'session', ${sessionId}, ${JSON.stringify(payload)}::jsonb, 'UTC', 'cron', now() + interval '1 hour')
+                  'session', ${sessionId}, ${payload}::jsonb, 'UTC', 'cron', now() + interval '1 hour')
           RETURNING id`
       )[0].id
 
