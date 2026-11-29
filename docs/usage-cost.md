@@ -804,3 +804,5 @@ and never replaces, the daily cost and token caps.
 - **Frozen at arm:** defaults 6 injects, 3,000,000 tokens, 6 h wall; set by
   `REMO_PROOF_MAX_*` or the script flags at arm time only. The hub never re-reads them.
 - **Not a per-proof bound:** the 20M default `REMO_ORCHESTRATOR_DAILY_TOKEN_CAP` is a daily ceiling.
+
+Cap blocks can trigger one bounded QC pass or an owner email (PTYCAP Phase 9): see [cap-hit-qc.md](cap-hit-qc.md).

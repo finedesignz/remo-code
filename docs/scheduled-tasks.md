@@ -1131,6 +1131,8 @@ design: `.planning/phases/PTYCAP-08-task-qc/08-CONTEXT.md` and `GATES/verdict.md
 **Off by default.** With `REMO_TASK_QC_ENABLED` unset the boot seed makes zero database calls, a
 left-behind `task_qc` row is never registered or caught up, and nothing is emailed.
 
+A cap-hit can also trigger one bounded pass of this engine scoped to the cause (PTYCAP Phase 9, flag `REMO_CAP_QC_ENABLED`, default OFF): see [cap-hit-qc.md](cap-hit-qc.md).
+
 ### Audit set and the six detectors
 
 The audit set is the user's non-internal tasks (never `task_qc` rows, never `__internal_*` anchors,

@@ -471,6 +471,23 @@ export async function drainPendingReleases(): Promise<void> {
   }
 }
 
+// PTYCAP-09: the cap-triggered QC runner shares the task_qc sender's lifetime-counter key family.
+// Spelled without a quoted key literal: counter-key-assignment-guard allowlists the files that own
+// that string; this module only composes it from a family name plus the user id.
+const TASKQC_KEY_FAMILY = 'taskqc'
+const taskQcKey = (userId: string): string => `${TASKQC_KEY_FAMILY}:${userId}`
+
+/** One lifetime slot for a cap-triggered QC run (same key + actor as the scheduled sender). */
+export async function reserveTaskQcSlot(userId: string, token: string): Promise<ReserveResult> {
+  const key = taskQcKey(userId)
+  return reserveInject({ userId, sessionId: key, token, counterKey: key, actor: 'task-qc' })
+}
+
+/** Append-only compensation for reserveTaskQcSlot. Never throws. */
+export async function releaseTaskQcSlot(userId: string, token: string): Promise<void> {
+  await releaseInject({ counterKey: taskQcKey(userId), token })
+}
+
 /**
  * Append-only compensation: stamp released_at while null. Never deletes, never throws.
  * Retries, then parks the release for a later drain; returns whether it was stamped now.

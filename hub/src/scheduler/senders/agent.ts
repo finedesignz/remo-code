@@ -426,6 +426,7 @@ export async function sendAgentTask(task: ScheduledTask, ctx: RunCtxLike): Promi
     token: ctx.runId,
     prompt: sentContent,
     counterKey: `task:${task.id}`,
+    origin: 'scheduler',
   }
   const outcome = await dispatch(req, deps)
 

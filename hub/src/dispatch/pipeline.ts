@@ -32,6 +32,7 @@
  */
 import { getGraceBuffer } from './grace.ts'
 import { SessionQueue } from './session-queue.ts'
+import { isCapQcEnabled } from '../cap-qc/flags.ts'
 
 export interface DispatchRequest {
   userId: string
@@ -54,7 +55,13 @@ export interface DispatchRequest {
    *  orchestrator inject for a claimed proof run - never from client input. The proof gates and
    *  the final pre-send check require an exact match with the ACTIVE run. */
   proofRunId?: string
+  /** PTYCAP-09: server-inferred dispatch source, used ONLY by the cap-hit QC trigger.
+   *  Set ONLY by allowlisted server dispatchers (cap-qc-origin-guard.test.ts) - never
+   *  populated from client input. Untagged callers resolve to 'unknown' (notify-only). */
+  origin?: DispatchOrigin
 }
+
+export type DispatchOrigin = 'scheduler' | 'orchestrator' | 'error_capture' | 'feedback' | 'task_qc'
 
 /** Pluggable pre-send gates, evaluated in order. First block wins. */
 export interface DispatchGate {
@@ -266,6 +273,21 @@ export function _reset(): void {
 // ── core ────────────────────────────────────────────────────────────────────
 
 /**
+ * PTYCAP-09 cap-hit observer. Called at the two cap-bearing skip exits only. Flag OFF (the
+ * default) is one synchronous env read and a return: no import, no handler, no timing change.
+ * Flag ON it hands the skip to the cap-qc emitter fire-and-forget, so a slow or failing
+ * handler can never un-block a gate or alter the outcome the caller sees.
+ */
+function observeCapSkip(req: DispatchRequest, reason: string): void {
+  try {
+    if (!isCapQcEnabled()) return
+    void import('../cap-qc/emit.ts').then((m) => m.emitCapHit(req, reason)).catch(() => {})
+  } catch {
+    /* never let observation affect dispatch */
+  }
+}
+
+/**
  * Run the gate list in order. First block wins. Returns the blocking reason or
  * null when every gate passes.
  */
@@ -293,6 +315,7 @@ export async function dispatch(req: DispatchRequest, deps: PipelineDeps): Promis
         console.error(`[dispatch] markSkipped failed token=${req.token}: ${err?.message ?? err}`)
       }
     }
+    observeCapSkip(req, blocked)
     return { kind: 'skipped', reason: blocked }
   }
 
@@ -411,6 +434,7 @@ export async function dispatch(req: DispatchRequest, deps: PipelineDeps): Promis
           console.error(`[dispatch] markSkipped failed token=${req.token}: ${err?.message ?? err}`)
         }
       }
+      observeCapSkip(req, refusal)
       return { kind: 'skipped', reason: refusal }
     }
   }

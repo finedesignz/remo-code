@@ -278,7 +278,7 @@ async function dispatchPendingErrorLegacy(errorId: string): Promise<DispatchOutc
     },
   }
 
-  const req: DispatchRequest = { userId, sessionId, token: errorId, prompt: content }
+  const req: DispatchRequest = { userId, sessionId, token: errorId, prompt: content, origin: 'error_capture' }
   const outcome = await dispatch(req, deps)
 
   switch (outcome.kind) {

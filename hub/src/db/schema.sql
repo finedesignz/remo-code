@@ -2052,3 +2052,40 @@ CREATE TABLE IF NOT EXISTS corch_quota_accounts (
   blocked_at    TIMESTAMPTZ NULL,
   PRIMARY KEY (user_id, account_id)
 );
+
+-- PTYCAP-09: cap-hit -> QC trigger. Additive, idempotent; flag REMO_CAP_QC_ENABLED default OFF.
+-- cap_hit_events is the append-only audit ledger (no unique index: the dedupe claim lives in
+-- cap_qc_claims so a later disposition write can never release a claim).
+CREATE TABLE IF NOT EXISTS cap_hit_events (
+  id            TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  user_id       UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  cap           TEXT NOT NULL,
+  origin        TEXT NOT NULL,
+  task_id       TEXT,
+  session_id    TEXT,
+  top_spender_task_id TEXT,
+  share_pct     NUMERIC,
+  window_bucket TEXT NOT NULL,
+  disposition   TEXT NOT NULL,
+  qc_run_id     TEXT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_cap_hit_user ON cap_hit_events(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS cap_qc_claims (
+  user_id       UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  cap           TEXT NOT NULL,
+  task_key      TEXT NOT NULL DEFAULT '',
+  window_bucket TEXT NOT NULL,
+  event_id      TEXT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, cap, task_key, window_bucket)
+);
+CREATE INDEX IF NOT EXISTS idx_cap_qc_claims_user_created ON cap_qc_claims(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS cap_qc_escalations (
+  user_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  cap          TEXT NOT NULL,
+  last_sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, cap)
+);
