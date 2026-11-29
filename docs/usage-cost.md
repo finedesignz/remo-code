@@ -829,5 +829,7 @@ switch is engaged (no ledger row written), re-admits after release and counts ex
 controls, task QC, proof budget and cap-hit QC already ran in `automation-controls-checks.ts`,
 `task-qc-checks.ts`, `proof-checks.ts` and `cap-qc-checks.ts`.
 
-Release: hub/web `0.1.0`; no supervisor code changed in PTYCAP since `supervisor-v0.14.5`, so no
-supervisor release. Every PTYCAP flag ships OFF; flipping any of them in prod is an owner-only cutover.
+Release: hub/web `0.1.0`. The supervisor half is a PENDING release: PTYCAP-01, -04 and -05 changed
+`supervisor/` after the last tag `supervisor-v0.14.5`, and `tauri.conf.json` is already at `0.15.1`
+(the corrected PTY usage emitter). It reaches installed hosts only when a signed `supervisor-v0.15.1`
+tag is cut. Every PTYCAP flag ships OFF; flipping any of them in prod is an owner-only cutover.
