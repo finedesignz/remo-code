@@ -32,10 +32,10 @@
 - [x] **Phase 2: PTY Pre-Flight Gate** — a programmatic turn cannot be written to the PTY without passing the full gate chain.
 - [x] **Phase 3: Governed-Automation Guard** — `humanOnlyPtyGate` → `governedAutomationPtyGate`, new flag, default OFF.
 - [x] **Phase 4: Lifetime Inject Counter + Kill Switch** — rate ceilings don't stop a slow grind; add a lifetime per-task counter and a real kill switch.
-- [ ] **Phase 5: Throwaway-Repo Due→PR Proof** — prove the thing actually works, once, on a repo nobody cares about.
+- [x] **Phase 5: Throwaway-Repo Due→PR Proof** (code merged; live proof SC-2/SC-3 owner-gated, see delivery notes) — prove the thing actually works, once, on a repo nobody cares about.
 - [ ] **Phase 6: Hardening + Docs + Release** — real-Postgres e2e, docs, version bump, ship, smoke-verify.
-- [ ] **Phase 7: Unified Self-Heal Routing** — ONE heal pipeline fed by EVERY failure source; live-session-first routing; fail fast as `no_routable_session` instead of hanging 6h.
-- [ ] **Phase 8: Periodic Task QC + Optimization** — a bounded meta-task auditing every `scheduled_tasks` row; allowlisted auto-fixes only; everything else is an emailed proposal.
+- [x] **Phase 7: Unified Self-Heal Routing** — ONE heal pipeline fed by EVERY failure source; live-session-first routing; fail fast as `no_routable_session` instead of hanging 6h.
+- [x] **Phase 8: Periodic Task QC + Optimization** — a bounded meta-task auditing every `scheduled_tasks` row; allowlisted auto-fixes only; everything else is an emailed proposal.
 - [ ] **Phase 9: Cap-Hit → QC Trigger** — a cap-hit fires ONE bounded, non-recursive QC pass that fixes the cause or escalates to the human.
 
 > **Phases 7–9 are specified now, BUILT LATER.** They are written during PTYCAP so the design exists
@@ -143,7 +143,7 @@ Plans:
 - [x] 05-08-PLAN.md -- flag-OFF differential matrix, real-Postgres proof helper (CI only), baseline (wave 4)
 - [x] 05-09-PLAN.md -- owner runbook (permissions, repo + ruleset, ordered rollback), CLAUDE.md/docs, runbook pin test (wave 4)
 
-**Delivery notes (Phase 5)**: the machinery is built and tested against a fake GitHub client and, in CI, against real Postgres; nothing was armed and no flag, GitHub or prod system was touched. The live run is OWNER-GATED (`docs/ptycap-05-proof-runbook.md`); Phase 5 stays unchecked until SC-3 closes live, so SC-2/SC-3 are "armed-ready, live proof pending owner GO", never PASS. Deferred: the automation `term.input` PTY producer (D-01, drives the stream-json macro path instead). Recorded dependency: arming refuses `proof_protection_unverifiable` (`bypass_actors_not_visible`) unless the GitHub App token can see ruleset bypass actors (GitHub shows them only to a caller with write access); that is an owner decision about the App's permission level, with no override path.
+**Delivery notes (Phase 5)**: the machinery is built and tested against a fake GitHub client and, in CI, against real Postgres; nothing was armed and no flag, GitHub or prod system was touched. The live run is OWNER-GATED (`docs/ptycap-05-proof-runbook.md`); Phase 5 is checked for the merged code only (2026-11-29); SC-3 live proof is still pending, so SC-2/SC-3 are "armed-ready, live proof pending owner GO", never PASS. Deferred: the automation `term.input` PTY producer (D-01, drives the stream-json macro path instead). Recorded dependency: arming refuses `proof_protection_unverifiable` (`bypass_actors_not_visible`) unless the GitHub App token can see ruleset bypass actors (GitHub shows them only to a caller with write access); that is an owner decision about the App's permission level, with no override path.
 
 ### Phase 6: Hardening + Docs + Release
 
@@ -176,17 +176,17 @@ is armed) **and PR #346** (which owns `triage.ts`, `gates.ts`, `supervisor-dal.t
   5. Flag-gated; default OFF is a true no-op reproducing today's behaviour exactly.
 **Plans:** 11 plans (validation map: `.planning/phases/PTYCAP-07-self-heal-routing/07-VALIDATION.md`)
 Plans:
-- [ ] 07-01-PLAN.md - heal types, flag/knob config, canonical repo ident, shared counter-key builder (wave 1)
-- [ ] 07-02-PLAN.md - heal_events ledger DDL + atomic-claim DAL + durable internal-task marker (wave 1)
-- [ ] 07-03-PLAN.md - flag-OFF characterization traces recorded on unmodified code (wave 1)
-- [ ] 07-04-PLAN.md - governed launch adapter, shared liveness, launch-primitive run-leak fix (wave 1)
-- [ ] 07-05-PLAN.md - target resolution + routeHeal live path (tracer) + guards and terminal wrapper (wave 2)
-- [ ] 07-06-PLAN.md - single-attempt notification, governed autospawn branch, spawn deadline, boot sweep (wave 3)
-- [ ] 07-07-PLAN.md - per-source sinks (coolify, scheduled-task, error-capture, feedback) (wave 3)
-- [ ] 07-08-PLAN.md - Coolify + scheduled-task failure sources, incident V1/V2 at source level (wave 4)
-- [ ] 07-09-PLAN.md - error-capture + feedback sources (wave 4)
-- [ ] 07-10-PLAN.md - single-seam guard, extended guards, final flag-OFF proof, incident e2e on Postgres (wave 5)
-- [ ] 07-11-PLAN.md - docs, CLAUDE.md env/map/invariant, docs:sync check, baseline re-measure (wave 6)
+- [x] 07-01-PLAN.md - heal types, flag/knob config, canonical repo ident, shared counter-key builder (wave 1)
+- [x] 07-02-PLAN.md - heal_events ledger DDL + atomic-claim DAL + durable internal-task marker (wave 1)
+- [x] 07-03-PLAN.md - flag-OFF characterization traces recorded on unmodified code (wave 1)
+- [x] 07-04-PLAN.md - governed launch adapter, shared liveness, launch-primitive run-leak fix (wave 1)
+- [x] 07-05-PLAN.md - target resolution + routeHeal live path (tracer) + guards and terminal wrapper (wave 2)
+- [x] 07-06-PLAN.md - single-attempt notification, governed autospawn branch, spawn deadline, boot sweep (wave 3)
+- [x] 07-07-PLAN.md - per-source sinks (coolify, scheduled-task, error-capture, feedback) (wave 3)
+- [x] 07-08-PLAN.md - Coolify + scheduled-task failure sources, incident V1/V2 at source level (wave 4)
+- [x] 07-09-PLAN.md - error-capture + feedback sources (wave 4)
+- [x] 07-10-PLAN.md - single-seam guard, extended guards, final flag-OFF proof, incident e2e on Postgres (wave 5)
+- [x] 07-11-PLAN.md - docs, CLAUDE.md env/map/invariant, docs:sync check, baseline re-measure (wave 6)
 
 ### Phase 8: Periodic Task QC + Optimization
 **Goal**: A recurring, bounded meta-task audits every `scheduled_tasks` row for failing / silently
