@@ -291,7 +291,7 @@ for (const flag of FLAG_VALUES) {
       expect(req.token).toBe('err-1')
       expect(typeof req.prompt).toBe('string')
       expect('counterKey' in req).toBe(false)
-      expect(Object.keys(req).sort()).toEqual(['prompt', 'sessionId', 'token', 'userId'])
+      expect(Object.keys(req).sort()).toEqual(['origin', 'prompt', 'sessionId', 'token', 'userId'])
 
       // 'dispatched' outcome: status updated exactly as the existing switch does.
       expect(out).toEqual({ status: 'dispatched', run_id: 'run-1' })
@@ -329,7 +329,7 @@ for (const flag of FLAG_VALUES) {
       expect(req.token).toBe('sub-1')
       expect(req.images).toEqual([SCREENSHOT])
       expect('counterKey' in req).toBe(false)
-      expect(Object.keys(req).sort()).toEqual(['images', 'prompt', 'sessionId', 'token', 'userId'])
+      expect(Object.keys(req).sort()).toEqual(['images', 'origin', 'prompt', 'sessionId', 'token', 'userId'])
 
       expect(out).toEqual({ status: 'dispatched', run_id: 'run-1' })
     })
