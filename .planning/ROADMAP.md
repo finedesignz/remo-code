@@ -33,10 +33,10 @@
 - [x] **Phase 3: Governed-Automation Guard** — `humanOnlyPtyGate` → `governedAutomationPtyGate`, new flag, default OFF.
 - [x] **Phase 4: Lifetime Inject Counter + Kill Switch** — rate ceilings don't stop a slow grind; add a lifetime per-task counter and a real kill switch.
 - [x] **Phase 5: Throwaway-Repo Due→PR Proof** (code merged; live proof SC-2/SC-3 owner-gated, see delivery notes) — prove the thing actually works, once, on a repo nobody cares about.
-- [ ] **Phase 6: Hardening + Docs + Release** — real-Postgres e2e, docs, version bump, ship, smoke-verify.
+- [x] **Phase 6: Hardening + Docs + Release** (merged #555 6a822e0c; deployed + smoke-verified 2026-11-29; supervisor-v0.15.1 tag pending) — real-Postgres e2e, docs, version bump, ship, smoke-verify.
 - [x] **Phase 7: Unified Self-Heal Routing** — ONE heal pipeline fed by EVERY failure source; live-session-first routing; fail fast as `no_routable_session` instead of hanging 6h.
 - [x] **Phase 8: Periodic Task QC + Optimization** — a bounded meta-task auditing every `scheduled_tasks` row; allowlisted auto-fixes only; everything else is an emailed proposal.
-- [ ] **Phase 9: Cap-Hit → QC Trigger** — a cap-hit fires ONE bounded, non-recursive QC pass that fixes the cause or escalates to the human.
+- [x] **Phase 9: Cap-Hit → QC Trigger** (merged #554 cd166f96) — a cap-hit fires ONE bounded, non-recursive QC pass that fixes the cause or escalates to the human.
 
 > **Phases 7–9 are specified now, BUILT LATER.** They are written during PTYCAP so the design exists
 > before the capability is armed — but they are **not buildable until PR #346 lands and Phases 1–4
