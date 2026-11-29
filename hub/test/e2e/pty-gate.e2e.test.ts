@@ -31,7 +31,7 @@ maybe('PTYCAP-06 e2e - PTY pre-flight door on real Postgres', () => {
     for (const k of ENV) saved[k] = process.env[k]
     delete process.env.REMO_ORCHESTRATOR_DAILY_TOKEN_CAP // shipped default
     delete process.env.REMO_AUTOMATION_KILL_SWITCH
-    process.env.REMO_ORCHESTRATOR_MAX_INJECTS_PER_HOUR = '0' // rate gate out of the way
+    process.env.REMO_ORCHESTRATOR_MAX_INJECTS_PER_HOUR = '100' // configured and far above this fixture (0 = governor_unconfigured refusal)
     harness = await import('./orchestrator-harness.ts')
     preflight = await import('../../src/dispatch/pty-preflight.ts')
     controls = await import('../../src/dispatch/automation-controls.ts')
@@ -83,9 +83,9 @@ maybe('PTYCAP-06 e2e - PTY pre-flight door on real Postgres', () => {
   test('automation, flag OFF: refused automation_blocked_on_pty, no ledger row', async () => {
     delete process.env.REMO_GOVERNED_AUTOMATION_PTY
     const r = await preflight.checkPtyTurnPreflight({
-      userId: h.userId, sessionId: h.sessionId, actor: 'scheduler', counterKey: COUNTER_KEY, turnToken: nextToken(),
+      userId: h.userId, sessionId: h.sessionId, actor: 'automation', counterKey: COUNTER_KEY, turnToken: nextToken(),
     })
-    expect(r).toEqual({ ok: false, reason: 'automation_blocked_on_pty:scheduler' })
+    expect(r).toEqual({ ok: false, reason: 'automation_blocked_on_pty:automation' })
     expect(await ledgerRows()).toBe(0)
   }, 30_000)
 
@@ -95,10 +95,10 @@ maybe('PTYCAP-06 e2e - PTY pre-flight door on real Postgres', () => {
     let released = false
     try {
       const halted = await preflight.checkPtyTurnPreflight({
-        userId: h.userId, sessionId: h.sessionId, actor: 'scheduler', counterKey: COUNTER_KEY, turnToken: nextToken(),
+        userId: h.userId, sessionId: h.sessionId, actor: 'automation', counterKey: COUNTER_KEY, turnToken: nextToken(),
       })
       expect(halted.ok).toBe(false)
-      if (!halted.ok) expect(halted.reason.startsWith('automation_blocked_on_pty:scheduler:')).toBe(true)
+      if (!halted.ok) expect(halted.reason.startsWith('automation_blocked_on_pty:automation:')).toBe(true)
       expect(await ledgerRows()).toBe(0)
       released = (await controls.releaseKillSwitch({ scope: 'user', userId: h.userId, releasedBy: ENGAGED_BY })).released
       expect(released).toBe(true)
@@ -107,7 +107,7 @@ maybe('PTYCAP-06 e2e - PTY pre-flight door on real Postgres', () => {
     }
 
     const token = nextToken()
-    const input = { userId: h.userId, sessionId: h.sessionId, actor: 'scheduler' as const, counterKey: COUNTER_KEY, turnToken: token }
+    const input = { userId: h.userId, sessionId: h.sessionId, actor: 'automation' as const, counterKey: COUNTER_KEY, turnToken: token }
     expect(await preflight.checkPtyTurnPreflight(input)).toEqual({ ok: true })
     expect(await ledgerRows()).toBe(1)
     // same turn token again is idempotent: still one inject
@@ -119,7 +119,7 @@ maybe('PTYCAP-06 e2e - PTY pre-flight door on real Postgres', () => {
     process.env.REMO_GOVERNED_AUTOMATION_PTY = '1'
     const before = await ledgerRows()
     const noKey = await preflight.checkPtyTurnPreflight({
-      userId: h.userId, sessionId: h.sessionId, actor: 'scheduler', turnToken: nextToken(),
+      userId: h.userId, sessionId: h.sessionId, actor: 'automation', turnToken: nextToken(),
     })
     expect(noKey.ok).toBe(false)
     if (!noKey.ok) expect(noKey.reason).toContain('lifetime_counter_key_missing')
