@@ -10,6 +10,7 @@ import { describe, test, expect, mock } from 'bun:test'
 import {
   sweepRevanoteStalls,
   STALL_PARKED_MAX_MS,
+  STALL_TERMINAL_LOOKBACK_MS,
   STALL_RUN_MAX_MS,
   STALL_COOLDOWN_MS,
   runStallThresholdMs,
@@ -209,12 +210,17 @@ describe('stall alert -- dispatched row with no in_flight run', () => {
     sql: async (strings: TemplateStringsArray, ...values: any[]) => {
       const text = strings.join('')
       if (text.includes('FROM annotations') && text.includes('GROUP BY user_id') && !text.includes('annotation_runs ar')) {
-        const cutoff = (values.find((v) => v instanceof Date) as Date).getTime()
+        // Values bind in SQL order: terminalFloor (lower bound for terminal /
+        // orphaned-dispatched rows) first, then parkedCutoff (upper bound).
+        const dates = values.filter((v) => v instanceof Date) as Date[]
+        const floor = dates[0].getTime()
+        const cutoff = dates[dates.length - 1].getTime()
         const considersDispatched = text.includes("status = 'dispatched'") && text.includes('NOT EXISTS')
         const hit = rows.filter((a) =>
           considersDispatched &&
           a.status === 'dispatched' &&
           new Date(a.dispatched_at ?? a.received_at).getTime() < cutoff &&
+          new Date(a.dispatched_at ?? a.received_at).getTime() >= floor &&
           !runs.some((r) => r.annotation_id === a.id && r.status === 'in_flight'),
         )
         if (hit.length === 0) return []
@@ -236,6 +242,15 @@ describe('stall alert -- dispatched row with no in_flight run', () => {
     const alerted = await sweepRevanoteStalls(NOW, alertDeps(calls))
     expect(alerted).toEqual(['u1'])
     expect(calls).toHaveLength(1)
+  })
+
+  test('7: does NOT fire for an orphaned dispatched row older than the terminal lookback', async () => {
+    rows.length = 0; runs.length = 0
+    rows.push({ id: 'a1', status: 'dispatched', received_at: new Date(NOW - STALL_TERMINAL_LOOKBACK_MS - 60_000).toISOString(), dispatched_at: null })
+    const calls: any[] = []
+    const alerted = await sweepRevanoteStalls(NOW, alertDeps(calls))
+    expect(alerted).toEqual([])
+    expect(calls).toHaveLength(0)
   })
 
   test('7: does NOT fire for a stale dispatched row that has an in_flight run', async () => {

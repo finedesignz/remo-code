@@ -23,6 +23,10 @@
 //                           throw in markFailed) -- invisible to both sweeps. Alert only:
 //                           never auto-resent, the prompt may already have gone out.
 //      Age is measured from `dispatched_at` when set, else `received_at`.
+//      The terminal/alert-only kinds (failed, failed_offline, orphaned) only
+//      count while younger than REMO_REVANOTE_STALL_TERMINAL_LOOKBACK_MS
+//      (default 24h) -- nothing drains them, so without a floor months-old
+//      history alerted forever as a "current" stall.
 //
 //   B. STUCK IN-FLIGHT RUNS — an `annotation_runs` row has sat `status='in_flight'`
 //      past REMO_REVANOTE_STALL_RUN_MAX_MS (default 30min). The dispatcher's own
@@ -60,6 +64,25 @@ function envFlagOn(raw: string | undefined): boolean {
 export const STALL_PARKED_MAX_MS = parsePositiveIntEnv(
   process.env.REMO_REVANOTE_STALL_PARKED_MAX_MS,
   3_600_000,
+)
+
+/**
+ * Lookback window for TERMINAL / alert-only rows (status 'failed',
+ * 'failed_offline', and orphaned 'dispatched'). Default 24h.
+ *
+ * Those rows are never drained by any sweep: 'failed'/'failed_offline' are
+ * terminal (their rejection callback already went to revanote) and an orphaned
+ * 'dispatched' row is alert-only by design (never auto-resent). Without an
+ * upper age bound, every such row ever written counted as a CURRENT intake
+ * stall forever, so the alert never cleared and its "oldest" figure grew
+ * without limit (e.g. ~190241m, i.e. months-old history). Only rows that went
+ * stale within this window count as an active stall; parked-offline 'pending'
+ * rows stay unbounded because the batch sweep does re-dispatch them, so an old
+ * one is a genuine live stall.
+ */
+export const STALL_TERMINAL_LOOKBACK_MS = parsePositiveIntEnv(
+  process.env.REMO_REVANOTE_STALL_TERMINAL_LOOKBACK_MS,
+  86_400_000,
 )
 
 /**
@@ -124,6 +147,7 @@ export interface StallAlertDeps {
 const REAL_DEPS: StallAlertDeps = {
   loadStalledPerUser: async (now: number) => {
     const parkedCutoff = new Date(now - STALL_PARKED_MAX_MS)
+    const terminalFloor = new Date(now - Math.max(STALL_TERMINAL_LOOKBACK_MS, STALL_PARKED_MAX_MS))
     const singleRunCutoff = new Date(now - runStallThresholdMs(false))
     const batchRunCutoff = new Date(now - runStallThresholdMs(true))
 
@@ -135,11 +159,16 @@ const REAL_DEPS: StallAlertDeps = {
       FROM annotations
       WHERE (
         (status = 'pending' AND skip_reason = 'session_offline')
-        OR status IN ('failed', 'failed_offline')
-        OR (status = 'dispatched' AND NOT EXISTS (
-          SELECT 1 FROM annotation_runs r
-           WHERE r.annotation_id = annotations.id AND r.status = 'in_flight'
-        ))
+        OR (
+          (
+            status IN ('failed', 'failed_offline')
+            OR (status = 'dispatched' AND NOT EXISTS (
+              SELECT 1 FROM annotation_runs r
+               WHERE r.annotation_id = annotations.id AND r.status = 'in_flight'
+            ))
+          )
+          AND COALESCE(dispatched_at, received_at) >= ${terminalFloor}
+        )
       )
       AND COALESCE(dispatched_at, received_at) < ${parkedCutoff}
       GROUP BY user_id
