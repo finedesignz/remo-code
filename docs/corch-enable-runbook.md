@@ -46,7 +46,7 @@ before item 9:
 | 4 | AAF `CORCH_TRUSTED_PR_AUTHORS` (after CORCH-05b deployed) | OWNER | CORCH-05/05b live |
 | 5 | AAF `projects:write` key; hub `REMO_CORCH_AAF_*` | OWNER | CORCH-08 live |
 | 6 | gsd-console `gsdc_` token; hub `REMO_CORCH_GSDC_*` | 12b-4 (browser-only mint) | CORCH-04 live |
-| 7 | Machine-user GitHub account + repo-scoped git credential | 12b-4 | CORCH-09 live |
+| 7 | Owner fine-grained PAT (enrolled repos only) + default-branch ruleset with no bypass actors | 12b-4 | CORCH-09 live |
 | 8 | Linux slot containers + per-slot `host` keys | OWNER | CORCH-10 live |
 | 9 | Hub flag `REMO_CORCH_ENABLED` (truthy) | CUTOVER | CORCH-12 live proof |
 | 10 | Optional `ext:corch` key + per-project `accept_external` | OWNER (only if an external producer exists) | none in v1 |
@@ -63,7 +63,7 @@ external publisher is wanted. The quota verification for the cutover is done in 
 online, `GET /api/quota/snapshot` lists an account whose `account_id` equals the slot id within one poll interval.
 
 - Mint a hub API key with scope `quota:publish` through the cookie-only `/api/api-keys` route (an api key can never
-  mint a key). Scope is EXPLICIT-only and reaches only `POST /api/quota/snapshot`.
+  mint a key), or with the operator CLI on the hub host: `bun run hub/scripts/rotate-api-key.ts mint --user <email> --scopes quota:publish`. Scope is EXPLICIT-only and reaches only `POST /api/quota/snapshot`.
 - Configure claude-usage-guard: `hub_publish_url` (hub origin + `/api/quota/snapshot`) and the credential. The key
   is stored in the owner secret store, never printed.
 - Verify: after one CUG poll, `GET /api/quota/snapshot` with a `quota:read` key (item 2) lists the account with
@@ -73,7 +73,8 @@ online, `GET /api/quota/snapshot` lists an account whose `account_id` equals the
 
 ## Item 2 - quota read key for AgentAutofix
 
-- Mint a hub key with scope `quota:read` (cookie-only route). Set AAF env `QUOTA_FEED_URL`, `QUOTA_FEED_TOKEN`,
+- Mint a hub key with scope `quota:read` (cookie-only route, or `bun run hub/scripts/rotate-api-key.ts mint --user <email>
+  --scopes quota:read` run on the hub host; the CLI needs `DATABASE_URL` and prints the key once). Set AAF env `QUOTA_FEED_URL`, `QUOTA_FEED_TOKEN`,
   `QUOTA_FEED_ACCOUNT_ID` (account mapping per assumption A11).
 - Verify: AAF fixer logs a quota read at claim time; `GET /api/quota/snapshot` with the read key answers 200.
 - Rollback: unset the three `QUOTA_FEED_*` variables on AAF and redeploy (the fixer then fails closed per CORCH-07).
@@ -92,9 +93,10 @@ online, `GET /api/quota/snapshot` lists an account whose `account_id` equals the
 
 - **Prerequisite:** CORCH-05b (AAF worker accepts adopted jobs) is merged AND deployed. Verify the AAF deploy
   version contains it before setting anything.
-- Set AAF `CORCH_TRUSTED_PR_AUTHORS` to the machine-user login from item 7 (default empty = adoption off).
-- Verify: AAF adopts a PR from that login on a repo provisioned in item 5 (see the live proof); an unlisted author
-  is not adopted.
+- Set AAF `CORCH_TRUSTED_PR_AUTHORS` to the owner login `finedesignz` (the owner of the item 7 token; default empty = adoption off). Adoption stays
+  limited to same-repo PRs whose head ref matches `corch/<id>` on a provisioned project, so ordinary owner PRs are not adopted.
+- Verify: AAF adopts a `corch/<id>` PR from that login on a repo provisioned in item 5 (see the live proof); an
+  unlisted author, and an ordinary owner PR whose head ref is not `corch/<id>`, is not adopted.
 - Rollback: empty `CORCH_TRUSTED_PR_AUTHORS` and redeploy AAF.
 
 ## Item 5 - AAF provisioning key and hub AAF env
@@ -120,21 +122,34 @@ online, `GET /api/quota/snapshot` lists an account whose `account_id` equals the
   console adds and cancels nothing, one notification per outage) is DEFERRED to after item 9.
 - Rollback: unset both variables and redeploy.
 
-## Item 7 - machine-user GitHub account and git credential
+## Item 7 - owner fine-grained PAT and default-branch ruleset
 
-- Create the dedicated machine-user GitHub account (gate 12b-4), grant it WRITE access only to the throwaway repo
-  first, and create a repo-scoped token with NO admin and NO merge rights. This becomes `GH_TOKEN` of every slot
-  (item 8). Its login is the value for item 4.
-- Verify: `gh api repos/<throwaway>` as that user shows `permissions.push=true`, `admin=false`; it must not be able
-  to merge (branch protection / AAF is the only merger).
-- Rollback: remove the user from the repo. No hub state is involved.
+Decision (panel): slots do NOT use a dedicated machine-user account. `GH_TOKEN` for every slot is a fine-grained
+personal access token on the owner account `finedesignz`. A GitHub App token is not used: the slot reads one fixed
+`GH_TOKEN` at container start (`supervisor/src/commands/corch-worktree.ts`), nothing delivers a per-run token, and
+installation tokens expire after 1 hour.
+
+- Create the fine-grained PAT (gate 12b-4) with: resource owner `finedesignz`; repository access limited to the
+  enrolled repositories only (the throwaway repo first); permissions Contents read/write, Pull requests read/write,
+  Metadata read, nothing else (no Workflows, no Administration); expiry 90 days or less. This becomes `GH_TOKEN` of
+  every slot (item 8). Its owner login is the value for item 4.
+- The owner is a repo admin and Contents write can call the merge API, so the "slot must not merge" guarantee rests
+  on a repository ruleset on each enrolled repo's default branch: pull request required, required status checks,
+  NO bypass actors. Create it before the first slot starts; it is a prerequisite of this item.
+- Verify: `GET /user/repos` with the token lists only the enrolled repos, and `gh api repos/<throwaway>` shows
+  `permissions.push=true`; a merge attempt with the slot token
+  (`gh pr merge <n>` or `PUT /repos/<throwaway>/pulls/<n>/merge`) is refused by the ruleset; a push to the default
+  branch is refused; a push to `corch/<id>` succeeds.
+- Rollback: delete the PAT (revocation needs owner approval) or remove the repo from its access list. No hub state
+  is involved. Rotate before expiry; every slot's `GH_TOKEN` must be updated together.
 
 ## Item 8 - Linux slot containers and host keys
 
 - One Coolify application per account slot from `Dockerfile.slot` (details: [corch-linux-slots.md](corch-linux-slots.md)).
   Runtime env per slot: `REMO_ACCOUNT_SLOT`, `REMO_HUB_URL`, `REMO_API_KEY` (this slot's own `purpose='host'` key via
-  `POST /api/api-keys {host:true}`), `CLAUDE_CODE_OAUTH_TOKEN` (exactly one account, subscription OAuth, never an API
-  key), `GH_TOKEN` (item 7). **Do NOT set `REMO_ALLOW_DANGEROUS` (to any value)** (see A8 below): slots run under the per-slot
+  `POST /api/api-keys {host:true}`, or `bun run hub/scripts/rotate-api-key.ts mint --user <email> --scopes <scopes> --host`
+  on the hub host), `CLAUDE_CODE_OAUTH_TOKEN` (exactly one account, subscription OAuth, never an API
+  key), `GH_TOKEN` (the item 7 owner fine-grained PAT). **Do NOT set `REMO_ALLOW_DANGEROUS` (to any value)** (see A8 below): slots run under the per-slot
   permission allowlist, never `--dangerously-skip-permissions`.
 - Verify: `GET /api/supervisors` lists the host `online: true` with `account_slot` equal to `REMO_ACCOUNT_SLOT`;
   `docker exec <c> id -u` is not 0; `docker history --no-trunc <image>` shows no token.
@@ -173,7 +188,7 @@ repo is enrolled by this phase.
    **run row** (`corch_runs.id`, `account_slot`, `supervisor_id`, `session_id`, `worktree_path`).
 3. The worker commits and pushes branch `corch/<item id>`; the turn ends and `corch.pr_lookup` finds the PR; the
    item becomes `pr_open` with `pr_url`. Record the **PR URL on `corch/<item id>`**.
-4. AAF adopts and merges the PR (author is the machine user from item 7). Record the **AAF merge** (merge commit
+4. AAF adopts and merges the PR (author is the owner login from item 7; the head ref is `corch/<item id>`). Record the **AAF merge** (merge commit
    sha / PR merged state from `gh pr view`).
 5. AAF sends the signed `pr.merged` event; the hub marks the item `done`. Record the **`event_id`**
    (`corch_events.event_id`, `outcome='done'`, `work_item_id`) and the final **hub status `done`**.
