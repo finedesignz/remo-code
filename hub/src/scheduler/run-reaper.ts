@@ -61,6 +61,18 @@ export function reapCeilingMs(taskType: string | null | undefined): number {
   return taskType === 'teab' ? Math.max(RUN_MAX_MS, teabMaxRunMs()) : RUN_MAX_MS
 }
 
+/**
+ * The per-user Coolify deployment metadata anchor (db/dal.ts
+ * INTERNAL_DEPLOY_TASK_NAME). Its `pending` rows are webhook metadata markers,
+ * not executed runs: the legacy triage path deliberately leaves them `pending`
+ * (storm-dedupe drop, auto-triage off, active-session suppression, dispatched
+ * triage). Reaping them as `failed` emailed the owner a bogus
+ * "Status: failed, Cost: $0, Duration: 0ms, run_timeout" for every deploy
+ * failure 6h later. They are closed as `skipped` instead (silent for internal
+ * tasks, never a heal event). Duplicated here to keep the reaper DAL-free.
+ */
+export const INTERNAL_DEPLOY_METADATA_TASK_NAME = '__internal_coolify_deployment'
+
 /** Minimal run shape the reaper needs. */
 export interface StaleRunRow {
   id: string
@@ -68,6 +80,8 @@ export interface StaleRunRow {
   started_at_ms: number
   /** Owning task's `task_type` — drives the per-row ceiling (TEAB runs longer). */
   task_type?: string | null
+  /** Owning task's `name` — identifies internal deployment metadata rows. */
+  task_name?: string | null
 }
 
 // Injectable seams (tests swap these; defaults are the real adapters).
@@ -85,10 +99,11 @@ export interface RunReaperDeps {
 const REAL_DEPS: RunReaperDeps = {
   loadPendingRuns: async () => {
     const { sql } = await import('../db/postgres.ts')
-    const rows = await sql<{ id: string; started_at_ms: string | null; task_type: string | null }[]>`
+    const rows = await sql<{ id: string; started_at_ms: string | null; task_type: string | null; task_name: string | null }[]>`
       SELECT r.id,
              EXTRACT(EPOCH FROM COALESCE(r.started_at, r.scheduled_for)) * 1000 AS started_at_ms,
-             t.task_type
+             t.task_type,
+             t.name AS task_name
       FROM scheduled_task_runs r
       LEFT JOIN scheduled_tasks t ON t.id = r.task_id
       WHERE r.status = 'pending'
@@ -99,6 +114,7 @@ const REAL_DEPS: RunReaperDeps = {
         id: r.id,
         started_at_ms: Number(r.started_at_ms),
         task_type: r.task_type ?? null,
+        task_name: r.task_name ?? null,
       }))
   },
   finalizeRun,
@@ -129,8 +145,11 @@ export async function reapStaleRuns(
     const age = now - run.started_at_ms
     const ceiling = reapCeilingMs(run.task_type)
     if (!(age >= ceiling)) continue
+    const isDeployMetadata = run.task_name === INTERNAL_DEPLOY_METADATA_TASK_NAME
     try {
-      await d.finalizeRun(run.id, 'failed', 'run_timeout', { only_if_active: true })
+      await d.finalizeRun(run.id, isDeployMetadata ? 'skipped' : 'failed', 'run_timeout', {
+        only_if_active: true,
+      })
       reaped.push(run.id)
       try {
         await d.releaseSlot(run.id)
@@ -138,7 +157,7 @@ export async function reapStaleRuns(
         console.warn(`[run-reaper] slot release failed run=${run.id}: ${err?.message ?? err}`)
       }
       console.warn(
-        `[run-reaper] finalized stale run=${run.id} (pending for ${Math.round(age / 60_000)}m ≥ ${ceiling}ms) as failed/run_timeout`,
+        `[run-reaper] finalized stale run=${run.id} (pending for ${Math.round(age / 60_000)}m ≥ ${ceiling}ms) as ${isDeployMetadata ? 'skipped' : 'failed'}/run_timeout`,
       )
     } catch (err: any) {
       console.warn(`[run-reaper] reap failed run=${run.id}: ${err?.message ?? err}`)
