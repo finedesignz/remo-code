@@ -29,6 +29,24 @@ describe('reapStaleRuns', () => {
     expect(calls[0][3]).toEqual({ only_if_active: true })
   })
 
+  test('closes a stale __internal_coolify_deployment metadata row as skipped (no bogus failed email)', async () => {
+    const calls: any[] = []
+    const reaped = await reapStaleRuns(NOW, {
+      loadPendingRuns: async () => [
+        {
+          id: 'deploy-meta',
+          started_at_ms: NOW - RUN_MAX_MS - 1000,
+          task_type: 'log_check',
+          task_name: '__internal_coolify_deployment',
+        },
+      ],
+      finalizeRun: (async (...args: any[]) => { calls.push(args) }) as any,
+      releaseSlot: async () => {},
+    })
+    expect(reaped).toEqual(['deploy-meta'])
+    expect(calls).toEqual([['deploy-meta', 'skipped', 'run_timeout', { only_if_active: true }]])
+  })
+
   test('does NOT reap a teab run inside its own REMO_TEAB_MAX_RUN_MS ceiling', async () => {
     // REMO_TEAB_MAX_RUN_MS (6h) == REMO_RUN_MAX_MS (6h) by default: a plain
     // RUN_MAX_MS sweep would reap a legitimately-running TEAB build out from
