@@ -103,9 +103,11 @@ online, `GET /api/quota/snapshot` lists an account whose `account_id` equals the
 
 - Create an AAF key with `projects:write`. Set hub `REMO_CORCH_AAF_URL`, `REMO_CORCH_AAF_TOKEN` and
   `REMO_CORCH_AAF_INSTALLATION_ID`.
-- Enroll ONLY the throwaway repo (`POST /api/corch/projects`, cookie auth). With `REMO_CORCH_ENABLED` OFF the route
-  stores the row and skips provisioning, so enrollment is safe before item 9 but leaves the project
-  `aaf_unprovisioned`.
+- Enroll ONLY the throwaway repo (`POST /api/corch/projects`, cookie auth; or, with no browser available, the
+  operator CLI `bun run hub/scripts/corch-enroll.ts --user <email> --repo <owner/name>` run inside the hub
+  container with `DATABASE_URL` set — it goes through the same store/validation code as the route). With
+  `REMO_CORCH_ENABLED` OFF both paths store the row and skip provisioning, so enrollment is safe before item 9
+  but leaves the project `aaf_unprovisioned`.
 - Then run the one-shot backfill `bun hub/scripts/corch-provision-existing.ts` (idempotent, independent of the
   flag). Once the flag is ON, new enrollments provision on enrollment.
 - Verify: `corch_projects.aaf_provision_status = 'provisioned'` for the throwaway project; only provisioned
