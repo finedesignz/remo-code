@@ -284,7 +284,23 @@ export async function fetchTriageLogSnippet(
   const cfg = (deps.config ?? coolifyConfigFromEnv)()
   if (!cfg) return '[log_fetch_failed: COOLIFY_TOKEN unset]'
   const res = await (deps.fetchLogs ?? fetchAppLogs)(cfg, applicationUuid, { lines: 400 })
-  if (!res.ok) return `[log_fetch_failed: status=${res.status} ${res.detail ?? ''}`.trim() + ']'
+  if (!res.ok) {
+    // Coolify returns HTTP 400 "Application is not running." when the target
+    // app has no running container to read logs from (e.g. a build-stage
+    // failure that never started the app, or the app was stopped between the
+    // webhook firing and this fetch). That is a DISTINCT, expected condition —
+    // not a generic fetch failure — so it gets its own explicit marker. The
+    // triage model still gets a truthful, structured signal ('no runtime logs
+    // exist because the app never started') instead of an opaque
+    // `log_fetch_failed: status=400` that reads like every other transport
+    // error, and `handleInternalTriageRun` still forwards whatever finding the
+    // model produces from it to AgentAutofix exactly like any other run.
+    const detail = res.detail ?? ''
+    if (res.status === 400 && /application is not running/i.test(detail)) {
+      return '[log_unavailable: application_not_running]'
+    }
+    return `[log_fetch_failed: status=${res.status} ${detail}`.trim() + ']'
+  }
   if (!res.logs) return '[log_fetch_failed: empty log body]'
   return res.logs.length > TRIAGE_LOG_SNIPPET_MAX
     ? res.logs.slice(-TRIAGE_LOG_SNIPPET_MAX)
