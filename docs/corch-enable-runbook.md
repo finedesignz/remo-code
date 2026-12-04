@@ -171,12 +171,15 @@ installation tokens expire after 1 hour.
 
 ## Item 10 - optional external producer
 
-- Only if an external producer is configured: mint an `ext:corch` key (explicit scope; NULL keys do not satisfy it)
-  and enable `accept_external` per project. No producer ships in v1; skip otherwise. The producer posts to
-  `POST /api/ext/corch/work-items` (Bearer `ext:corch` key; body fields `repo_ident`, `source`, `source_ref`, plus
-  title and body), a different route from the cookie-auth `POST /api/corch/work-items`.
-- Verify: with `accept_external` enabled a post answers 2xx and creates a queued item; with it disabled, or with a
-  key lacking `ext:corch`, the same post is refused and creates no row.
+- Only if an external producer is configured: mint its key with both `ext:read` and `ext:corch` using
+  `bun run hub/scripts/rotate-api-key.ts mint --user <email> --scopes ext:read,ext:corch`.
+- Enable `accept_external` per project with
+  `bun run hub/scripts/corch-enroll.ts --user <email> --repo <owner/name> --accept-external`.
+  This flag also enables external work on an existing enrollment.
+- The producer posts to `POST /api/ext/corch/work-items` with that Bearer key and the body fields
+  `repo_ident`, `source`, `source_ref`, `title`, and `body`.
+- Verify: on an enabled project with `accept_external` set, a post with a new source reference returns 201
+  and creates a queued item. Clearing `accept_external` or omitting either scope from the key causes a 403.
 - Rollback: disable `accept_external` on the project.
 
 ## Live proof procedure (CORCH-R6.6, success criterion 2)
