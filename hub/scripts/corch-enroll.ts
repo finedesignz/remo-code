@@ -16,7 +16,9 @@
  *   bun run hub/scripts/corch-enroll.ts --user <email> --repo <owner/name> \
  *     [--priority <int>] [--daily-token-budget <int>] [--disabled] [--accept-external]
  *
- * Exit codes: 0 enrolled (or already enrolled), 1 bad input / no such user, 2 missing DATABASE_URL.
+ * Pass --accept-external to enable external work on a new or existing enrollment.
+ *
+ * Exit codes: 0 enrolled (or already enrolled), 1 enrollment failed, 2 missing DATABASE_URL.
  */
 
 function arg(name: string): string | null {
@@ -116,10 +118,20 @@ async function main(): Promise<number> {
       acceptExternal,
     })
 
+    let enrolledProject = r.project
+    if (!r.created && acceptExternal) {
+      const updated = await corchStore.updateProject(userId, enrolledProject.id, { acceptExternal })
+      if (!updated) {
+        console.error(`${TAG} project no longer exists; retry enrollment`)
+        return 1
+      }
+      enrolledProject = updated.project
+    }
+
     // CORCH-08: same as the route — provisioning never throws and never blocks enrollment; any failure (or
     // the flag/env being off) leaves the project aaf_unprovisioned (not dispatchable). Use
     // hub/scripts/corch-provision-existing.ts to retry provisioning later.
-    const project = await provisionProject(corchStore, r.project).catch(() => r.project)
+    const project = await provisionProject(corchStore, enrolledProject).catch(() => enrolledProject)
 
     console.log(
       `${TAG} ${r.created ? 'enrolled' : 'already enrolled'} ${project.repo_ident} for ${email} ` +
