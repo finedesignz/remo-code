@@ -10,7 +10,10 @@ The image runs the supervisor Bun source (same path as `tools/cloud-session/`): 
 ## One app per slot
 
 Create one Coolify application per account slot, all from `Dockerfile.slot` (build context = repo root). Never run two
-accounts in one container: the slot token, config dir and volumes are per account. `REMO_MAX_CONCURRENT` defaults to 1.
+accounts in one container: the slot token, config dir and volumes are per account. The image bakes
+`REMO_MAX_CONCURRENT=1`, but `tools/cloud-session/write-config.ts` raises the effective `max_concurrent` to at least 2
+whenever `REMO_ACCOUNT_SLOT` is set: a resident interactive session at `/data/work` holds one supervisor slot, and a
+cap of 1 would refuse every CORCH worker `session.start` with `concurrency_cap`. Values above 2 are kept as set.
 
 ## Runtime secrets
 
