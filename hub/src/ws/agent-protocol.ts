@@ -6,6 +6,7 @@ import {
   SupervisorRepoInventory, SetRootsAck, RescanAck, ForceUpdateAck, CloudSendAck,
   SupervisorSessionInventory,
   RepoCreateProgress, RepoCreateFailed,
+  RunStarted, RunOutput, RunFinished,
 } from './supervisor-protocol'
 
 // -- Agent -> Hub (inbound messages from the local streaming agent) --
@@ -252,6 +253,15 @@ export const AgentInbound = z.discriminatedUnion('type', [
   SupervisorSessionInventory,
   RepoCreateProgress,
   RepoCreateFailed,
+  // CORCH live proof: run_started/run_output/run_finished are sent by every
+  // supervisor on the same /ws/agent socket for run_command RPCs (corch
+  // worktree_ensure, ext supervisor-read, the scheduler sender, TEAB). They
+  // were already in SupervisorInbound/SupervisorInboundV2 but missing here,
+  // so AgentInbound.safeParse rejected them before the run-event branch in
+  // agent.ts ever ran — every run_command reply was silently dropped.
+  RunStarted,
+  RunOutput,
+  RunFinished,
 ])
 
 export type AgentInboundType = z.infer<typeof AgentInbound>
