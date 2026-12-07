@@ -269,6 +269,18 @@ export async function endRun(
 // Scoped by user_id (defense in depth). Idempotent: zero open runs → no rows
 // touched. Does NOT soft-delete the session (the row is kept so the same
 // session_id can be relaunched, resuming history). Returns the count ended.
+// Open runs bound to one session (scoped by user_id). Used by orchestrator Stop
+// to address each run by its real id on the supervisor that holds it.
+export async function listOpenRunsForSession(
+  sessionId: string,
+  userId: string,
+): Promise<Array<{ id: string; supervisor_id: string | null }>> {
+  return await sql<{ id: string; supervisor_id: string | null }[]>`
+    SELECT id, supervisor_id FROM session_runs
+    WHERE session_id = ${sessionId} AND user_id = ${userId} AND ended_at IS NULL
+  `
+}
+
 export async function endOpenRunsForSession(
   sessionId: string,
   userId: string,

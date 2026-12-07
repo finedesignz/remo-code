@@ -43,6 +43,20 @@ import { markOrchestratorSession } from '../ws/idle-teardown.ts';
 import { getSessionSkipPermissions } from '../db/dal.ts';
 import { isAutomationHalted, haltBeforeMachineSend } from '../dispatch/automation-controls.ts';
 
+/** exit_reason written when a launch never came online within the deadline. */
+export const ORCHESTRATOR_LAUNCH_TIMEOUT_REASON = 'launch_timeout';
+const DEFAULT_ORCHESTRATOR_LAUNCH_TIMEOUT_MS = 120_000;
+
+/**
+ * How long an open orchestrator run may exist without its session coming
+ * online before a new Start treats it as stalled and relaunches.
+ * `REMO_ORCHESTRATOR_LAUNCH_TIMEOUT_MS`; non-positive / non-numeric => default.
+ */
+export function orchestratorLaunchTimeoutMs(): number {
+  const n = Number(process.env.REMO_ORCHESTRATOR_LAUNCH_TIMEOUT_MS);
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_ORCHESTRATOR_LAUNCH_TIMEOUT_MS;
+}
+
 function publicHubUrl(): string {
   return (process.env.REMO_PUBLIC_URL || 'https://app.remo-code.com').replace(/\/+$/, '');
 }
@@ -53,7 +67,7 @@ export type LaunchOrchestratorResult =
   | { ok: false; reason: 'automation_halted' }
   | { ok: false; reason: 'no_online_supervisor' }
   | { ok: false; reason: 'supervisor_has_no_roots' }
-  | { ok: false; reason: 'already_running'; sessionId: string }
+  | { ok: false; reason: 'already_running'; sessionId: string; launching?: boolean }
   | { ok: false; reason: 'at_capacity'; running: number; cap: number }
   | { ok: false; reason: 'send_failed'; error: string }
   | { ok: false; reason: 'internal_error'; error: string };
@@ -193,13 +207,35 @@ export async function launchOrchestrator(args: {
 
       // (2) RE-CHECK: does an OPEN run already exist for this orchestrator
       //     session? If so the winner already launched — loser no-ops.
+      //
+      //     EXCEPT a stalled launch (fix/orchestrator-stalled-launch): a run whose
+      //     session never came online within the launch deadline. Nothing else
+      //     closes it promptly (the session-run reaper waits 24h), so without this
+      //     every later Start answered `already_running` while the orchestrator
+      //     was down. A live session (online/thinking) is never treated as stale.
       const openRun = (await tx`
-        SELECT id FROM session_runs
+        SELECT id, supervisor_id,
+               (EXTRACT(EPOCH FROM (now() - started_at)) * 1000)::bigint AS age_ms
+        FROM session_runs
         WHERE session_id = ${sessionRow.id} AND ended_at IS NULL
+        ORDER BY started_at DESC
         LIMIT 1
       `)[0] ?? null;
+      let staleRun: { id: string; supervisorId: string | null } | null = null;
       if (openRun) {
-        return { kind: 'noop_existing_run' as const, sessionId: sessionRow.id };
+        const live = sessionRow.status === 'online' || sessionRow.status === 'thinking';
+        const ageMs = Number(openRun.age_ms ?? 0);
+        if (live || !(ageMs >= orchestratorLaunchTimeoutMs())) {
+          return { kind: 'noop_existing_run' as const, sessionId: sessionRow.id, launching: !live };
+        }
+        // Stalled: close it (and any other open run on this session) inside the
+        // lock, then launch fresh. The count below no longer sees it.
+        await tx`
+          UPDATE session_runs
+          SET ended_at = now(), exit_reason = ${ORCHESTRATOR_LAUNCH_TIMEOUT_REASON}
+          WHERE session_id = ${sessionRow.id} AND ended_at IS NULL
+        `;
+        staleRun = { id: String(openRun.id), supervisorId: openRun.supervisor_id ?? null };
       }
 
       // (3) Concurrency gate — replicate reserveSessionSlot's cap math on `tx`
@@ -248,6 +284,7 @@ export async function launchOrchestrator(args: {
         sessionId: sessionRow.id as string,
         runId: run.id as string,
         createdRow,
+        staleRun,
       };
     });
 
@@ -255,7 +292,7 @@ export async function launchOrchestrator(args: {
       // The winning supervisor already launched this orchestrator. Mark exempt
       // (idempotent) and report a non-spawning result so the loser does nothing.
       markOrchestratorSession(txResult.sessionId);
-      return { ok: false, reason: 'already_running', sessionId: txResult.sessionId };
+      return { ok: false, reason: 'already_running', sessionId: txResult.sessionId, launching: txResult.launching };
     }
     if (txResult.kind === 'no_supervisor') {
       return { ok: false, reason: 'no_online_supervisor' };
@@ -264,8 +301,30 @@ export async function launchOrchestrator(args: {
       return { ok: false, reason: 'at_capacity', running: txResult.running, cap: txResult.cap };
     }
 
-    const { sessionId, runId, createdRow } = txResult;
+    const { sessionId, runId, createdRow, staleRun } = txResult;
     const reused = !createdRow;
+
+    if (staleRun) {
+      console.warn(`[orchestrator] closed stalled launch run=${staleRun.id} session=${sessionId}; relaunching as run=${runId}`);
+      // Free the slot the stalled run held, and tell its supervisor to drop it in
+      // case a half-started bridge is still around (unknown run ids are ignored).
+      if (staleRun.supervisorId) {
+        try {
+          const { releaseSupervisorSlotIfClosed } = await import('../db/supervisor-dal.ts');
+          await releaseSupervisorSlotIfClosed(staleRun.supervisorId, [staleRun.id]);
+        } catch (err: any) {
+          console.error(`[orchestrator] stalled-run slot release failed run=${staleRun.id}: ${err?.message ?? err}`);
+        }
+        try {
+          sendToSupervisor(staleRun.supervisorId, {
+            type: 'session.stop',
+            req_id: `orch_stale_${staleRun.id}`,
+            run_id: staleRun.id,
+            reason: ORCHESTRATOR_LAUNCH_TIMEOUT_REASON,
+          } as any);
+        } catch {}
+      }
+    }
 
     // Mark for idle-teardown exemption (the orchestrator is not a WS subscriber).
     markOrchestratorSession(sessionId);

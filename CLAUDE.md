@@ -185,7 +185,10 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
 - **web/.env:** `VITE_HUB_URL`.
 - **Supervisor:** Tauri wizard → `%APPDATA%\remo-code\supervisor.json`.
 - **Optional:** `REMO_SESSION_IDLE_GRACE_SECONDS` (default 14400 = 4h; `0` disables idle teardown),
-  `REMO_ORCHESTRATOR_AUTOLAUNCH` (`false` disables auto-launch), `TITANIUM_BYPASS` (currently
+  `REMO_ORCHESTRATOR_AUTOLAUNCH` (`false` disables auto-launch), `REMO_ORCHESTRATOR_LAUNCH_TIMEOUT_MS`
+  (default 120000; an open orchestrator run whose session never came online within this window is
+  closed `launch_timeout` and relaunched by the next Start, instead of answering `already_running`
+  forever; a live online/thinking session is never treated as stale), `TITANIUM_BYPASS` (currently
   `true` in prod; a LICENSE switch only — see docs/auth.md),
   `COOLIFY_TOKEN`, `E4A_*`.
 - **Login (Titanium hosted login, docs/auth.md):** `REMO_PUBLIC_URL` (hub origin; callback + the
@@ -667,6 +670,10 @@ Cross-cutting prose + all historical phase rollups: [docs/claude-architecture-no
   that held the rotated key (docs/cloud-session-supervisor.md). Helpers:
   `hub/src/auth/scopes.ts`; enforced by `hub/test/api-keys-scopes.test.ts`. See docs/auth.md.
 - **schema.sql re-runs every boot** — idempotent DDL only; backfills → `hub/scripts/` one-shots.
+- **Orchestrator Stop targets real run ids.** `POST /api/orchestrator/stop` sends `session.stop` with each
+  OPEN `session_runs.id` to the supervisor holding it and closes the rows `user_stopped` (the supervisor keys
+  runs by that id; the old `orchestrator:<sessionId>` value matched nothing). Pinned by
+  `hub/test/orchestrator-stop-route.test.ts`.
 - **Orchestrator:** exactly one open per user (`idx_sessions_orchestrator_unique`); never set
   `orchestrator_enabled=false` without also setting `orchestrator_disabled_explicitly=true`
   (the boot backfill re-enables otherwise). Detail in the architecture-notes archive.
