@@ -185,7 +185,10 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
 - **web/.env:** `VITE_HUB_URL`.
 - **Supervisor:** Tauri wizard → `%APPDATA%\remo-code\supervisor.json`.
 - **Optional:** `REMO_SESSION_IDLE_GRACE_SECONDS` (default 14400 = 4h; `0` disables idle teardown),
-  `REMO_ORCHESTRATOR_AUTOLAUNCH` (`false` disables auto-launch), `TITANIUM_BYPASS` (currently
+  `REMO_ORCHESTRATOR_AUTOLAUNCH` (`false` disables auto-launch), `REMO_ORCHESTRATOR_LAUNCH_TIMEOUT_MS`
+  (default 120000; an open orchestrator run whose session never came online within this window is
+  closed `launch_timeout` and relaunched by the next Start, instead of answering `already_running`
+  forever; a live online/thinking session is never treated as stale), `TITANIUM_BYPASS` (currently
   `true` in prod; a LICENSE switch only — see docs/auth.md),
   `COOLIFY_TOKEN`, `E4A_*`.
 - **Login (Titanium hosted login, docs/auth.md):** `REMO_PUBLIC_URL` (hub origin; callback + the
@@ -514,7 +517,7 @@ Cross-cutting prose + all historical phase rollups: [docs/claude-architecture-no
 | Unified self-heal routing | [self-heal-routing.md](docs/self-heal-routing.md) | PTYCAP Phase 7 - one seam, `hub/src/heal/route.ts::routeHeal`, for the four failure sources (Coolify deploy, scheduled-task failure, error-capture, feedback), behind `REMO_HEAL_UNIFIED` (default OFF). Live repo-bound session -> shared `dispatch()` six-gate chain; allowlisted offline repo -> `governedLaunch` (gates + lifetime reservation BEFORE the spawn); else fail fast `no_routable_session` + one notification. `heal_events` ledger (dedupe, provenance, notification owner), key `heal:<userId>:<canonical repo_ident>`, boot sweep. `POST /api/sessions/heal` is unchanged (prefix-compatible key only). |
 | Central orchestrator (CORCH) | [corch.md](docs/corch.md) | Milestone CORCH phase 01 - `hub/src/corch/`: per-user backlog (`corch_projects` / `corch_work_items` / `corch_runs`), cookie enrollment + enqueue routes and explicit-scope `POST /api/ext/corch/work-items`, an 8-gate chain (kill switch first, lifetime counter `corch:<work_item_id>` last), claim transaction (per-user advisory lock + partial unique indexes), launch only via `governedLaunch` HEAL policy, bounded requeue (60s, 300s, then blocked + one notification), positive-knowledge reclaim, one reconciler interval + one `not_before` timer, behind `REMO_CORCH_ENABLED` (default OFF, mutually exclusive with `REMO_ORCHESTRATOR_ENABLED`). Fail-closed default quota / workspace / PR lookup: cannot launch in prod yet. **CORCH-02 quota ingest:** `POST/GET /api/quota/snapshot` (explicit `quota:publish` / `quota:read`), `corch_quota_accounts`, one pure fail-closed eligibility function (`quota-eligibility.ts`), a real provider that picks the account with the most headroom per dispatch, waits with a quota `not_before`, and blocks an account after a quota death; quota comes from the slot supervisors' own reports (CORCH-14), an external snapshot is optional. |
 | CORCH status and control | [corch.md](docs/corch.md) | CORCH-11 - `GET /api/corch/queue`, live `corch_queue` WS panel (no polling), `users.corch_paused` remote pause (distinct from the kill switch), item priority PATCH, cancel only `queued` (409 otherwise), read-only Telegram `/queue`. |
-| CORCH Linux slots | [corch-linux-slots.md](docs/corch-linux-slots.md) | CORCH-10 - `Dockerfile.slot` headless per-slot supervisor image (Bun source, non-root, no Tauri/ConPTY, no secret in any layer; runtime-only env), build-only `.woodpecker/slot-image.yaml`, Coolify runbook. Deploys nothing. |
+| CORCH Linux slots | [corch-linux-slots.md](docs/corch-linux-slots.md) | CORCH-10 - `Dockerfile.slot` headless per-slot supervisor image (Bun source, non-root, no Tauri/ConPTY, no secret in any layer; runtime-only env), build-only `.woodpecker/slot-image.yaml`, Coolify runbook. Deploys nothing. The entrypoint background-clones the repos `GH_TOKEN` can reach into `/data/work/<owner>/<name>` (missing only; `REMO_SLOT_CLONE_REPOS=0` disables). |
 
 ## Cross-cutting invariants (do not violate)
 
@@ -667,6 +670,10 @@ Cross-cutting prose + all historical phase rollups: [docs/claude-architecture-no
   that held the rotated key (docs/cloud-session-supervisor.md). Helpers:
   `hub/src/auth/scopes.ts`; enforced by `hub/test/api-keys-scopes.test.ts`. See docs/auth.md.
 - **schema.sql re-runs every boot** — idempotent DDL only; backfills → `hub/scripts/` one-shots.
+- **Orchestrator Stop targets real run ids.** `POST /api/orchestrator/stop` sends `session.stop` with each
+  OPEN `session_runs.id` to the supervisor holding it and closes the rows `user_stopped` (the supervisor keys
+  runs by that id; the old `orchestrator:<sessionId>` value matched nothing). Pinned by
+  `hub/test/orchestrator-stop-route.test.ts`.
 - **Orchestrator:** exactly one open per user (`idx_sessions_orchestrator_unique`); never set
   `orchestrator_enabled=false` without also setting `orchestrator_disabled_explicitly=true`
   (the boot backfill re-enables otherwise). Detail in the architecture-notes archive.

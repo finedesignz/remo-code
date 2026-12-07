@@ -12,6 +12,12 @@
 
 import { aafProvisionConfig } from './flag.ts'
 import type { CorchProject, CorchStore } from './store.ts'
+import {
+  REAL_REQUIRED_CHECKS_DEPS,
+  checkRequiredStatusChecks,
+  describeRequiredChecksFailure,
+  type RequiredChecksDeps,
+} from './required-checks.ts'
 
 export type ProvisionOutcome =
   | { status: 'provisioned'; aafProjectId: string }
@@ -20,9 +26,15 @@ export type ProvisionOutcome =
 export interface ProvisionDeps {
   fetch: (url: string, init: RequestInit) => Promise<Response>
   timeoutMs?: number
+  /**
+   * Default-branch required_status_checks assertion run by provisionProject before AAF is called. AAF derives
+   * required checks from the ruleset and refuses automerge when there are none, so a repo without them stays
+   * aaf_unprovisioned (fail closed). Omitted => not asserted (unit tests of the AAF call only).
+   */
+  requiredChecks?: RequiredChecksDeps
 }
 
-const REAL_DEPS: ProvisionDeps = { fetch: (url, init) => fetch(url, init) }
+const REAL_DEPS: ProvisionDeps = { fetch: (url, init) => fetch(url, init), requiredChecks: REAL_REQUIRED_CHECKS_DEPS }
 const DEFAULT_TIMEOUT_MS = 10_000
 const MAX_RESPONSE_BYTES = 256 * 1024
 const PROJECT_ID_RE = /^[A-Za-z0-9_-]{1,100}$/
@@ -74,6 +86,14 @@ export async function provisionProject(
 ): Promise<CorchProject> {
   if (project.aaf_provision_status === 'provisioned') return project
   try {
+    const slug = repoSlugFromIdent(project.repo_ident)
+    if (deps.requiredChecks && slug && aafProvisionConfig().state === 'on') {
+      const rc = await checkRequiredStatusChecks(slug, project.user_id, deps.requiredChecks)
+      if (!rc.ok) {
+        console.warn(`[corch] aaf provision project=${project.id} refused: ${describeRequiredChecksFailure(rc.reason, slug)}`)
+        return project // stays aaf_unprovisioned: never dispatched
+      }
+    }
     const out = await provisionRepoIdent(project.repo_ident, deps)
     if (out.status === 'aaf_unprovisioned') {
       console.warn(`[corch] aaf provision project=${project.id}: ${out.reason}`)

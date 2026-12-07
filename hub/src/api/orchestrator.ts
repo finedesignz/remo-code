@@ -19,7 +19,8 @@ import {
   updateOrchestratorState,
   findOpenOrchestratorSession,
 } from '../db/orchestrator-dal';
-import { sendToSupervisor, listOnlineSupervisorIdsForUser } from '../ws/supervisor-registry';
+import { sendToSupervisor } from '../ws/supervisor-registry';
+import { endOpenRunsForSession, listOpenRunsForSession } from '../db/supervisor-dal';
 import { launchOrchestrator } from '../orchestrator/auto-launch';
 import { listRunLog } from '../orchestrator/run-log';
 
@@ -96,7 +97,9 @@ orchestrator.post('/start', async (c) => {
     case 'disabled':
       return c.json({ error: 'orchestrator_disabled' }, 409);
     case 'already_running':
-      return c.json({ session_id: res.sessionId, already_running: true }, 200);
+      // `launching: true` = a launch is in flight but its session is not online
+      // yet; a Start after REMO_ORCHESTRATOR_LAUNCH_TIMEOUT_MS relaunches it.
+      return c.json({ session_id: res.sessionId, already_running: true, launching: res.launching === true }, 200);
     case 'no_online_supervisor':
       return c.json({ error: 'no_online_supervisor' }, 409);
     case 'supervisor_has_no_roots':
@@ -135,18 +138,23 @@ orchestrator.post('/stop', async (c) => {
   const userId = c.get('userId') as string;
   const sessionRow = await findOpenOrchestratorSession(userId);
   if (!sessionRow) return c.json({ ok: true, no_session: true });
-  // Fan out a stop to every online supervisor for this user. The supervisor
-  // ignores stops for run_ids it doesn't know about, so this is safe.
-  const targets = listOnlineSupervisorIdsForUser(userId);
-  for (const supId of targets) {
+  // fix/orchestrator-stalled-launch: the supervisor keys its runs by the
+  // session_runs id, so the old `orchestrator:<sessionId>` run_id never matched
+  // and Stop reached nothing. Stop every OPEN run by its real id on the
+  // supervisor that holds it, then close the rows as `user_stopped` (the sacred
+  // sentinel orphan-resume honours) so a later Start launches fresh.
+  const openRuns = await listOpenRunsForSession(sessionRow.id, userId);
+  for (const r of openRuns) {
+    if (!r.supervisor_id) continue;
     try {
-      sendToSupervisor(supId, {
+      sendToSupervisor(r.supervisor_id, {
         type: 'session.stop',
-        req_id: `orch_stop_${Date.now()}`,
-        run_id: `orchestrator:${sessionRow.id}`,
+        req_id: `orch_stop_${r.id}`,
+        run_id: r.id,
         reason: 'user_stop',
       } as any);
     } catch {}
   }
-  return c.json({ ok: true });
+  const ended = await endOpenRunsForSession(sessionRow.id, userId, 'user_stopped');
+  return c.json({ ok: true, runs_stopped: ended });
 });
