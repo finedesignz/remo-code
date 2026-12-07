@@ -29,6 +29,13 @@ describe('buildCloudConfig', () => {
   it('falls back on a bad REMO_MAX_CONCURRENT', () => {
     expect(buildCloudConfig({ REMO_API_KEY: 'k', REMO_MAX_CONCURRENT: 'x' }).max_concurrent).toBe(2)
   })
+  it('non-slot cloud session keeps an explicit REMO_MAX_CONCURRENT=1', () => {
+    expect(buildCloudConfig({ REMO_API_KEY: 'k', REMO_MAX_CONCURRENT: '1' }).max_concurrent).toBe(1)
+  })
+  it('CORCH slot container (REMO_ACCOUNT_SLOT set) floors max_concurrent at 2 so a resident session cannot block CORCH workers', () => {
+    expect(buildCloudConfig({ REMO_API_KEY: 'k', REMO_ACCOUNT_SLOT: 'slot-a', REMO_MAX_CONCURRENT: '1' }).max_concurrent).toBe(2)
+    expect(buildCloudConfig({ REMO_API_KEY: 'k', REMO_ACCOUNT_SLOT: 'slot-a', REMO_MAX_CONCURRENT: '3' }).max_concurrent).toBe(3)
+  })
 })
 
 describe('withStartHook', () => {
