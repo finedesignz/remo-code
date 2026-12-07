@@ -73,6 +73,38 @@ export type LaunchOrchestratorResult =
   | { ok: false; reason: 'internal_error'; error: string };
 
 /**
+ * After a stalled orchestrator run was closed (`launch_timeout`) inside the
+ * launch transaction: free the slot it held and tell its supervisor to drop it,
+ * in case a half-started bridge is still around (unknown run ids are ignored).
+ * Runs whether or not the replacement launch went ahead.
+ */
+async function cleanupStaleRun(
+  staleRun: { id: string; supervisorId: string | null },
+  sessionId: string | null,
+  newRunId: string | null,
+): Promise<void> {
+  console.warn(
+    `[orchestrator] closed stalled launch run=${staleRun.id}` +
+      (newRunId ? ` session=${sessionId}; relaunching as run=${newRunId}` : '; replacement launch refused'),
+  );
+  if (!staleRun.supervisorId) return;
+  try {
+    const { releaseSupervisorSlotIfClosed } = await import('../db/supervisor-dal.ts');
+    await releaseSupervisorSlotIfClosed(staleRun.supervisorId, [staleRun.id]);
+  } catch (err: any) {
+    console.error(`[orchestrator] stalled-run slot release failed run=${staleRun.id}: ${err?.message ?? err}`);
+  }
+  try {
+    sendToSupervisor(staleRun.supervisorId, {
+      type: 'session.stop',
+      req_id: `orch_stale_${staleRun.id}`,
+      run_id: staleRun.id,
+      reason: ORCHESTRATOR_LAUNCH_TIMEOUT_REASON,
+    } as any);
+  } catch {}
+}
+
+/**
  * Resolve cwd + supervisor: prefer the explicitly-requested supervisor (when
  * online), else the user's `preferred_supervisor_id` (when online), else the
  * first online supervisor. cwd is that supervisor's `roots[0]`.
@@ -248,7 +280,7 @@ export async function launchOrchestrator(args: {
         FOR UPDATE
       `;
       const sup = supRows[0];
-      if (!sup) return { kind: 'no_supervisor' as const };
+      if (!sup) return { kind: 'no_supervisor' as const, staleRun };
       const budget = Math.max(1, Number(sup.concurrency_budget ?? 1));
       const override = sup.concurrency_override == null ? null : Math.max(1, Number(sup.concurrency_override));
       const cap = Math.min(override ?? budget, budget * 2);
@@ -257,7 +289,7 @@ export async function launchOrchestrator(args: {
         WHERE supervisor_id = ${target.supervisorId} AND ended_at IS NULL
       `)[0]?.running ?? 0);
       if (running >= cap) {
-        return { kind: 'at_capacity' as const, running, cap };
+        return { kind: 'at_capacity' as const, running, cap, staleRun };
       }
 
       // (4) Run row linked to the orchestrator session (orphan-resumable).
@@ -294,37 +326,21 @@ export async function launchOrchestrator(args: {
       markOrchestratorSession(txResult.sessionId);
       return { ok: false, reason: 'already_running', sessionId: txResult.sessionId, launching: txResult.launching };
     }
+    // The stale-run closure committed with the transaction even when the
+    // replacement launch is refused, so its cleanup must run on these paths too.
     if (txResult.kind === 'no_supervisor') {
+      if (txResult.staleRun) await cleanupStaleRun(txResult.staleRun, null, null);
       return { ok: false, reason: 'no_online_supervisor' };
     }
     if (txResult.kind === 'at_capacity') {
+      if (txResult.staleRun) await cleanupStaleRun(txResult.staleRun, null, null);
       return { ok: false, reason: 'at_capacity', running: txResult.running, cap: txResult.cap };
     }
 
     const { sessionId, runId, createdRow, staleRun } = txResult;
     const reused = !createdRow;
 
-    if (staleRun) {
-      console.warn(`[orchestrator] closed stalled launch run=${staleRun.id} session=${sessionId}; relaunching as run=${runId}`);
-      // Free the slot the stalled run held, and tell its supervisor to drop it in
-      // case a half-started bridge is still around (unknown run ids are ignored).
-      if (staleRun.supervisorId) {
-        try {
-          const { releaseSupervisorSlotIfClosed } = await import('../db/supervisor-dal.ts');
-          await releaseSupervisorSlotIfClosed(staleRun.supervisorId, [staleRun.id]);
-        } catch (err: any) {
-          console.error(`[orchestrator] stalled-run slot release failed run=${staleRun.id}: ${err?.message ?? err}`);
-        }
-        try {
-          sendToSupervisor(staleRun.supervisorId, {
-            type: 'session.stop',
-            req_id: `orch_stale_${staleRun.id}`,
-            run_id: staleRun.id,
-            reason: ORCHESTRATOR_LAUNCH_TIMEOUT_REASON,
-          } as any);
-        } catch {}
-      }
-    }
+    if (staleRun) await cleanupStaleRun(staleRun, sessionId, runId);
 
     // Mark for idle-teardown exemption (the orchestrator is not a WS subscriber).
     markOrchestratorSession(sessionId);
