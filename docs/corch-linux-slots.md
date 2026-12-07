@@ -26,6 +26,7 @@ refuses to start (exit 64) if any required one is missing and never prints a val
 | `REMO_HUB_URL` | yes | Hub origin, for example `https://app.remo-code.com` |
 | `REMO_API_KEY` | yes | This slot's own `purpose='host'` key (`POST /api/api-keys {host:true}`), written to a 0600 `supervisor.json` at start |
 | `CLAUDE_CODE_OAUTH_TOKEN` | yes | Exactly one account's subscription OAuth token; handed to the spawned `claude` child and used by the supervisor itself for the CORCH-14 quota poll (Authorization header only; never logged or sent to the hub). No API key is supported |
+| `REMO_SLOT_CLONE_REPOS` | no | `0` disables the start-up GitHub repo sync (see "GitHub repos"); default on |
 | `REMO_SLOT_QUOTA_INTERVAL_MS` | no | Quota poll cadence, default `300000`, clamped to `60000`..`480000` (docs/corch.md "Built-in quota source") |
 | `GH_TOKEN` | yes | Owner fine-grained PAT (`finedesignz`, enrolled repos only, Contents + Pull requests read/write, 90 days or less; see the runbook item 7). Git credential (also used by `gh api` for `corch.pr_lookup`); the entrypoint refuses to start without it. Wired through an in-memory credential helper (the supervisor already redacts this exact name from child output) scoped to `https://$REMO_GIT_HOST` (default `github.com`) only; nothing written to disk |
 
@@ -39,6 +40,16 @@ operator-edited file is never overwritten.
 
 - `/data/claude`: this slot's Claude config dir (`CLAUDE_CONFIG_DIR` of the child). Persist per slot.
 - `/data/work`: repo checkouts and CORCH worktrees. Persist per slot.
+
+## GitHub repos
+
+On every start the entrypoint loads the GitHub repos `GH_TOKEN` can reach (`GET /user/repos`, owner and organization
+repos, archived ones skipped) into `/data/work/<owner>/<name>`: the same canonical path `corch.worktree_ensure` uses,
+so CORCH reuses these clones. It runs in the background (supervisor start is never delayed or failed by it), clones
+only what is missing and never touches an existing path (no pull, no fetch). The supervisor's periodic repo rescan
+reports new clones to the hub, so they appear in the repo list within one rescan interval. A repo the token cannot
+read is not listed; widen the PAT's repository selection to load more. `REMO_SLOT_CLONE_REPOS=0` turns the sync off;
+it also does not run when `REMO_GIT_HOST` is not `github.com`.
 
 ## Update path
 

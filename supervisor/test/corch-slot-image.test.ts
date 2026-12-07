@@ -89,6 +89,19 @@ describe('slot entrypoint', () => {
     expect(ep).not.toMatch(/echo[^\n]*\$\{?(CLAUDE_CODE_OAUTH_TOKEN|REMO_API_KEY)/)
     expect(ep).not.toMatch(/ANTHROPIC_API_KEY/)
   })
+  test('loads GitHub repos in the background at the corch canonical path, never touching an existing checkout', () => {
+    expect(ep).toMatch(/sync_github_repos &/)
+    expect(ep).toMatch(/dest="\$root\/\$full"/)
+    expect(ep).toMatch(/\[ -e "\$dest" \] && continue/)
+    expect(ep).toMatch(/REMO_SLOT_CLONE_REPOS:-1/)
+    // The sync starts before the exec and only ever talks to github.com (the host the credential helper covers by default).
+    expect(ep.indexOf('sync_github_repos &')).toBeLessThan(ep.indexOf('exec bun src/index.ts run'))
+    expect(ep).toMatch(/git clone[^\n]*https:\/\/github\.com\/\$\{full\}\.git/)
+    expect(ep).not.toMatch(/git (pull|fetch|reset|checkout)/)
+    // Publishing declines when the path appeared meanwhile, and archived repos never end paging early.
+    expect(ep).toMatch(/mv -n -T "\$tmp\/repo" "\$dest"/)
+    expect(ep).toMatch(/if \.archived then "-" else \.full_name end/)
+  })
   test('execs the Bun supervisor source', () => {
     expect(ep).toMatch(/exec bun src\/index\.ts run/)
   })
