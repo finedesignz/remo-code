@@ -98,6 +98,9 @@ describe('slot entrypoint', () => {
     expect(ep.indexOf('sync_github_repos &')).toBeLessThan(ep.indexOf('exec bun src/index.ts run'))
     expect(ep).toMatch(/git clone[^\n]*https:\/\/github\.com\/\$\{full\}\.git/)
     expect(ep).not.toMatch(/git (pull|fetch|reset|checkout)/)
+    // Publishing declines when the path appeared meanwhile, and archived repos never end paging early.
+    expect(ep).toMatch(/mv -n -T "\$tmp\/repo" "\$dest"/)
+    expect(ep).toMatch(/if \.archived then "-" else \.full_name end/)
   })
   test('execs the Bun supervisor source', () => {
     expect(ep).toMatch(/exec bun src\/index\.ts run/)

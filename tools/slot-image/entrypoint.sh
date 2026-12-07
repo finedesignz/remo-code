@@ -41,15 +41,17 @@ sync_github_repos() {
   page=1; cloned=0
   while [ "$page" -le 20 ]; do
     list="$(gh api "user/repos?per_page=100&page=${page}&affiliation=owner,organization_member" \
-      --jq '.[] | select(.archived | not) | .full_name' 2>/dev/null)" || { echo "[remo-slot] GitHub repo list failed (page $page)" >&2; break; }
-    [ -n "$list" ] || break
+      --jq '.[] | if .archived then "-" else .full_name end' 2>/dev/null)" || { echo "[remo-slot] GitHub repo list failed (page $page)" >&2; break; }
+    [ -n "$list" ] || break   # an archived repo prints "-" (skipped below), so only a truly empty page ends paging
     for full in $list; do
       case "$full" in */*/*|*..*|.*|*/.*|-*|*[!A-Za-z0-9._/-]*) continue ;; */*) ;; *) continue ;; esac
       dest="$root/$full"
       [ -e "$dest" ] && continue
       rm -rf "$tmp/repo"
       if git clone --quiet --no-recurse-submodules "https://github.com/${full}.git" "$tmp/repo" >/dev/null 2>&1; then
-        mkdir -p "$(dirname "$dest")" && mv "$tmp/repo" "$dest" && cloned=$((cloned + 1))
+        # -n -T: decline when the path appeared meanwhile (corch.worktree_ensure clones here too); never nest into it.
+        mkdir -p "$(dirname "$dest")" && mv -n -T "$tmp/repo" "$dest" 2>/dev/null || true
+        if [ -e "$tmp/repo" ]; then rm -rf "$tmp/repo"; else cloned=$((cloned + 1)); fi
       else
         echo "[remo-slot] clone failed: $full" >&2
       fi
