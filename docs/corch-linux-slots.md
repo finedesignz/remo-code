@@ -57,6 +57,14 @@ Rebuild the image from the target commit and redeploy the slot app (one at a tim
 restart and the hub reclaims it by lease). Volumes keep the config and checkouts. Rotating a slot token is an owner
 action: change the Coolify runtime secret and redeploy.
 
+## Slots never host the orchestrator
+
+The per-user orchestrator session runs on its home host (the owner's PC). A slot supervisor (one that
+advertises `account_slot`) is skipped by orchestrator target selection unless it is the explicit request or the
+user's `preferred_supervisor_id`, and a `supervisor.hello` from a slot never auto-launches the orchestrator
+(`slot_supervisor`). An existing orchestrator row pins its host (hostname + project_dir under that supervisor's
+roots); if that host is offline the launch answers `no_online_supervisor` rather than moving to a slot.
+
 ## Registration check
 
 1. Container log shows the supervisor connecting; no `[remo-slot] ... is required` line.
