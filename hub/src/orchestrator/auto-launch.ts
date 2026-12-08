@@ -104,10 +104,29 @@ async function cleanupStaleRun(
   } catch {}
 }
 
+/** Backslashes to slashes, trimmed, no trailing slash, lowercased (Windows paths are case-insensitive). */
+function normPath(p: string): string {
+  return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+function isUnderRoot(dir: string, root: string): boolean {
+  const d = normPath(dir);
+  const r = normPath(root);
+  return d === r || d.startsWith(r + '/');
+}
+
 /**
- * Resolve cwd + supervisor: prefer the explicitly-requested supervisor (when
- * online), else the user's `preferred_supervisor_id` (when online), else the
- * first online supervisor. cwd is that supervisor's `roots[0]`.
+ * Resolve cwd + supervisor. The orchestrator lives on ONE home host (the owner's
+ * PC); a headless CORCH slot supervisor (advertises `account_slot`) is a worker
+ * and never a default target.
+ *
+ *  1. An open orchestrator session row PINS the host: the online supervisor whose
+ *     hostname equals the row's hostname AND whose roots contain the row's
+ *     project_dir. cwd is the row's project_dir. Home host offline (or a slot not
+ *     explicitly preferred) => `no_online_supervisor`; never hop to another host.
+ *  2. No row: the explicitly-requested supervisor, else the user's
+ *     `preferred_supervisor_id`, else the first online NON-slot supervisor.
+ *     A slot is chosen only when it is that explicit/preferred supervisor.
  *
  * Reads roots from the in-memory registry entry first (authoritative, freshest)
  * and falls back to the DB supervisor row.
@@ -115,6 +134,7 @@ async function cleanupStaleRun(
 async function resolveTarget(
   userId: string,
   preferSupervisorId?: string,
+  existing?: { hostname?: string | null; project_dir?: string | null } | null,
 ): Promise<
   | { ok: true; supervisorId: string; cwd: string; hostname: string }
   | { ok: false; reason: 'no_online_supervisor' | 'supervisor_has_no_roots' }
@@ -130,17 +150,40 @@ async function resolveTarget(
   const preferredRow = await sql<{ preferred_supervisor_id: string | null }[]>`
     SELECT preferred_supervisor_id FROM users WHERE id = ${userId}
   `;
-  const preferredId = preferSupervisorId ?? preferredRow[0]?.preferred_supervisor_id ?? null;
+  const userPreferredId = preferredRow[0]?.preferred_supervisor_id ?? null;
+  const rootsOf = (s: { id: string; roots?: string[] }): string[] => {
+    const entry = getSupervisor(s.id);
+    return entry?.roots && entry.roots.length > 0 ? entry.roots : Array.isArray(s.roots) ? s.roots : [];
+  };
+  const isSlot = (id: string): boolean => !!getSupervisor(id)?.accountSlot;
+  // A slot is eligible only when explicitly requested or the user's preferred host.
+  const slotAllowed = (id: string): boolean => id === preferSupervisorId || id === userPreferredId;
 
+  const existingHost = String(existing?.hostname ?? '').trim().toLowerCase();
+  const existingDir = String(existing?.project_dir ?? '').trim();
+  if (existing && existingHost && existingDir) {
+    const hosts = online.filter(
+      (s) =>
+        String(s.hostname || '').trim().toLowerCase() === existingHost &&
+        rootsOf(s).some((r) => isUnderRoot(existingDir, r)) &&
+        (!isSlot(s.id) || slotAllowed(s.id)),
+    );
+    const home =
+      hosts.find((s) => s.id === preferSupervisorId) ||
+      hosts.find((s) => s.id === userPreferredId) ||
+      hosts[0];
+    if (!home) return { ok: false, reason: 'no_online_supervisor' };
+    return { ok: true, supervisorId: home.id, cwd: existingDir, hostname: String(home.hostname || '') };
+  }
+
+  const eligible = online.filter((s) => !isSlot(s.id) || slotAllowed(s.id));
   const target =
-    (preferSupervisorId && online.find((s) => s.id === preferSupervisorId)) ||
-    (preferredId && online.find((s) => s.id === preferredId)) ||
-    online[0]!;
+    (preferSupervisorId && eligible.find((s) => s.id === preferSupervisorId)) ||
+    (userPreferredId && eligible.find((s) => s.id === userPreferredId)) ||
+    eligible.find((s) => !isSlot(s.id));
+  if (!target) return { ok: false, reason: 'no_online_supervisor' };
 
-  const entry = getSupervisor(target.id);
-  const roots: string[] = (entry?.roots && entry.roots.length > 0)
-    ? entry.roots
-    : (Array.isArray(target.roots) ? target.roots : []);
+  const roots = rootsOf(target);
   if (roots.length === 0) return { ok: false, reason: 'supervisor_has_no_roots' };
 
   return { ok: true, supervisorId: target.id, cwd: roots[0]!, hostname: String(target.hostname || '') };
@@ -196,7 +239,7 @@ export async function launchOrchestrator(args: {
       return { ok: false, reason: 'already_running', sessionId: existing.id };
     }
 
-    const target = await resolveTarget(args.userId, args.preferSupervisorId);
+    const target = await resolveTarget(args.userId, args.preferSupervisorId, existing);
     if (!target.ok) return { ok: false, reason: target.reason };
 
     const rawHubApiKey = generateToken('remokey_');
@@ -464,6 +507,17 @@ export async function maybeAutoLaunchOrchestrator(args: {
     // Row already exists → orphan-resume owns the run. No-op (no double-spawn).
     const existing = await findOpenOrchestratorSession(args.userId);
     if (existing) return { launched: false, reason: 'already_exists' };
+
+    // A CORCH slot hello never pulls the orchestrator onto the slot; only the
+    // user's explicit preferred supervisor may host it there.
+    if (getSupervisor(args.supervisorId)?.accountSlot) {
+      const pref = await sql<{ preferred_supervisor_id: string | null }[]>`
+        SELECT preferred_supervisor_id FROM users WHERE id = ${args.userId}
+      `;
+      if (pref[0]?.preferred_supervisor_id !== args.supervisorId) {
+        return { launched: false, reason: 'slot_supervisor' };
+      }
+    }
 
     const res = await launchOrchestrator({
       userId: args.userId,

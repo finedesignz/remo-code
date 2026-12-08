@@ -340,13 +340,23 @@ export async function recentlyDisconnectedForProjectDir(
   projectDir: string,
   withinSeconds: number = 30,
 ) {
+  // A hub-initiated launch (session_runs row opened AFTER the delete, still open,
+  // same dir) is the opposite of a stale reconnect: its bridge must connect. Only a
+  // stale agent survives a delete WITHOUT a newer launch, so only that is refused.
   const rows = await sql`
-    SELECT id, deleted_at FROM sessions
-    WHERE user_id = ${userId}
-      AND project_dir = ${projectDir}
-      AND deleted_at IS NOT NULL
-      AND deleted_at > now() - (${withinSeconds} || ' seconds')::interval
-    ORDER BY deleted_at DESC LIMIT 1
+    SELECT s.id, s.deleted_at FROM sessions s
+    WHERE s.user_id = ${userId}
+      AND s.project_dir = ${projectDir}
+      AND s.deleted_at IS NOT NULL
+      AND s.deleted_at > now() - (${withinSeconds} || ' seconds')::interval
+      AND NOT EXISTS (
+        SELECT 1 FROM session_runs r
+        WHERE r.user_id = s.user_id
+          AND r.ended_at IS NULL
+          AND r.started_at > s.deleted_at
+          AND lower(replace(r.repo_path, ${'\\'}, '/')) = lower(${projectDir})
+      )
+    ORDER BY s.deleted_at DESC LIMIT 1
   `;
   return rows[0] ?? null;
 }

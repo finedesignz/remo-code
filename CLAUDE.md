@@ -677,6 +677,14 @@ Cross-cutting prose + all historical phase rollups: [docs/claude-architecture-no
 - **Orchestrator:** exactly one open per user (`idx_sessions_orchestrator_unique`); never set
   `orchestrator_enabled=false` without also setting `orchestrator_disabled_explicitly=true`
   (the boot backfill re-enables otherwise). Detail in the architecture-notes archive.
+  **Host pinning (`resolveTarget`, `hub/src/orchestrator/auto-launch.ts`):** an open orchestrator row
+  pins its HOME host - the online supervisor whose hostname equals the row's and whose roots contain the
+  row's `project_dir`; cwd stays the row's `project_dir`; home offline => `no_online_supervisor`, never a
+  hop. No row: explicit request, else `preferred_supervisor_id`, else the first online NON-slot
+  supervisor. A supervisor advertising `account_slot` (CORCH slot) is never a default or hello-triggered
+  target (`maybeAutoLaunchOrchestrator` returns `slot_supervisor`); only explicit/preferred. A stop then
+  Start inside 30s is not refused as a stale reconnect (`recentlyDisconnectedForProjectDir` ignores a
+  delete that a newer open `session_runs` row for the same dir post-dates).
 
 ## Deployment / Releases
 
