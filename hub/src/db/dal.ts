@@ -354,7 +354,7 @@ export async function recentlyDisconnectedForProjectDir(
         WHERE r.user_id = s.user_id
           AND r.ended_at IS NULL
           AND r.started_at > s.deleted_at
-          AND replace(r.repo_path, ${'\\'}, '/') = ${projectDir}
+          AND lower(replace(r.repo_path, ${'\\'}, '/')) = lower(${projectDir})
       )
     ORDER BY s.deleted_at DESC LIMIT 1
   `;
