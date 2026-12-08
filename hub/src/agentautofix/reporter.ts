@@ -106,6 +106,17 @@ function isNoise(fields: SelfErrorForward): boolean {
   const value = fields.errorValue || ''
   if (/\bAbortError\b/i.test(type)) return true
   if (/^(?:read |write )?ECONNRESET\b/i.test(value.trim())) return true
+  // Next.js 14 `NextServerActionNotFound` — "Failed to find Server Action ..." —
+  // fires whenever a stale client bundle (an old deployment's build id, or a
+  // scanner replaying an arbitrary/expired action id such as the literal 'x')
+  // posts an action id the current server build never registered. It is not a
+  // code defect reachable by a fix here: the real causes are (a) a client on an
+  // old deployment hitting a server that rotated its action-id encryption key
+  // between deploys, or (b) automated scanner traffic probing random action ids.
+  // Match on the discrete error shape only — anchored to the message text
+  // Next.js itself emits for this class, never a generic substring.
+  if (/^Failed to find Server Action\b/i.test(value.trim())) return true
+  if (/\bNextServerActionNotFound\b/.test(type)) return true
   return false
 }
 
