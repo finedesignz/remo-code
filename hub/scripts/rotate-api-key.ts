@@ -22,7 +22,14 @@
  *   bun run hub/scripts/rotate-api-key.ts rotate --user <email> --key-id <uuid>
  *   bun run hub/scripts/rotate-api-key.ts rotate --user <email> --prefix <remokey_…first-14-chars>
  *   bun run hub/scripts/rotate-api-key.ts mint   --user <email> (--scopes a,b | --legacy-full-access) [--name <n>] [--host]
+ *   bun run hub/scripts/rotate-api-key.ts revoke --user <email> (--key-id <uuid> | --prefix <key_prefix>)
  *   bun run hub/scripts/rotate-api-key.ts list   --user <email>
+ *
+ * `revoke` mirrors the cookie-only `DELETE /api/api-keys/:id` (see
+ * hub/src/api/api-keys.ts): it sets api_keys.revoked_at and records an
+ * auth_events `token_delete` entry, WITHOUT minting a replacement — for a key
+ * that should simply go away (e.g. a stray ext-scope key) rather than be
+ * rotated.
  *
  * The plaintext key is printed ONCE to stdout and never stored.
  */
@@ -44,6 +51,7 @@ function usage(): never {
     `${TAG} usage:\n` +
       `  rotate --user <email> (--key-id <uuid> | --prefix <key_prefix>)\n` +
       `  mint   --user <email> [--name <name>] (--scopes agent,ext:read,... | --legacy-full-access) [--host]\n` +
+      `  revoke --user <email> (--key-id <uuid> | --prefix <key_prefix>)\n` +
       `  list   --user <email>`,
   )
   process.exit(2)
@@ -56,7 +64,7 @@ function prefixOf(rawKey: string): string {
 async function main(): Promise<number> {
   const cmd = process.argv[2]
   const email = arg('user')
-  if (!cmd || !email || !['rotate', 'mint', 'list'].includes(cmd)) usage()
+  if (!cmd || !email || !['rotate', 'mint', 'list', 'revoke'].includes(cmd)) usage()
 
   if (!process.env.DATABASE_URL) {
     console.error(`${TAG} DATABASE_URL is required (refusing to fall back to the localhost default)`)
@@ -138,6 +146,39 @@ async function main(): Promise<number> {
     }
     console.log(`${TAG} new key (shown once):`)
     console.log(rawKey)
+    return 0
+  }
+
+  if (cmd === 'revoke') {
+    let keyId = arg('key-id')
+    const prefix = arg('prefix')
+    if (!keyId && !prefix) usage()
+    if (!keyId) {
+      const matches = (await dal.listApiKeys(userId) as any[]).filter((k) => k.key_prefix === prefix)
+      if (matches.length !== 1) {
+        console.error(`${TAG} prefix matched ${matches.length} active key(s); use --key-id`)
+        return 1
+      }
+      keyId = matches[0].id
+    }
+    const revoked = await dal.revokeApiKeyById(userId, keyId!)
+    if (!revoked) {
+      console.error(`${TAG} no active key with that id for this user`)
+      return 1
+    }
+    try {
+      await dal.recordAuthEvent({
+        userId,
+        eventType: 'token_delete',
+        ip: null,
+        userAgent: 'cli:rotate-api-key',
+        metadata: { key_id: keyId, via: 'cli' },
+      })
+    } catch (e) { console.error(`${TAG} WARNING: audit event not recorded:`, (e as Error)?.message ?? e) }
+    console.log(`${TAG} revoked ${keyId} (purpose=${revoked.purpose}) — no replacement minted.`)
+    if (revoked.purpose === 'supervisor' || revoked.purpose === 'host') {
+      console.log(`${TAG} NOTE: no hot-swap from the CLI — any host still using this key will fail auth on its next connect.`)
+    }
     return 0
   }
 
