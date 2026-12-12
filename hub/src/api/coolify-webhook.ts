@@ -299,6 +299,16 @@ export async function fetchTriageLogSnippet(
     if (res.status === 400 && /application is not running/i.test(detail)) {
       return '[log_unavailable: application_not_running]'
     }
+    // A 401/403 here means the configured COOLIFY_TOKEN itself is rejected by
+    // the Coolify API (expired/rotated/wrong-scope token, or wrong
+    // COOLIFY_BASE_URL pointed at a different instance) — distinct from a
+    // generic transport failure, and distinct from "app not running". Giving
+    // this its own explicit marker lets the triage model (and anyone reading
+    // the run's output_snippet) see the real cause instead of a bare status
+    // code, and matches the existing pattern for `application_not_running`.
+    if (res.status === 401 || res.status === 403) {
+      return '[log_fetch_failed: coolify_unauthenticated — COOLIFY_TOKEN rejected (expired/rotated/wrong scope) or COOLIFY_BASE_URL points at the wrong instance]'
+    }
     return `[log_fetch_failed: status=${res.status} ${detail}`.trim() + ']'
   }
   if (!res.logs) return '[log_fetch_failed: empty log body]'
