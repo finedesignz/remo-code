@@ -307,7 +307,7 @@ export async function fetchTriageLogSnippet(
     // the run's output_snippet) see the real cause instead of a bare status
     // code, and matches the existing pattern for `application_not_running`.
     if (res.status === 401 || res.status === 403) {
-      return '[log_fetch_failed: coolify_unauthenticated — COOLIFY_TOKEN rejected (expired/rotated/wrong scope) or COOLIFY_BASE_URL points at the wrong instance]'
+      return `[log_fetch_failed: status=${res.status} coolify_unauthenticated — COOLIFY_TOKEN rejected (expired/rotated/wrong scope) or COOLIFY_BASE_URL points at the wrong instance]`
     }
     return `[log_fetch_failed: status=${res.status} ${detail}`.trim() + ']'
   }
