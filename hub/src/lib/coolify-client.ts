@@ -87,7 +87,14 @@ export async function fetchAppLogs(
       signal: AbortSignal.timeout(20_000),
     })
     if (!res.ok) {
-      const detail = (await res.text().catch(() => '')).slice(0, 500)
+      let detail = (await res.text().catch(() => '')).slice(0, 500)
+      // 401/403 from Coolify almost always means COOLIFY_TOKEN is stale, wrong,
+      // or scoped to the wrong team/instance (triage triage noise "LogFetchUnauthorized":
+      // the triage model and the triage dispatch sink both need a diagnosable
+      // reason rather than an opaque status code when the token itself is bad).
+      if ((res.status === 401 || res.status === 403) && !detail) {
+        detail = 'Unauthenticated — check COOLIFY_TOKEN / COOLIFY_BASE_URL'
+      }
       return { ok: false, status: res.status, logs: '', detail }
     }
     const body = await res.text().catch(() => '')

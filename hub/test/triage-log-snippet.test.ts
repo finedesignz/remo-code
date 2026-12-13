@@ -62,6 +62,7 @@ describe('fetchTriageLogSnippet', () => {
     })
     expect(out).toContain('log_fetch_failed')
     expect(out).toContain('401')
+    expect(out).toContain('coolify_unauthenticated')
   })
 
   it('marks an empty log body explicitly', async () => {
