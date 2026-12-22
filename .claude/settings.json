@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__MCP_Factory__mcp-factory",
+      "mcp__MCP_Factory__skills"
+    ]
+  }
+}
