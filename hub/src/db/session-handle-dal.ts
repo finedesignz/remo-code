@@ -4,9 +4,12 @@ export type HandleBindResult =
   | { ok: true; sessionId: string }
   | { ok: false; reason: 'unknown_session_handle' | 'session_disconnected' | 'session_handle_dir_mismatch' }
 
-/** Hosts report one directory with either separator, and Windows ignores case. */
-function sameDir(a: string, b: string): boolean {
-  const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+/** Same directory, ignoring separator style and, for Windows paths only, case. */
+export function sameDir(a: string, b: string): boolean {
+  const norm = (p: string) => {
+    const s = p.replace(/\\/g, '/').replace(/\/+$/, '')
+    return /^([a-z]:|\/\/)/i.test(s) ? s.toLowerCase() : s
+  }
   return norm(a) === norm(b)
 }
 

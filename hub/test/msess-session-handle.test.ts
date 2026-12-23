@@ -23,6 +23,19 @@ const GIT = {
   git_remote: 'https://github.com/acme/app.git', git_origin_github: { owner: 'acme', repo: 'app' },
 }
 
+describe('sameDir', () => {
+  test.each([
+    ['C:/GitHub/App', 'c:\\GitHub\\app\\', true],
+    ['//host/Share/app', '\\\\HOST\\share\\app', true],
+    ['/srv/app', '/srv/app/', true],
+    ['/srv/App', '/srv/app', false],
+    ['C:/a', 'D:/a', false],
+  ])('%s vs %s', async (a, b, same) => {
+    const { sameDir } = await import('../src/db/session-handle-dal.ts')
+    expect(sameDir(a, b)).toBe(same)
+  })
+})
+
 maybe('session handle identity (real Postgres, isolated schema)', () => {
   let admin: any
   let sql: any
