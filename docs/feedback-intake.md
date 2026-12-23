@@ -45,7 +45,7 @@ image) and calls `routeHeal` (`docs/self-heal-routing.md`):
 - no `ensureOnline` hook; an offline bound session is woken only through the governed autospawn
   (shared allowlist, heal armed, supervisor online), otherwise the submission fails fast with
   `no_routable_session` and one owner notification;
-- the shared seven-gate chain (kill switch, then `sharedTreeGate`, then the caps) applies, including the Phase 4 lifetime counter and the session
+- the shared eight-gate chain (kill switch, then `sharedTreeGate`, then the caps) applies, including the Phase 4 lifetime counter and the session
   inject-rate gate; a duplicate submission within `REMO_HEAL_DEDUPE_WINDOW_MS` maps to
   `skipped/deduped`.
 

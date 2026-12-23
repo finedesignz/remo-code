@@ -232,7 +232,7 @@ With `REMO_HEAL_UNIFIED` ON (default OFF), `dispatchPendingError` builds an `err
   repo-mismatched session is never dispatched into, with no silent repo fallback;
 - no `ensureOnline` hook is used; an offline bound session is woken only through the governed
   autospawn (repo on the shared allowlist, heal armed, supervisor online), otherwise it fails fast;
-- the seven-gate chain (kill switch, then `sharedTreeGate`, then the caps) now includes the Phase 4 lifetime counter (`heal:<userId>:<repo_ident>`) and the
+- the eight-gate chain (kill switch, then `sharedTreeGate`, then the caps) now includes the Phase 4 lifetime counter (`heal:<userId>:<repo_ident>`) and the
   session inject-rate gate; the dedupe key is `err:<project>:<fingerprint>` over
   `REMO_HEAL_DEDUPE_WINDOW_MS`;
 - an un-routable report finalizes the error row `skipped` (reason such as `bound_session_unavailable`
