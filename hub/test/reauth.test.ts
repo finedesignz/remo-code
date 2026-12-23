@@ -34,7 +34,7 @@ describe('requireRecentAuth', () => {
     verifyAuthSessionCookie.mockImplementation(async () => null);
     const res = await buildApp().request('/sensitive', { method: 'POST' });
     expect(res.status).toBe(401);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.error).toBe('re_auth_required');
   });
 
@@ -46,7 +46,7 @@ describe('requireRecentAuth', () => {
     }));
     const res = await buildApp().request('/sensitive', { method: 'POST' });
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.userId).toBe('u-1');
   });
 
@@ -70,7 +70,7 @@ describe('requireRecentAuth', () => {
     }));
     const res = await buildApp().request('/sensitive', { method: 'POST' });
     expect(res.status).toBe(401);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.error).toBe('re_auth_required');
     expect(body.max_age_seconds).toBe(900);
   });
@@ -88,7 +88,7 @@ describe('requireRecentAuth', () => {
       headers: { Authorization: `Bearer ${token}` },
     });
     expect(res.status).toBe(401);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.error).toBe('re_auth_required');
     expect(body.reason).toBe('no_cookie_session');
   });

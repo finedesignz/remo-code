@@ -97,7 +97,7 @@ describe('/api/ext/work enqueue failure', () => {
     state.createShouldThrow = true
     const res = await postWork()
     expect(res.status).toBe(502)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.error).toBe('enqueue_failed')
     expect(body.work_id).toBe('work-1')
     // The work run was driven to terminal 'failed' — never left 'queued'.

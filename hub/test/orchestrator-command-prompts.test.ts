@@ -168,7 +168,7 @@ function spyInject(outcomeKind: string) {
       calls.push({ req, gateNames: pdeps.gates.map((g: any) => g.name) })
       return { kind: outcomeKind, runId: req.token }
     }) as any,
-  }
+  } as Partial<InjectDeps> as InjectDeps
   return { deps, calls }
 }
 
@@ -197,7 +197,7 @@ describe('makeLiveSeams.executeCommand — rides the dispatch pipeline', () => {
       isSessionLive: async () => true,
       resolveCounterKey: async () => 'task:T1', // PTYCAP-04: no DB in this unit test
       dispatch: (async () => ({ kind: 'skipped', reason: 'over_daily_cost_cap:$10.42>=$10.00' })) as any,
-    }
+    } as Partial<InjectDeps> as InjectDeps
     const seams = makeLiveSeams(deps)
     const res = await seams.executeCommand(
       { command: 'gsd-execute-phase', propose: false, priority: 0, microPrompt: null },
@@ -215,7 +215,7 @@ describe('makeLiveSeams.executeCommand — rides the dispatch pipeline', () => {
         dispatched = true
         return { kind: 'dispatched', runId: 'x' }
       }) as any,
-    }
+    } as Partial<InjectDeps> as InjectDeps
     const seams = makeLiveSeams(deps)
     const res = await seams.executeCommand(
       { command: 'gsd-plan-phase', propose: false, priority: 0, microPrompt: null },

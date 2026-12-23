@@ -52,7 +52,7 @@ describe('authMiddleware dual-auth', () => {
     }));
     const res = await buildApp().request('/me');
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.userId).toBe('u-cookie');
     expect(body.method).toBe('session_cookie');
   });
@@ -75,7 +75,7 @@ describe('authMiddleware dual-auth', () => {
       user: { id: 'u-cookie', email: 'cookie@x.com', role: 'user' },
     }));
     const res = await buildApp().request('/me', { headers: { Authorization: 'Bearer xyz' } });
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.userId).toBe('u-cookie');
     expect(body.method).toBe('session_cookie');
     // Bearer verify never even called.

@@ -123,7 +123,8 @@ export interface NotifyInput {
   userId: string;
   sessionId: string;
   event: NotifyEvent;
-  level: NotifyLevel;
+  /** `warning` is hub-raised only (cap-approach alert); agents emit info | blocking. */
+  level: NotifyLevel | 'warning';
   /** Human-readable one-liner (the sentinel `detail`). */
   detail: string;
   channels: NotifyChannel[];

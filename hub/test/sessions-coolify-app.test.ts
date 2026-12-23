@@ -76,7 +76,7 @@ describe('GET /api/sessions/:id/coolify-app', () => {
   test('resolves uuid + slug for a repo-keyed session with a cached app', async () => {
     const res = await app.request(`/api/sessions/${SESSION_KEYED}/coolify-app`)
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.application_uuid).toBe('app-uuid-123')
     // Slug derived from the git remote's repo name.
     expect(body.app_slug).toBe('remo-code')
@@ -85,7 +85,7 @@ describe('GET /api/sessions/:id/coolify-app', () => {
   test('returns nulls for a session with no repo_key', async () => {
     const res = await app.request(`/api/sessions/${SESSION_NOREPO}/coolify-app`)
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.application_uuid).toBeNull()
     expect(body.app_slug).toBeNull()
   })
@@ -93,7 +93,7 @@ describe('GET /api/sessions/:id/coolify-app', () => {
   test('falls back to github_repo slug when no Coolify app is cached', async () => {
     const res = await app.request(`/api/sessions/${SESSION_NOAPP}/coolify-app`)
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.application_uuid).toBeNull()
     expect(body.app_slug).toBe('other')
   })

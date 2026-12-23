@@ -25,7 +25,7 @@ describe('requireAdmin', () => {
   test('user role → 403', async () => {
     const r = await build('user').request('/x');
     expect(r.status).toBe(403);
-    const body = await r.json();
+    const body = (await r.json()) as any;
     expect(body.error).toBe('forbidden');
     expect(body.reason).toBe('admin_required');
   });

@@ -77,7 +77,7 @@ mock.module('../src/ws/registry.ts', () => ({
   listOnlineAgentSessionsForUser: () => ['sess-storm'],
 }))
 
-const { dispatchTriage } = await import('../src/api/coolify-webhook.ts?storm')
+const { dispatchTriage } = (await import('../src/api/coolify-webhook.ts?storm' as string)) as typeof import('../src/api/coolify-webhook.ts')
 
 afterAll(() => mock.restore())
 

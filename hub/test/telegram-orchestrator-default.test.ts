@@ -259,11 +259,11 @@ describe("Telegram default → orchestrator fallback", () => {
     state.user.telegram_default_explicit = false;
     const res = await postCallback("s:sess_picked");
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.outcome).toBe("callback_session_set");
     // Persisted as EXPLICIT (deliberate user choice) — identical to /session.
     expect(state.setDefaults).toContainEqual({ userId: LINKED_USER_ID, sessionId: "sess_picked", explicit: true });
-    expect(state.user.telegram_default_session_id).toBe("sess_picked");
+    expect<string | null>(state.user.telegram_default_session_id).toBe("sess_picked");
     expect(state.user.telegram_default_explicit).toBe(true);
   });
 
@@ -288,9 +288,9 @@ describe("Telegram default → orchestrator fallback", () => {
     state.user.telegram_default_explicit = false;
     const res = await postCallback("s:sess_offline");
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.outcome).toBe("callback_session_set");
-    expect(state.user.telegram_default_session_id).toBe("sess_offline");
+    expect<string | null>(state.user.telegram_default_session_id).toBe("sess_offline");
     expect(state.user.telegram_default_explicit).toBe(true);
   });
 

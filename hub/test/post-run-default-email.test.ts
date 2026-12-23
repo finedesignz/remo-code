@@ -19,12 +19,13 @@ describe('buildDefaultEmailActions', () => {
   test('(a) root run, zero actions, email_summary=true → one notify_email, no `to`', () => {
     const out = buildDefaultEmailActions(baseTask, 0, [])
     expect(out.length).toBe(1)
-    expect(out[0].type).toBe('notify_email')
-    expect(out[0].on).toBe('always')
+    const [action] = out
+    if (action.type !== 'notify_email') throw new Error(`expected notify_email, got ${action.type}`)
+    expect(action.on).toBe('always')
     // `to` omitted ⇒ executeEmail resolves to the owner's account email.
-    expect(out[0].config.to).toBeUndefined()
-    expect(out[0].config.subject).toContain('{{task_name}}')
-    expect(out[0].config.body).toContain('{{status}}')
+    expect(action.config.to).toBeUndefined()
+    expect(action.config.subject).toContain('{{task_name}}')
+    expect(action.config.body).toContain('{{status}}')
   })
 
   test('(b) root run that already has a notify_email → no duplicate', () => {

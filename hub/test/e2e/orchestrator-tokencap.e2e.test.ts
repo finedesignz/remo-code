@@ -26,6 +26,7 @@
 // Skips cleanly without REMO_E2E_DB_URL.
 
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test'
+import type { InjectDeps } from '../../src/orchestrator/inject.ts'
 
 const HAS_TEST_DB = !!process.env.REMO_E2E_DB_URL
 const maybe = HAS_TEST_DB ? describe : describe.skip
@@ -92,12 +93,12 @@ maybe('fix/stop-the-bleed e2e — the daily TOKEN cap fires on the real inject p
     }
   }
 
-  function injectDeps(channel: unknown): import('../../src/orchestrator/inject.ts').InjectDeps {
+  function injectDeps(channel: unknown): InjectDeps {
     return {
       dispatch: pipelineMod.dispatch, // REAL dispatch → REAL gate list
       getChannel: ((sid: string) => (sid === h.sessionId ? channel : undefined)) as any,
       isSessionLive: (async (sid: string) => sid === h.sessionId) as any,
-    }
+    } as Partial<InjectDeps> as InjectDeps
   }
 
   async function messageCount(): Promise<number> {

@@ -97,7 +97,7 @@ export function _resetReplayBufferForTests(): void {
 
 async function safeSay(chatId: number | bigint | string, text: string): Promise<void> {
   try {
-    await sendMessage(chatId, text)
+    await sendMessage(typeof chatId === 'bigint' ? String(chatId) : chatId, text)
   } catch (err: any) {
     console.warn('[telegram-doctor] sendMessage failed:', err?.status ?? '?', err?.message)
   }
@@ -203,7 +203,7 @@ export async function runDoctor(opts: DoctorOpts): Promise<{ outcome: DoctorOutc
   let onlineHostnames: string[] = []
   let supervisorMatchOnline = false
   try {
-    const sups = (await listSupervisorsForUser(user.id)) as Array<{
+    const sups = (await listSupervisorsForUser(user.id)) as unknown as Array<{
       id: string
       hostname: string
       last_seen_at: string | Date
