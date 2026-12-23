@@ -24,7 +24,6 @@
 import path from 'node:path'
 import { sql } from './postgres.ts'
 import { buildRepoKey, canonicalGithubRepoIdent, repoKeyFromGitRepository } from '../lib/repo-key.ts'
-import * as registry from '../ws/supervisor-registry.ts'
 
 export const DEFAULT_SESSION_CAP_PER_REPO = 4
 export const DEFAULT_SESSION_CAP_PER_USER = 24
@@ -98,9 +97,12 @@ interface LiveEntry {
 /** Normalized local path -> `github://owner/repo`, from the supervisor's repo inventory. */
 export type RepoKeyByPath = ReadonlyMap<string, string>
 
-function inventoryRepoKeys(userId: string): RepoKeyByPath {
+async function inventoryRepoKeys(userId: string): Promise<RepoKeyByPath> {
+  // Loaded on use: a static import would tie every module that only reserves a slot to
+  // the WebSocket layer.
+  const { getUserInventory } = await import('../ws/supervisor-registry.ts')
   const keys = new Map<string, string>()
-  for (const r of registry.getUserInventory?.(userId)?.repos ?? []) {
+  for (const r of getUserInventory(userId)?.repos ?? []) {
     if (r.git_origin_github) keys.set(normPath(r.local_path), buildRepoKey(r.git_origin_github))
   }
   return keys
@@ -228,7 +230,7 @@ export async function checkSessionCaps(
   return decideSessionCaps(target, [...sessions], [...runs], {
     perRepo: sessionCapPerRepo(),
     perUser: sessionCapPerUser(),
-  }, inventoryRepoKeys(userId))
+  }, await inventoryRepoKeys(userId))
 }
 
 /**
