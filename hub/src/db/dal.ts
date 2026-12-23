@@ -8,6 +8,7 @@ import { hasScope } from "../auth/scopes.ts";
 // auto-dev P5: candidate session IDs bound to a given `repo_key` for a user,
 // used by the repo-keyed deploy-failure resolver to land a triage fix in the
 // session actually bound to the failing repo (not a capacity-picked stranger).
+// Primary sessions only: automation never picks an additional session (MSESS).
 // Most-recently-active first; the caller intersects with online agent channels.
 export async function listSessionIdsForRepoKey(
   userId: string,
@@ -18,6 +19,7 @@ export async function listSessionIdsForRepoKey(
     WHERE user_id = ${userId}
       AND repo_key = ${repoKey}
       AND is_rootless = false
+      AND session_handle IS NULL
       AND deleted_at IS NULL
     ORDER BY last_activity DESC NULLS LAST
   `;
@@ -258,7 +260,7 @@ export async function getSessionSkipPermissions(
 
 /** Effective per-session skip-permissions resolved by repo working tree, for the
  *  spawn paths that only have (userId, projectDir) and no sessionId. Picks the
- *  most-recently-active matching session. Returns TRUE when no session row
+ *  primary session, else the most-recently-active match. Returns TRUE when no session row
  *  matches (the column now defaults TRUE; absent-row mirrors that default-ON
  *  intent). The supervisor still ANDs this with its host config ceiling, so a
  *  spurious TRUE can never exceed host policy. */
@@ -269,7 +271,7 @@ export async function getSessionSkipPermissionsByRepo(
   const rows = await sql<{ dangerously_skip_permissions: boolean | null }[]>`
     SELECT dangerously_skip_permissions FROM sessions
     WHERE user_id = ${userId} AND project_dir = ${projectDir} AND deleted_at IS NULL
-    ORDER BY last_activity DESC NULLS LAST
+    ORDER BY (session_handle IS NULL) DESC, last_activity DESC NULLS LAST
     LIMIT 1
   `;
   if (rows.length === 0) return true;
@@ -323,10 +325,12 @@ export async function getSessionById(sessionId: string) {
   return rows[0] ?? null;
 }
 
+// The PRIMARY session of a directory. Additional sessions are addressed by handle.
 export async function findSessionByProjectDir(userId: string, projectDir: string) {
   const rows = await sql`
     SELECT * FROM sessions
-    WHERE user_id = ${userId} AND project_dir = ${projectDir} AND deleted_at IS NULL
+    WHERE user_id = ${userId} AND project_dir = ${projectDir}
+      AND session_handle IS NULL AND deleted_at IS NULL
     ORDER BY last_activity DESC NULLS LAST LIMIT 1
   `;
   return rows[0] ?? null;
@@ -334,7 +338,8 @@ export async function findSessionByProjectDir(userId: string, projectDir: string
 
 // Was there a session for this project_dir that the user disconnected in the
 // last `withinSeconds` seconds? Used to reject stale agent reconnects after
-// an explicit "Disconnect" click in the UI.
+// an explicit "Disconnect" click in the UI. Primary sessions only: closing an
+// additional session must not lock the directory's primary out.
 export async function recentlyDisconnectedForProjectDir(
   userId: string,
   projectDir: string,
@@ -347,6 +352,7 @@ export async function recentlyDisconnectedForProjectDir(
     SELECT s.id, s.deleted_at FROM sessions s
     WHERE s.user_id = ${userId}
       AND s.project_dir = ${projectDir}
+      AND s.session_handle IS NULL
       AND s.deleted_at IS NOT NULL
       AND s.deleted_at > now() - (${withinSeconds} || ' seconds')::interval
       AND NOT EXISTS (
@@ -378,6 +384,15 @@ export async function createSession(
   return rows[0];
 }
 
+/** A full `sessions` row plus whether this call inserted it. */
+export type AgentSessionRow = {
+  // postgres.js rows are untyped; spreading one drops its index signature.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [k: string]: any
+  id: string
+  created: boolean
+}
+
 // Find-or-create an ambient (rootless) session for (user, hostname, cli_kind).
 // Guaranteed idempotent under concurrent inserts by the partial unique index
 // idx_sessions_rootless_unique. The ON CONFLICT DO NOTHING + re-SELECT pattern
@@ -388,7 +403,7 @@ export async function findOrCreateRootlessSession(
   cliKind: 'claude' | 'codex',
   tokenHashIfCreating: string,
   nameIfCreating: string,
-) {
+): Promise<AgentSessionRow> {
   const existing = await sql`
     SELECT * FROM sessions
     WHERE user_id = ${userId}
@@ -400,7 +415,7 @@ export async function findOrCreateRootlessSession(
   `;
   if (existing[0]) {
     await sql`UPDATE sessions SET token_hash = ${tokenHashIfCreating}, last_activity = now() WHERE id = ${existing[0].id}`;
-    return { ...existing[0], token_hash: tokenHashIfCreating, created: false };
+    return { ...existing[0], id: existing[0].id, token_hash: tokenHashIfCreating, created: false };
   }
   await sql`
     INSERT INTO sessions (user_id, name, project_dir, token_hash, cli_kind, is_rootless, hostname)
@@ -416,15 +431,15 @@ export async function findOrCreateRootlessSession(
       AND deleted_at IS NULL
     LIMIT 1
   `;
-  return { ...rows[0], created: true };
+  return { ...rows[0], id: rows[0].id, created: true };
 }
 
 // Find existing session by project_dir (reuse) or create a new one.
 // Returns { ...session, created: boolean }
 //
 // REVIEW BL-04: Atomic upsert via the partial unique index
-// idx_sessions_user_project_unique (user_id, project_dir) WHERE
-// deleted_at IS NULL AND is_rootless=false. Two concurrent reconnects for
+// idx_sessions_user_project_primary (user_id, project_dir) WHERE
+// deleted_at IS NULL AND is_rootless=false AND session_handle IS NULL. Two concurrent reconnects for
 // the same project_dir converge on ONE row instead of racing into
 // duplicates. xmax=0 detects insert-vs-update so we can return the
 // `created` flag correctly without a re-SELECT.
@@ -433,7 +448,7 @@ export async function findOrCreateAgentSession(
   projectDir: string,
   tokenHash: string,
   cliKind: 'claude' | 'codex' = 'claude',
-) {
+): Promise<AgentSessionRow> {
   // Derive a human-readable name from the last path segment (only used when
   // the row actually gets inserted; conflicting upserts keep the existing name).
   const name = projectDir.split('/').filter(Boolean).pop() ?? 'session';
@@ -441,12 +456,12 @@ export async function findOrCreateAgentSession(
     INSERT INTO sessions (user_id, name, project_dir, token_hash, cli_kind)
     VALUES (${userId}, ${name}, ${projectDir}, ${tokenHash}, ${cliKind})
     ON CONFLICT (user_id, project_dir)
-      WHERE deleted_at IS NULL AND is_rootless = false
+      WHERE deleted_at IS NULL AND is_rootless = false AND session_handle IS NULL
       DO UPDATE SET token_hash = EXCLUDED.token_hash, last_activity = now()
     RETURNING *, (xmax = 0) AS created
   `;
   const row = rows[0];
-  return { ...row, created: !!row.created };
+  return { ...row, id: row.id, created: !!row.created };
 }
 
 // Phase 08: GitHub-keyed session resolution. Wraps the priority-1/2/3
@@ -549,6 +564,7 @@ export async function findOrCreateAgentSessionV2(
       WHERE user_id = ${userId}
         AND repo_key = ${repoKey}
         AND is_rootless = false
+        AND session_handle IS NULL
         AND deleted_at IS NULL
       FOR UPDATE
     `
@@ -609,6 +625,7 @@ export async function findOrCreateAgentSessionV2(
         WHERE user_id = ${userId}
           AND repo_key IS NULL
           AND is_rootless = false
+          AND session_handle IS NULL
           AND deleted_at IS NULL
           AND project_dir = ANY(${candidatePaths}::text[])
         ORDER BY last_activity DESC NULLS LAST
@@ -672,6 +689,7 @@ export async function findOrCreateAgentSessionV2(
       WHERE user_id = ${userId}
         AND project_dir = ${projectDir}
         AND is_rootless = false
+        AND session_handle IS NULL
         AND deleted_at IS NULL
       FOR UPDATE
     `
@@ -725,6 +743,7 @@ export async function findOrCreateAgentSessionV2(
           )
           ON CONFLICT (user_id, repo_key)
             WHERE repo_key IS NOT NULL AND is_rootless = false AND deleted_at IS NULL
+              AND session_handle IS NULL
             DO UPDATE SET
               project_dir = EXCLUDED.project_dir,
               last_activity = now()
@@ -741,6 +760,7 @@ export async function findOrCreateAgentSessionV2(
           )
           ON CONFLICT (user_id, repo_key)
             WHERE repo_key IS NOT NULL AND is_rootless = false AND deleted_at IS NULL
+              AND session_handle IS NULL
             DO UPDATE SET
               token_hash = EXCLUDED.token_hash,
               project_dir = EXCLUDED.project_dir,

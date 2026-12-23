@@ -1,4 +1,4 @@
-<!-- updated: 2026-09-28 -->
+<!-- updated: 2026-12-23 -->
 # Project — remo-code
 
 ## What This Is
@@ -87,6 +87,10 @@ is ever metered at API rates we re-price the team tier — we do not rearchitect
   (`hub/src/ws/agent.ts` rejects a hostname-less `/ws/agent` auth with `4001 hostname_required`);
   the regression baseline is no longer a 129-test ratchet — current floor is `pass_min: 1850` vs.
   measured `pass=2157 fail=0` (this session, bare checkout, no ambient DB).
+- **PTYCAP** (Phases 1–9) — merged 2026-09 to 2026-11, supervisor `v0.15.1` released 2026-11-30.
+  No programmatic turn reaches the interactive PTY outside the gate chain; lifetime inject counter,
+  kill switch, unified self-heal, task QC and the cap-hit trigger are built and flag-gated. The live
+  throwaway-repo proof (Phase 5) is still the owner's to arm.
 
 ## Cancelled
 
@@ -103,9 +107,8 @@ Owner-curated. **The autonomous orchestrator may draw its next milestone ONLY fr
 may never self-scope a product direction; when this list empties, it STOPS and asks.
 
 1. ~~**BLEED** — close the three CRITICALs + prove the caps.~~ **Shipped — see Shipped Milestones.**
-2. **PTYCAP** — token-gate the interactive PTY path. **Blocks everything else.** *(in flight — Phase
-   1 of 9 shipped, Phase 2 in progress; see Current Milestone below.)*
-3. **MSESS** — multiple sessions per repo / worktree / branch: N independent CLI sessions on one repo, like N terminal tabs. *(spend amplifier — multiplies concurrent PTYs; gated on PTYCAP. Scope: `.planning/milestones/MSESS-REQUIREMENTS.md`)*
+2. ~~**PTYCAP** — token-gate the interactive PTY path.~~ **Shipped — see Shipped Milestones.**
+3. **MSESS** *(in flight, see Current Milestone below)* — multiple sessions per repo / worktree / branch: N independent CLI sessions on one repo, like N terminal tabs. *(spend amplifier — multiplies concurrent PTYs; gated on PTYCAP. Scope: `.planning/milestones/MSESS-REQUIREMENTS.md`)*
 4. **GOV** — the governance surface: org spend ledger, policy caps, audit, kill switch, receipts page.
 5. **TENANT** — real multi-tenancy: retire `TITANIUM_BYPASS`, working magic-link, per-user supervisor pairing, prove isolation.
 6. **MONEY** — Titanium Licensing billing, plans, entitlements, the paid tier.
@@ -113,20 +116,10 @@ may never self-scope a product direction; when this list empties, it STOPS and a
 8. **AUTO** — governed PTY autonomy + the 30-night public receipts log. **Monetized only after the log is green.**
 9. **DEBT** — retire the half-live flags (legacy waves, ChatSurface/cutover gate, TEAB MSI, mobile).
 
-## Current Milestone: PTYCAP — Token-Gate the Interactive PTY Path
+## Current Milestone: MSESS — Multiple Sessions per Repo
 
-**Goal:** no programmatic turn can reach the interactive PTY without passing the full
-non-bypassable gate chain — this blocks every later milestone (`.planning/ROADMAP.md`).
-
-- **Phase 1 (PTY Token Accounting)** — shipped, PR #395: live mid-turn token accounting for a PTY
-  turn, interactive/programmatic bucket split.
-- **Phase 2 (PTY Pre-Flight Gate)** — in progress as of 2026-09-28: prove/enforce that a
-  programmatic write can only reach the PTY through `[thresholdGate, dailyTokenCapGate,
-  dailyCostCapGate, sessionInjectRateGate]`, with `token-cap-coverage.test.ts` extended to cover
-  the PTY path, and human turns unaffected by the inject-rate ceiling.
-- **Phases 3–9** — specified in `.planning/ROADMAP.md`, not yet started.
-
-**Definition of Done (Phase 2):** see `.planning/ROADMAP.md`'s Phase 2 success criteria.
+**Goal:** N independent CLI sessions on one repo, like N terminal tabs, under hard caps. Phase
+status is in `.planning/ROADMAP.md`; scope is in `.planning/milestones/MSESS-REQUIREMENTS.md`.
 
 ## Untested Assumption (the biggest open risk)
 

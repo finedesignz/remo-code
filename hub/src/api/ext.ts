@@ -79,7 +79,7 @@ async function resolveSession(userId: string, id: string): Promise<SessionRow | 
            repo_key, github_owner, github_repo, last_activity
       FROM sessions
      WHERE user_id = ${userId} AND deleted_at IS NULL
-     ORDER BY last_activity DESC NULLS LAST
+     ORDER BY (session_handle IS NULL) DESC, last_activity DESC NULLS LAST
   `
   const direct = rows.find((r) => r.id === id)
   if (direct) return direct

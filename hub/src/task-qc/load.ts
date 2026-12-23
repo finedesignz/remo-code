@@ -176,7 +176,7 @@ export async function loadLiveSessionCandidates(
   if (!dead || repoKey === '') return []
   const rows = (await q`
     SELECT id FROM sessions WHERE user_id = ${userId} AND repo_key = ${repoKey}
-      AND id <> ${dead.id} AND deleted_at IS NULL AND status IN ('online', 'thinking')
+      AND id <> ${dead.id} AND session_handle IS NULL AND deleted_at IS NULL AND status IN ('online', 'thinking')
     LIMIT ${10}
   `) as Array<{ id: string }>
   return rows.map((r) => r.id)

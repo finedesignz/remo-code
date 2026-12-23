@@ -97,6 +97,10 @@ machine. Connects to `/ws/agent` with an API key; hosts one CLI subprocess per a
   retried without the handle. `branch`/`pull` pre-flight is skipped while another session is live in the directory.
   PTY sessions do NOT resume their own CLI conversation after a full app restart (the PTY argv allowlist has no
   resume flag). **New signed MSI required.**
+- **Primary vs additional sessions** (MSESS): `sessions.session_handle IS NULL` = the one primary session of a
+  directory/repo; non-NULL = an additional session, bound only by that handle (`hub/src/db/session-handle-dal.ts`).
+  Any lookup by `project_dir`/`repo_key` that picks a session for automation must filter `session_handle IS NULL`.
+  See [docs/github-session-keying.md](docs/github-session-keying.md).
 - **Session inventory push** (supervisor ≥0.5.7): `session_inventory` every 10s, hub stores it
   in `hub/src/ws/supervisor-registry.ts` and folds it into `GET /api/sessions`'s `active` flag.
 - **Periodic repo inventory rescan** (`supervisor/src/hub-client.ts`, fix/supervisor-periodic-repo-rescan):
