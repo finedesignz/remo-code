@@ -168,6 +168,8 @@ export const SupervisorSessionInventory = z.object({
     started_at: z.string(),
     last_activity_at: z.string().nullable().optional(),
     status: z.enum(['spawning', 'running', 'idle', 'stopping']),
+    /** MSESS-02: set only for an additional session on its directory. */
+    session_handle: z.string().uuid().optional(),
   })).max(64),
   // fix/stop-the-bleed — supervisor spawn circuit-breaker state. OPTIONAL:
   // pre-fix supervisors never send it (the hub then knows nothing, exactly as
@@ -359,7 +361,7 @@ export type HubToSupervisor =
   | { type: 'repo.pull'; req_id: string; repo_path: string; branch: string; clone_url: string }
   | { type: 'repo.branch_checkout'; req_id: string; repo_path: string; branch: string; create: boolean }
   | { type: 'repo.list_branches'; req_id: string; repo_path: string }
-  | { type: 'session.start'; req_id: string; run_id: string; repo_path: string; branch?: string; pull: boolean; initial_prompt?: string; api_key: string; hub_url: string; dangerously_skip_permissions?: boolean }
+  | { type: 'session.start'; req_id: string; run_id: string; repo_path: string; branch?: string; pull: boolean; initial_prompt?: string; api_key: string; hub_url: string; dangerously_skip_permissions?: boolean; /** MSESS-02: absent = the directory's primary session. */ session_handle?: string }
   | { type: 'session.stop'; req_id: string; run_id: string; reason: string }
   | { type: 'session.status'; req_id: string }
   // Phase 08 §16 — Launch on demand. Carries cwd resolved from inventory.

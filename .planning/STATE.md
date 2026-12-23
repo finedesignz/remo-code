@@ -1,21 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: PTYCAP
-milestone_name: Milestone PTYCAP (Token-Gate the Interactive PTY Path)
-current_phase: 04
-current_phase_name: lifetime-inject-counter-kill-switch
+milestone: MSESS
+milestone_name: Milestone MSESS (Multiple Sessions per Repo)
+current_phase: 01
+current_phase_name: identity-schema
 status: executing
-stopped_at: PTYCAP-04 executed 8/8 plans; QC BLOCKED after 2 fix rounds (2 open HIGH races); draft PR #506
-last_updated: "2026-10-13T18:00:00.000Z"
-last_activity: 2026-09-28
-last_activity_desc: "BLEED milestone reconciled CLOSED (all four fixers verified shipped on main); milestone pointer advanced to PTYCAP; Phase 1 confirmed shipped (#395); Phase 2 execution started"
-state_head: a745ab9efb8e26c340e87a1f56cc55d3b2f35497
+last_updated: "2026-12-23T19:00:00.000Z"
+last_activity: 2026-12-23
+last_activity_desc: "Milestone pointer advanced from PTYCAP (all phases merged) to MSESS; phases 01-05 started"
 progress:
-  total_phases: 9
-  completed_phases: 3
-  total_plans: 17
-  completed_plans: 16
-  percent: 33
+  total_phases: 11
+  completed_phases: 0
 ---
 
 > **BLEED milestone reconciled CLOSED 2026-09-28.** This file and `.planning/PROJECT.md` had
@@ -91,9 +86,13 @@ connection is the Tauri Supervisor MSI.
 
 ## Current position
 
-Phase: PTYCAP-04 (lifetime-inject-counter-kill-switch) - EXECUTED, QC BLOCKED (stacked on PTYCAP-03 / PR #505)
-Status: 8/8 plans executed (branch phase-ptycap-04-lifetime-counter-kill-switch, draft PR #506 base main for Woodpecker postgres). /qc: 2 fix rounds done (B1+5 MAJOR+4 minor, then R1-R3); Codex still OPEN on 2 HIGH races: (a) orphan-resume reopen UPDATE...NOT EXISTS needs the per-user advisory lock launchOrchestrator holds; (b) supervisor/teab/work senders rearm once tasks on schedule_kind alone, must gate on onceClaimed. Verifier NO-SHIP at 8447cdf (CI red: 2 e2e fixture defects, fixed in bf3f51d, CI re-run pending).
-Last activity: 2026-10-13 - PTYCAP-04 executed + QC'd; BLOCKED on findings (a)(b) per the 2-round QC cap
+Milestone MSESS. Phases 01 and 02 (hub identity and handle protocol), 03 and 04 (supervisor) and 05
+(caps) are being built in parallel; see `.planning/ROADMAP.md` for status.
+
+**Decision, MSESS-01:** a directory keeps one PRIMARY session (`sessions.session_handle IS NULL`), and
+additional sessions carry a hub-minted handle. This keeps every handle-less supervisor and every
+lookup by directory working unchanged. The stricter older indexes are dropped in a second deploy,
+because a hub that predates the new predicate cannot upsert without them.
 
 ### OBSRV phase ledger (`.planning/phases/`)
 

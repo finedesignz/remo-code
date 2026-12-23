@@ -19,6 +19,7 @@ export interface SessionInventoryEntry {
   started_at: string
   last_activity_at: string | null
   status: 'spawning' | 'running' | 'idle' | 'stopping'
+  session_handle?: string
 }
 
 /**
