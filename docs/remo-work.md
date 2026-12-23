@@ -117,7 +117,7 @@ client email
 POST /api/ext/work        (api_keys Bearer, scope ext:work)
    ├─ 403 repo_not_allowlisted / unknown_site / unknown_sender   ← no dispatch, no spend
    ↓ insert work_runs (audit: source email + FULL prompt + nonce + hub-chosen branch)
-   ↓ gates: threshold · dailyCostCap · dailyTokenCap · humanOnlyPty · workRate · workRepoAllowlist
+   ↓ gates: killSwitch · sharedTree · threshold · dailyCostCap · dailyTokenCap · humanOnlyPty · workRate · workRepoAllowlist
    ↓ stream-json session (deploy AND git-push credentials SCRUBBED from its env)
 AGENT: minimal change under site_dir → commit LOCALLY on work/<nonce> → <<WORK:nonce>> envelope
    ↓                    (it cannot push, deploy, or merge; it is not told about auto_publish)
@@ -246,7 +246,8 @@ The daily cost cap and daily token cap are non-bypassable and are not work-speci
 - **Both allowlists default EMPTY; `auto_publish` defaults FALSE.**
 - **Gate list is non-negotiable:** `dailyCostCapGate` + `dailyTokenCapGate` (scanned by
   `hub/test/token-cap-coverage.test.ts`) + `governedAutomationPtyGate` + `workRateGate` +
-  `workRepoAllowlistGate`.
+  `workRepoAllowlistGate`. `sharedTreeGate` (MSESS-08) refuses a session that shares its
+  working tree: `shared_tree` / `shared_tree_check_failed`.
 
 Proofs: `hub/test/ext-work-containment.test.ts` (entry containment + fence + nonce),
 `hub/test/ext-work-gates.test.ts` (repo allowlist, rate), `hub/test/ext-work-publish.test.ts`

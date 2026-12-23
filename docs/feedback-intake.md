@@ -45,7 +45,7 @@ image) and calls `routeHeal` (`docs/self-heal-routing.md`):
 - no `ensureOnline` hook; an offline bound session is woken only through the governed autospawn
   (shared allowlist, heal armed, supervisor online), otherwise the submission fails fast with
   `no_routable_session` and one owner notification;
-- the shared six-gate chain applies, including the Phase 4 lifetime counter and the session
+- the shared seven-gate chain (kill switch, then `sharedTreeGate`, then the caps) applies, including the Phase 4 lifetime counter and the session
   inject-rate gate; a duplicate submission within `REMO_HEAL_DEDUPE_WINDOW_MS` maps to
   `skipped/deduped`.
 
@@ -86,7 +86,8 @@ by layered controls (see the header comment in `feedback-webhook.ts`):
    in-flight lock + the hub-authoritative concurrency reservation; the queue
    admits at most `REMO_DISPATCH_MAX_WAITERS` (default 50) waiters per session,
    and every promoted waiter re-runs the full gate list (cost cap, token cap,
-   `sessionInjectRateGate`) before it is sent, so queue depth never buys turns.
+   `sessionInjectRateGate`, and the MSESS-08 `sharedTreeGate`: `shared_tree` or
+   `shared_tree_check_failed`) before it is sent, so queue depth never buys turns.
 
 6. **Session ownership enforced at mint** — `createFeedbackKey` asserts the
    supplied `session_id` belongs to the authenticated user before insert; a
