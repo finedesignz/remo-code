@@ -17,6 +17,7 @@
  * Returns a discriminated union the doctor flow translates into a
  * Telegram reply. No reply is sent from this module.
  */
+import { checkSessionTree } from '../sessions/shared-tree.ts'
 import { sql } from '../db/postgres.ts'
 import {
   listSupervisorsForUser,
@@ -40,6 +41,7 @@ export type LaunchResult =
   | { ok: false; reason: 'send_failed'; error: string }
   | { ok: false; reason: 'internal_error'; error: string }
   | { ok: false; reason: `automation_halted:${string}` }
+  | { ok: false; reason: 'shared_tree' | 'shared_tree_check_failed' }
 
 interface SessionRow {
   id: string
@@ -183,6 +185,13 @@ export async function launchSessionForUser(args: {
     }
 
     if (!session.project_dir) return { ok: false, reason: 'no_project_dir' }
+
+    // MSESS-08: a machine never starts a session on a directory it would share. Checked
+    // here because the orchestrator autospawn launches before its gate list runs.
+    if (args.machine) {
+      const tree = await checkSessionTree(args.userId, session.id)
+      if (!tree.ok) return tree
+    }
 
     const pick = args.targetSupervisorId
       ? await pickTargetSupervisor(args.userId, args.targetSupervisorId)

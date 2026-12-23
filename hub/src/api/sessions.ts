@@ -19,6 +19,7 @@ import {
 } from '../ws/supervisor-registry.ts'
 import { releaseSessionSlot, reserveSessionSlot } from '../sessions/budget.ts'
 import { disconnectSession } from '../sessions/disconnect.ts'
+import { checkDirectoryTree } from '../sessions/shared-tree.ts'
 import { listSessionsForUserEnriched } from '../sessions/enrich.ts'
 import { probeGithubAppScope } from '../lib/github-scope.ts'
 import { enqueueCreateGithubRepoJob } from '../lib/github-repo-job.ts'
@@ -381,6 +382,9 @@ sessions.post('/heal', async (c) => {
   if (halt.halted) {
     return c.json({ error: 'automation_halted', reason: `automation_halted:${halt.scope}` }, 503)
   }
+  // MSESS-08: this start names a directory, not a session, so it has no gate list to refuse it.
+  const tree = await checkDirectoryTree(userId, repo)
+  if (!tree.ok) return c.json({ error: tree.reason }, tree.reason === 'shared_tree' ? 409 : 503)
   // QC M2: scoped by user - `repo` is caller-supplied and two users must never share (or exhaust) one budget.
   const healCounterKey = `heal:${userId}:${repo}`
   const healToken = `heal:${randomUUID()}`

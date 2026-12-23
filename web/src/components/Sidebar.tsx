@@ -10,6 +10,7 @@ import { partitionIntoGroups } from '../lib/group-partition'
 import { GroupSection } from './groups/GroupSection'
 import { SessionActionButton } from './SessionActionButton'
 import { SessionAvatar } from './SessionAvatar'
+import { SharedTreeBadge } from './SharedTreeBadge'
 import { UnreadBadge } from './UnreadBadge'
 import { SessionTooltip } from './SessionTooltip'
 import { CloneHereModal } from './CloneHereModal'
@@ -397,6 +398,7 @@ export function Sidebar({
                       ambient
                     </span>
                   )}
+                  <SharedTreeBadge count={s.shares_tree_with} />
                   <UnreadBadge count={unreadCounts[s.id] || 0} />
                   {/* Action controls — state-aware. The session id + auto-nudge
                       toggle moved OFF the row into the "more" popover (kebab).

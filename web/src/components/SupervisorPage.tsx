@@ -3,6 +3,7 @@ import { useSessions } from '../hooks/useSessions'
 import { useSupervisors } from '../hooks/useSupervisors'
 import { useWebSocketContext } from '../hooks/useWebSocket'
 import { Modal, Button, Tooltip } from './ui'
+import { SharedTreeBadge } from './SharedTreeBadge'
 import { SessionActionButton } from './SessionActionButton'
 import { isWorktreeOrNonCanonicalRepo } from '../lib/session-list'
 import { repoIdent as computeRepoIdent } from '../lib/repo-ident'
@@ -281,6 +282,14 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
     for (const s of (Array.isArray(sessions) ? sessions : [])) {
       if (!s.project_dir || !s.last_activity) continue
       m.set(s.project_dir, Date.parse(s.last_activity))
+    }
+    return m
+  }, [sessions])
+  // Sharing is mutual, so any session on a path carries that path's count.
+  const sharersByPath = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const s of (Array.isArray(sessions) ? sessions : [])) {
+      if (s.project_dir && s.shares_tree_with) m.set(s.project_dir, s.shares_tree_with)
     }
     return m
   }, [sessions])
@@ -1004,6 +1013,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
                     <RepoRow
                       key={`${section.id}:${row.key}`}
                       row={row}
+                      sharesTreeWith={row.path ? sharersByPath.get(row.path) : undefined}
                       online={!!activeSupervisor?.online}
                       selectable={launchableKeys.has(row.key)}
                       selected={selected.has(row.key)}
@@ -1024,6 +1034,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
               <RepoRow
                 key={row.key}
                 row={row}
+                sharesTreeWith={row.path ? sharersByPath.get(row.path) : undefined}
                 online={!!activeSupervisor?.online}
                 selectable={launchableKeys.has(row.key)}
                 selected={selected.has(row.key)}
@@ -1126,8 +1137,9 @@ function RowActions({ row, online, onStart, onStop }: { row: Row; online: boolea
 
 /* ─────────────────────────── Repo row (single responsive renderer) ─────────────────────────── */
 
-function RepoRow({ row, online, selectable, selected, onToggleSelect, onRowClick, onStart, onStop, groups, memberGroupIds, onToggleMembership }: {
+function RepoRow({ row, sharesTreeWith, online, selectable, selected, onToggleSelect, onRowClick, onStart, onStop, groups, memberGroupIds, onToggleMembership }: {
   row: Row
+  sharesTreeWith?: number
   online: boolean
   selectable: boolean
   selected: boolean
@@ -1165,6 +1177,7 @@ function RepoRow({ row, online, selectable, selected, onToggleSelect, onRowClick
             ? <Icon.Github className="text-[var(--text-muted)] shrink-0" />
             : <Icon.Folder className="text-[var(--text-muted)] shrink-0" />}
           <span className="text-sm font-medium text-[var(--text-primary)] truncate">{row.name}</span>
+          <SharedTreeBadge count={sharesTreeWith} />
         </div>
         <div className="text-xs text-[var(--text-muted)] truncate">
           {row.branch || 'default branch'}

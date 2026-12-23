@@ -1023,6 +1023,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_user_handle_unique
   ON sessions(user_id, session_handle)
   WHERE session_handle IS NOT NULL;
 
+-- MSESS-08 (RISK-01): an additional session states whether it shares its directory
+-- with another one. true = the user acknowledged concurrent writes; false = it has the
+-- directory to itself; NULL = a primary session. No default, so none is created silently.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS concurrent_writes_acknowledged BOOLEAN;
+DO $$ BEGIN
+  ALTER TABLE sessions ADD CONSTRAINT sessions_shared_tree_stated_check
+    CHECK (session_handle IS NULL OR concurrent_writes_acknowledged IS NOT NULL);
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
 -- Expand step: the primary-only twin of idx_sessions_user_repo_key. The older,
 -- stricter index stays until every running hub uses the session_handle predicate
 -- in its ON CONFLICT; dropping it sooner would break upserts in an older hub

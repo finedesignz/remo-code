@@ -17,6 +17,7 @@ import { governedLaunch } from '../dispatch/governed-launch.ts';
 import { REAL_AUTOSPAWN, type AutospawnDeps } from './autospawn-deps.ts';
 import { AUTOSPAWN_LAUNCH_COMMAND } from '../db/orchestrator-rows-dal.ts';
 import { automationKillSwitchGate, automationLifetimeCounterGate } from '../dispatch/automation-controls.ts';
+import { sharedTreeGate } from '../sessions/shared-tree.ts';
 import { governedAutomationPtyGate } from '../dispatch/governed-pty.ts';
 import { getChannel } from '../ws/registry.ts';
 import {
@@ -131,6 +132,7 @@ function buildPipelineDeps(
     // rate, lifetime counter.
     gates: [
       automationKillSwitchGate,
+      sharedTreeGate,
       thresholdGate,
       dailyCostCapGate,
       dailyTokenCapGate,

@@ -31,7 +31,7 @@ export async function listSessions(userId: string) {
     SELECT id, name, project_dir, status, token_hash, last_activity, created_at, agent_info,
            cli_kind, is_rootless, hostname, is_orchestrator,
            repo_key, github_owner, github_repo, auto_nudge,
-           dangerously_skip_permissions, cloud_session_id
+           dangerously_skip_permissions, cloud_session_id, session_handle
     FROM sessions WHERE user_id = ${userId} AND deleted_at IS NULL
     ORDER BY last_activity DESC NULLS LAST
   `;

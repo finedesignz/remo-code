@@ -26,6 +26,8 @@ JWT-authenticated (same JWT the web app uses — `Authorization: Bearer <jwt>`).
 }
 ```
 
+A `repo` directory in which a live additional session works is refused with 409 `shared_tree` (docs/github-session-keying.md).
+
 All four required fields must be non-empty. `repo` ≤ 500 chars, `branch` ≤ 200 chars, `prompt` ≤ 20 000 chars.
 
 ### Response — success (202)

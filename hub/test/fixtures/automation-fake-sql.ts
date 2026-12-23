@@ -218,6 +218,9 @@ export function createFakeSql() {
       return [{ id: row.id }]
     }
 
+    // ── shared-tree gate (MSESS-08): no session shares a directory ──
+    if (text.includes('concurrent_writes_acknowledged')) return []
+
     // ── scheduled task lookup ──
     if (text.includes('FROM scheduled_tasks')) {
       const [sessionId] = values
