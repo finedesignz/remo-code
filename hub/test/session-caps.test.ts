@@ -131,10 +131,10 @@ maybe('session caps on real Postgres', () => {
     sessionId: null, repoPath: '/repo/app', branch: null, pulled: false, initialPrompt: null, ...over,
   })
   const addSession = async (over: Record<string, any> = {}): Promise<string> => {
-    const s = { project_dir: '/repo/app', repo_key: null, status: 'offline', session_handle: null, ...over }
+    const s = { project_dir: '/repo/app', repo_key: null, status: 'offline', ...over }
     const [r] = await sql`
-      INSERT INTO sessions (user_id, name, token_hash, project_dir, repo_key, status, session_handle)
-      VALUES (${userId}, 't', ${randomUUID()}, ${s.project_dir}, ${s.repo_key}, ${s.status}, ${s.session_handle})
+      INSERT INTO sessions (user_id, name, token_hash, project_dir, repo_key, status)
+      VALUES (${userId}, 't', ${randomUUID()}, ${s.project_dir}, ${s.repo_key}, ${s.status})
       RETURNING id`
     return r.id
   }
@@ -180,22 +180,22 @@ maybe('session caps on real Postgres', () => {
     expect(n).toBe(3)
   })
 
+  // The extra-session (session_handle) cases are covered pure above: until the MSESS
+  // contract step drops the strict directory index, no second row can exist here.
   test('parallel starts on one repo admit exactly the repo cap, and a closed run frees a slot', async () => {
-    const ids: string[] = []
-    for (let i = 0; i < 5; i++) ids.push(await addSession({ session_handle: i ? randomUUID() : null }))
-    const results = await Promise.all(ids.map((sessionId, i) => reserve(userId, i % 2 ? h1 : h2, fields({ sessionId }))))
+    const start = (i: number) => reserve(userId, i % 2 ? h1 : h2, fields())
+    const results = await Promise.all([0, 1, 2, 3, 4].map(start))
     const won = results.filter((r: any) => r.ok)
     expect(won.length).toBe(2)
     expect(results.find((r: any) => !r.ok)).toEqual({ ok: false, reason: 'at_capacity', scope: 'repo', running: 2, cap: 2 })
     await sql`UPDATE session_runs SET ended_at = now() WHERE id = ${won[0].run.id}`
-    const loser = ids[results.findIndex((r: any) => !r.ok)]
-    expect((await reserve(userId, h1, fields({ sessionId: loser }))).ok).toBe(true)
+    expect((await start(0)).ok).toBe(true)
+    expect((await start(1)).ok).toBe(false)
   })
 
-  test('a path-only start gets a run bound to the primary session', async () => {
-    const primary = await addSession()
-    await addSession({ session_handle: randomUUID() })
-    const r = await reserve(userId, h1, fields())
+  test('a path-only start gets a run bound to the session at that path', async () => {
+    const primary = await addSession({ project_dir: 'c:/work/app' })
+    const r = await reserve(userId, h1, fields({ repoPath: 'C:\\Work\\App' }))
     const [saved] = await sql`SELECT session_id FROM session_runs WHERE id = ${r.run.id}`
     expect(saved.session_id).toBe(primary)
   })
