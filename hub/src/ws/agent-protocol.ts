@@ -80,6 +80,10 @@ export const AgentAuth = z.object({
   // `github://owner/repo` (collapsing worktrees). When absent or no GitHub
   // remote, the hub falls back to the legacy project_dir path.
   git: GitIntrospection.optional(),
+  // MSESS-02: binds this socket to one specific session. Hub-minted, handed to
+  // the supervisor on `session.start` and echoed here. Absent = the directory's
+  // primary session (every supervisor that predates handles).
+  session_handle: z.string().uuid().optional(),
 })
 
 export const AgentThinking = z.object({

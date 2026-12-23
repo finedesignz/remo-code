@@ -1013,6 +1013,25 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_user_repo_key
   ON sessions(user_id, repo_key)
   WHERE repo_key IS NOT NULL AND is_rootless = false AND deleted_at IS NULL;
 
+-- MSESS-01: a session's identity is its handle, not its directory. NULL = the
+-- PRIMARY session of a directory/repo (what a client that sends no handle binds
+-- to; still at most one per directory and per repo). Non-NULL = an additional
+-- session on the same directory/repo, addressed only by this hub-minted UUID.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS session_handle UUID;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_user_handle_unique
+  ON sessions(user_id, session_handle)
+  WHERE session_handle IS NOT NULL;
+
+-- Expand step: the primary-only twin of idx_sessions_user_repo_key. The older,
+-- stricter index stays until every running hub uses the session_handle predicate
+-- in its ON CONFLICT; dropping it sooner would break upserts in an older hub
+-- during a rolling deploy or a rollback.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_user_repo_key_primary
+  ON sessions(user_id, repo_key)
+  WHERE repo_key IS NOT NULL AND is_rootless = false AND deleted_at IS NULL
+    AND session_handle IS NULL;
+
 CREATE INDEX IF NOT EXISTS idx_sessions_superseded
   ON sessions(superseded_by) WHERE superseded_by IS NOT NULL;
 
@@ -1376,6 +1395,12 @@ CREATE INDEX IF NOT EXISTS idx_auth_handoff_tokens_user
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_user_project_unique
   ON sessions(user_id, project_dir)
   WHERE deleted_at IS NULL AND is_rootless = false;
+
+-- MSESS-01 expand step: primary-only twin of the index above (same rationale as
+-- idx_sessions_user_repo_key_primary).
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_user_project_primary
+  ON sessions(user_id, project_dir)
+  WHERE deleted_at IS NULL AND is_rootless = false AND session_handle IS NULL;
 
 -- Monotonic per-row sequence to disambiguate same-millisecond inserts in
 -- ORDER BY created_at queries. Nullable + DEFAULT nextval via BIGSERIAL so
