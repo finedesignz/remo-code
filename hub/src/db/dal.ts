@@ -2,6 +2,7 @@ import { sql } from "./postgres.ts";
 import { buildRepoKey, type GitOriginGithub } from "../lib/repo-key.ts";
 import { log } from "../observability/logger.ts";
 import { hasScope } from "../auth/scopes.ts";
+import { lockSessionIdentity } from "./session-handle-dal.ts";
 
 // ── Sessions ──────────────────────────────────────────────────────────────────
 
@@ -558,6 +559,8 @@ export async function findOrCreateAgentSessionV2(
   const candidatePaths = [projectDir, git.worktree_parent_path].filter((p): p is string => !!p)
 
   return sql.begin(async (tx) => {
+    await lockSessionIdentity(tx, userId)
+
     // Priority 1: existing github-keyed row for this user.
     const p1 = await tx`
       SELECT * FROM sessions
@@ -637,8 +640,8 @@ export async function findOrCreateAgentSessionV2(
       const keeper = legacyRows[0]
       // Supersede the non-keeper siblings FIRST. The keeper UPDATE below adopts
       // `projectDir`, which may equal a sibling's current project_dir; the partial
-      // unique index idx_sessions_user_project_unique(user_id, project_dir)
-      // WHERE deleted_at IS NULL AND is_rootless=false would reject the keeper
+      // unique index idx_sessions_user_project_primary(user_id, project_dir)
+      // WHERE deleted_at IS NULL AND is_rootless=false AND session_handle IS NULL would reject the keeper
       // UPDATE while that sibling is still live. Soft-deleting siblings first
       // removes them from the index so the keeper can take over the path.
       for (let i = 1; i < legacyRows.length; i++) {
@@ -680,8 +683,8 @@ export async function findOrCreateAgentSessionV2(
     // Priority 2.5: an active non-rootless row already occupies (user_id, project_dir)
     // but with a different (or null) repo_key — e.g. the remote was changed, or a
     // row was previously upserted by the legacy path before repo_key was known.
-    // The partial unique index idx_sessions_user_project_unique(user_id, project_dir)
-    // WHERE deleted_at IS NULL AND is_rootless=false will reject the P3 INSERT in
+    // The partial unique index idx_sessions_user_project_primary(user_id, project_dir)
+    // WHERE deleted_at IS NULL AND is_rootless=false AND session_handle IS NULL will reject the P3 INSERT in
     // that case. Adopt the existing row instead: stamp it with the new repo_key
     // (and github_owner/repo) so subsequent P1 lookups hit it directly.
     const projectDirRows = await tx`

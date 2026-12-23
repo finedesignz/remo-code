@@ -8,8 +8,8 @@ Previous milestone: [milestones/PTYCAP-ROADMAP.md](milestones/PTYCAP-ROADMAP.md)
 
 | Phase | Ships via | Status |
 |---|---|---|
-| MSESS-01 identity-schema | Hub deploy | In progress: the additive half is built; dropping the older indexes is a second deploy |
-| MSESS-02 agent-handle-protocol | Hub deploy | Built |
+| MSESS-01 identity-schema | Hub deploy | Built: #582 merged; the second deploy drops the older indexes |
+| MSESS-02 agent-handle-protocol | Hub deploy | Merged in #582 |
 | MSESS-03 supervisor-multi-runner | Supervisor release | In progress |
 | MSESS-04 resume-and-liveness | Supervisor release | In progress |
 | MSESS-05 caps-and-budget | Hub deploy | In progress |
@@ -19,5 +19,10 @@ Previous milestone: [milestones/PTYCAP-ROADMAP.md](milestones/PTYCAP-ROADMAP.md)
 | MSESS-09 ui-sessions-per-repo | Hub deploy | Not started; the "+" stays behind a flag until 05 and 06 are live |
 | MSESS-10 out-of-band-addressing | Hub deploy | Not started, needs 02 |
 | MSESS-11 prove-out-and-release | Hub deploy and supervisor release | Not started, needs all |
+
+Known gaps from the supervisor half (#583):
+
+- After a full supervisor app restart, a PTY session does not resume its own CLI conversation, because the human PTY argv may carry no resume flag. MSESS-04's first criterion is therefore met for stream-json sessions only.
+- `session_transcript_tail` reads the newest transcript in a directory, which can belong to a sibling session. It belongs to MSESS-10.
 
 Milestone CORCH runs beside this one ([milestones/CORCH-ROADMAP.md](milestones/CORCH-ROADMAP.md)): its code is merged with the flag off, and the live cutover list in `docs/corch-enable-runbook.md` is the owner's.
