@@ -45,8 +45,6 @@ import { checkSessionCaps, normPath } from '../db/session-caps-dal.ts'
 export interface ReserveRunFields {
   sessionId: string | null
   repoPath: string
-  /** `github://owner/repo` when the caller knows it: lets the per-repo cap see worktrees. */
-  repoKey?: string | null
   branch: string | null
   pulled: boolean
   initialPrompt: string | null

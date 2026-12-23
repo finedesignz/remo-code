@@ -57,8 +57,12 @@ describe('decideSessionCaps', () => {
   test('worktrees of one GitHub repo share its cap; another repo is unaffected', () => {
     const sessions = [row('a'), row('b', { project_dir: '/repo/app-wt1' }), row('z', { project_dir: '/repo/z', repo_key: 'github://acme/z' })]
     const runs = [run('a'), run('b', '/repo/app-wt1')]
-    const wt = decideSessionCaps({ sessionId: null, repoPath: '/repo/app-wt2', repoKey: 'github://Acme/App' }, sessions, runs, caps)
-    expect(wt).toMatchObject({ ok: false, scope: 'repo' })
+    const inventory = new Map([1, 2, 3].map((n) => [`/repo/app-wt${n}`, KEY]))
+    const start = { sessionId: null, repoPath: '/repo/app-wt3' }
+    expect(decideSessionCaps(start, sessions, runs, caps, inventory)).toMatchObject({ ok: false, scope: 'repo' })
+    // Starts on worktrees the hub has no session for yet count too.
+    const unbound = [run(null, '/repo/app-wt1'), run(null, '/repo/app-wt2')]
+    expect(decideSessionCaps(start, [], unbound, caps, inventory)).toEqual({ ok: false, scope: 'repo', running: 2, cap: 2 })
     expect(decideSessionCaps({ sessionId: 'z', repoPath: '/repo/z' }, sessions, runs, caps).ok).toBe(true)
   })
 
@@ -191,6 +195,21 @@ maybe('session caps on real Postgres', () => {
     await sql`UPDATE session_runs SET ended_at = now() WHERE id = ${won[0].run.id}`
     expect((await start(0)).ok).toBe(true)
     expect((await start(1)).ok).toBe(false)
+  })
+
+  test('unbound runs on several worktrees of one repo fill its cap', async () => {
+    const { setUserInventory } = await import('../src/ws/supervisor-registry.ts')
+    setUserInventory(userId, {
+      scanned_at: '', supervisor_id: h1, roots: [],
+      repos: [1, 2, 3].map((n) => ({
+        local_path: `/repo/wt${n}`, is_git_repo: true, is_worktree: true, worktree_parent_path: '/repo/app',
+        git_remote: null, git_origin_github: { owner: 'Acme', repo: 'App' },
+      })),
+    })
+    const start = (n: number) => reserve(userId, h1, fields({ repoPath: `/repo/wt${n}` }))
+    expect((await start(1)).ok).toBe(true)
+    expect((await start(2)).ok).toBe(true)
+    expect(await start(3)).toMatchObject({ ok: false, scope: 'repo', running: 2 })
   })
 
   test('a path-only start gets a run bound to the session at that path', async () => {

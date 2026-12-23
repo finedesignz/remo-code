@@ -694,7 +694,6 @@ sessions.post('/:id/launch', async (c) => {
     reservation = await reserveSessionSlot(userId, supervisorId, {
       sessionId,
       repoPath: cwd,
-      repoKey,
       branch: null,
       pulled: false,
       initialPrompt: null,

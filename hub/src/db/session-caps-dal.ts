@@ -23,7 +23,8 @@
  */
 import path from 'node:path'
 import { sql } from './postgres.ts'
-import { canonicalGithubRepoIdent, repoKeyFromGitRepository } from '../lib/repo-key.ts'
+import { buildRepoKey, canonicalGithubRepoIdent, repoKeyFromGitRepository } from '../lib/repo-key.ts'
+import * as registry from '../ws/supervisor-registry.ts'
 
 export const DEFAULT_SESSION_CAP_PER_REPO = 4
 export const DEFAULT_SESSION_CAP_PER_USER = 24
@@ -63,8 +64,6 @@ export interface CapTarget {
   sessionId: string | null
   /** Working directory of the start. The external heal route passes a repo slug here. */
   repoPath: string | null
-  /** `github://owner/repo`, when the caller knows it. */
-  repoKey?: string | null
   /** The start makes an additional session, so nothing live is exempt as "itself". */
   additional?: boolean
 }
@@ -96,14 +95,35 @@ interface LiveEntry {
   repoKey: string | null
 }
 
-/** Repo key carried by the "path" itself: an ident, a remote URL or an `owner/repo` slug. */
-function repoKeyFromPath(p: string | null): string | null {
-  if (!p || /^[a-zA-Z]:/.test(p) || p.includes('\\')) return null
+/** Normalized local path -> `github://owner/repo`, from the supervisor's repo inventory. */
+export type RepoKeyByPath = ReadonlyMap<string, string>
+
+function inventoryRepoKeys(userId: string): RepoKeyByPath {
+  const keys = new Map<string, string>()
+  for (const r of registry.getUserInventory?.(userId)?.repos ?? []) {
+    if (r.git_origin_github) keys.set(normPath(r.local_path), buildRepoKey(r.git_origin_github))
+  }
+  return keys
+}
+
+/**
+ * Repo key of a start that has no session row. The inventory knows every worktree on
+ * disk; the external heal route passes an ident, a remote URL or an `owner/repo` slug.
+ */
+function repoKeyFromPath(p: string | null, inventory: RepoKeyByPath): string | null {
+  if (!p) return null
+  const known = inventory.get(normPath(p))
+  if (known) return known
+  if ( /^[a-zA-Z]:/.test(p) || p.includes('\\')) return null
   return canonicalGithubRepoIdent(p) ?? repoKeyFromGitRepository(p)
 }
 
 /** One entry per live CLI. Exported for unit tests. */
-export function collectLiveSessions(sessions: SessionRow[], runs: OpenRunRow[]): LiveEntry[] {
+export function collectLiveSessions(
+  sessions: SessionRow[],
+  runs: OpenRunRow[],
+  inventory: RepoKeyByPath = new Map(),
+): LiveEntry[] {
   const byId = new Map(sessions.map((s) => [s.id, s]))
   const live = new Map<string, LiveEntry>()
   const entryFor = (s: SessionRow): LiveEntry => {
@@ -126,7 +146,7 @@ export function collectLiveSessions(sessions: SessionRow[], runs: OpenRunRow[]):
     const p = normPath(r.repo_path)
     if (s) entryFor(s).paths.add(p)
     // No session row: not connected yet, or the row was deleted under a live run.
-    else unbound.push({ sessionId: null, paths: new Set([p]), repoKey: repoKeyFromPath(r.repo_path) })
+    else unbound.push({ sessionId: null, paths: new Set([p]), repoKey: repoKeyFromPath(r.repo_path, inventory) })
   }
 
   const backed = new Set(live.keys())
@@ -146,6 +166,7 @@ export function decideSessionCaps(
   sessions: SessionRow[],
   runs: OpenRunRow[],
   caps: { perRepo: number; perUser: number },
+  inventory: RepoKeyByPath = new Map(),
 ): SessionCapDecision {
   const targetPath = target.repoPath ? normPath(target.repoPath) : ''
   // A start that names only a path belongs to that directory's primary session, the
@@ -164,11 +185,11 @@ export function decideSessionCaps(
       : undefined
   const sessionId = target.additional ? null : (target.sessionId ?? row?.id ?? null)
 
-  const others = collectLiveSessions(sessions, runs).filter(
+  const others = collectLiveSessions(sessions, runs, inventory).filter(
     (e) => e.sessionId === null || e.sessionId !== sessionId,
   )
 
-  const repoKey = (row?.repo_key ?? target.repoKey ?? repoKeyFromPath(target.repoPath))?.toLowerCase() ?? null
+  const repoKey = (row?.repo_key ?? repoKeyFromPath(target.repoPath, inventory))?.toLowerCase() ?? null
   if (repoKey || targetPath) {
     const sameRepo = others.filter(
       (e) => (!!repoKey && e.repoKey === repoKey) || (!!targetPath && e.paths.has(targetPath)),
@@ -207,7 +228,7 @@ export async function checkSessionCaps(
   return decideSessionCaps(target, [...sessions], [...runs], {
     perRepo: sessionCapPerRepo(),
     perUser: sessionCapPerUser(),
-  })
+  }, inventoryRepoKeys(userId))
 }
 
 /**
