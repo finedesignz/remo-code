@@ -88,6 +88,10 @@ machine. Connects to `/ws/agent` with an API key; hosts one CLI subprocess per a
 (spawned lazily on first user message), kept alive between messages for full conversation memory.
 
 - **Session resume** by matching `project_dir` — restart reconnects with full history.
+- **Primary vs additional sessions** (MSESS): `sessions.session_handle IS NULL` = the one primary session of a
+  directory/repo; non-NULL = an additional session, bound only by that handle (`hub/src/db/session-handle-dal.ts`).
+  Any lookup by `project_dir`/`repo_key` that picks a session for automation must filter `session_handle IS NULL`.
+  See [docs/github-session-keying.md](docs/github-session-keying.md).
 - **Session inventory push** (supervisor ≥0.5.7): `session_inventory` every 10s, hub stores it
   in `hub/src/ws/supervisor-registry.ts` and folds it into `GET /api/sessions`'s `active` flag.
 - **Periodic repo inventory rescan** (`supervisor/src/hub-client.ts`, fix/supervisor-periodic-repo-rescan):
