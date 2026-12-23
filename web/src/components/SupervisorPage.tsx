@@ -5,7 +5,7 @@ import { useWebSocketContext } from '../hooks/useWebSocket'
 import { Modal, Button, Tooltip } from './ui'
 import { SharedTreeBadge } from './SharedTreeBadge'
 import { SessionActionButton } from './SessionActionButton'
-import { isWorktreeOrNonCanonicalRepo } from '../lib/session-list'
+import { isWorktreeOrNonCanonicalRepo, treeSharersByPath } from '../lib/session-list'
 import { repoIdent as computeRepoIdent } from '../lib/repo-ident'
 import { useRepoGroups } from '../hooks/useRepoGroups'
 import { partitionIntoGroups } from '../lib/group-partition'
@@ -285,14 +285,6 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
     }
     return m
   }, [sessions])
-  // Sharing is mutual, so any session on a path carries that path's count.
-  const sharersByPath = useMemo(() => {
-    const m = new Map<string, number>()
-    for (const s of (Array.isArray(sessions) ? sessions : [])) {
-      if (s.project_dir && s.shares_tree_with) m.set(s.project_dir, s.shares_tree_with)
-    }
-    return m
-  }, [sessions])
   // Single-repo Start → land the user IN the session that just started.
   // `POST /start` only returns a run_id; the hub `sessions` row appears
   // asynchronously once the supervisor's CLI connects (matched by project_dir),
@@ -335,6 +327,10 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
   const [launchingAll, setLaunchingAll] = useState(false)
 
   const activeSupervisor = supervisors.find((s) => s.id === activeSupervisorId)
+  const sharersByPath = useMemo(
+    () => treeSharersByPath(Array.isArray(sessions) ? sessions : [], activeSupervisor?.hostname),
+    [sessions, activeSupervisor?.hostname],
+  )
 
   // ── Orchestrator (Phase 09): logic ported from the retired OrchestratorTab.
   // Its root folder = the active supervisor's roots[0]; controls live in the

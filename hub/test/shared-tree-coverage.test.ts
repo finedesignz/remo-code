@@ -58,10 +58,11 @@ describe('shared-tree gate coverage', () => {
     expect(PTY_HUMAN_TURN_GATES).not.toContain(sharedTreeGate)
   })
 
-  test('machine launches check before they reserve a slot', () => {
+  test('machine launches check the picked host before they reserve a slot', () => {
     const launch = code('telegram/launch.ts')
     const at = launch.search(/if \(args\.machine\) \{\s*const tree = await checkSessionTree\(/)
-    expect(at).toBeGreaterThan(0)
+    expect(at).toBeGreaterThan(launch.indexOf(': await pickSupervisorForSession('))
+    expect(launch).toContain('checkSessionTree(args.userId, session.id, pick.ok ? pick.hostname : undefined)')
     expect(at).toBeLessThan(launch.indexOf('await reserveSessionSlot('))
     const heal = code('api/sessions.ts')
     const healAt = heal.indexOf('await checkDirectoryTree(')

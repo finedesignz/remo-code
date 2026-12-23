@@ -39,12 +39,20 @@ export function countTreeSharers(target: TreeSession, sessions: TreeSession[]): 
   ).length
 }
 
-type TreeRow = TreeSession & { acknowledged: boolean }
+type TreeRow = TreeSession & { acknowledged: boolean; repo_key: string | null }
 
-/** Additional sessions, live sessions, and the target. Cloud and orchestrator rows have no repo checkout. */
+/**
+ * Additional sessions, live sessions, and the target. Cloud and orchestrator rows have no repo checkout.
+ * The host is where the session runs now: `sessions.hostname` keeps the first host it ever had.
+ */
 async function loadTreeRows(userId: string, targetId: string | null): Promise<TreeRow[]> {
   const rows = await sql<TreeRow[]>`
-    SELECT id, project_dir, hostname, session_handle, live,
+    SELECT id, project_dir, session_handle, repo_key, live,
+           COALESCE((
+             SELECT sup.hostname FROM session_runs r JOIN supervisors sup ON sup.id = r.supervisor_id
+             WHERE r.session_id = t.id AND r.ended_at IS NULL
+             ORDER BY r.started_at DESC LIMIT 1
+           ), hostname) AS hostname,
            COALESCE(concurrent_writes_acknowledged, false) AS acknowledged
     FROM (
       SELECT s.*, (s.status IN ('online', 'thinking') OR EXISTS (
@@ -69,20 +77,31 @@ async function failClosed(check: () => Promise<boolean>): Promise<TreeCheck> {
   }
 }
 
-/** May automation use this session? A session created as a sharer is refused even while alone. */
-export function checkSessionTree(userId: string, sessionId: string): Promise<TreeCheck> {
+/**
+ * May automation use this session? A session created as a sharer is refused even while alone.
+ * `launchHost` is the machine a launch is about to use, which may not be the one it ran on before.
+ */
+export function checkSessionTree(userId: string, sessionId: string, launchHost?: string): Promise<TreeCheck> {
   return failClosed(async () => {
     const rows = await loadTreeRows(userId, sessionId)
-    const target = rows.find((r) => r.id === sessionId)
-    return !!target && (target.acknowledged || countTreeSharers(target, rows) > 0)
+    const row = rows.find((r) => r.id === sessionId)
+    if (!row) return false
+    const target = launchHost ? { ...row, hostname: launchHost } : row
+    return target.acknowledged || countTreeSharers(target, rows) > 0
   })
 }
 
-/** May automation start the primary session of this directory? For starts that name only a path. */
-export function checkDirectoryTree(userId: string, projectDir: string): Promise<TreeCheck> {
+/**
+ * May automation start the primary session of this directory? For starts that name no session.
+ * A `github://owner/repo` identifier names no directory, so any live additional session of that
+ * repo refuses it.
+ */
+export function checkDirectoryTree(userId: string, repo: string): Promise<TreeCheck> {
   return failClosed(async () => {
     const rows = await loadTreeRows(userId, null)
-    return rows.some((r) => r.live && r.session_handle !== null && !!r.project_dir && sameDir(r.project_dir, projectDir))
+    return rows.some((r) => r.live && r.session_handle !== null && (
+      (!!r.project_dir && sameDir(r.project_dir, repo)) || r.repo_key?.toLowerCase() === repo.toLowerCase()
+    ))
   })
 }
 

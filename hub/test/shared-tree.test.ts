@@ -142,6 +142,27 @@ maybe('shared working tree (real Postgres, isolated schema)', () => {
     expect(await tree.checkSessionTree(userId, primaryId)).toEqual(REFUSED)
   })
 
+  test('the check uses the machine a session runs or will run on, not the first one it had', async () => {
+    const extra = await add()
+    await setStatus(extra.sessionId, 'online')
+    await sql`UPDATE sessions SET hostname = 'laptop' WHERE id = ${primaryId}`
+    expect(await tree.checkSessionTree(userId, primaryId)).toEqual({ ok: true })
+    expect(await tree.checkSessionTree(userId, primaryId, 'pc')).toEqual(REFUSED)
+
+    const key = (await sql`INSERT INTO api_keys (user_id, name, key_hash) VALUES (${userId}, 'k', 'h') RETURNING id`)[0].id
+    const sup = (await sql`INSERT INTO supervisors (user_id, api_key_id, hostname) VALUES (${userId}, ${key}, 'pc') RETURNING id`)[0].id
+    await sql`INSERT INTO session_runs (user_id, session_id, supervisor_id, repo_path) VALUES (${userId}, ${primaryId}, ${sup}, ${DIR})`
+    expect(await tree.checkSessionTree(userId, primaryId)).toEqual(REFUSED)
+  })
+
+  test('a start that names a repo identifier is refused while an additional session of it is live', async () => {
+    const extra = await add()
+    expect(await tree.checkDirectoryTree(userId, 'github://Acme/App')).toEqual({ ok: true })
+    await setStatus(extra.sessionId, 'online')
+    expect(await tree.checkDirectoryTree(userId, 'github://Acme/App')).toEqual(REFUSED)
+    expect(await tree.checkDirectoryTree(userId, 'github://acme/other')).toEqual({ ok: true })
+  })
+
   test('an additional session with a worktree to itself stays available to automation', async () => {
     const w = await add({ projectDir: 'C:/GitHub/app-fix', acknowledgeSharedTree: false })
     await setStatus(w.sessionId, 'online')

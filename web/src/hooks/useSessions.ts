@@ -38,6 +38,8 @@ export interface CodeSession {
   // --dangerously-skip-permissions (still ANDed with the supervisor host cap).
   dangerously_skip_permissions?: boolean | null
   hostname?: string | null
+  /** Set on an additional session; null on the primary session of a directory. */
+  session_handle?: string | null
   /** Other live sessions working in the same directory (derived by the hub). */
   shares_tree_with?: number
   // Cloud sessions — non-null ⇒ this session fronts a claude.ai cloud session

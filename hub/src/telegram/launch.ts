@@ -186,16 +186,17 @@ export async function launchSessionForUser(args: {
 
     if (!session.project_dir) return { ok: false, reason: 'no_project_dir' }
 
-    // MSESS-08: a machine never starts a session on a directory it would share. Checked
-    // here because the orchestrator autospawn launches before its gate list runs.
-    if (args.machine) {
-      const tree = await checkSessionTree(args.userId, session.id)
-      if (!tree.ok) return tree
-    }
-
     const pick = args.targetSupervisorId
       ? await pickTargetSupervisor(args.userId, args.targetSupervisorId)
       : await pickSupervisorForSession(args.userId, session)
+
+    // MSESS-08: a machine never starts a session on a directory it would share, on the host
+    // picked above. Checked here because the orchestrator autospawn launches before its gate
+    // list runs, and before the pick's own refusals so the reason does not depend on them.
+    if (args.machine) {
+      const tree = await checkSessionTree(args.userId, session.id, pick.ok ? pick.hostname : undefined)
+      if (!tree.ok) return tree
+    }
     if (!pick.ok) {
       if (pick.reason === 'supervisor_ambiguous') {
         return { ok: false, reason: 'supervisor_ambiguous', count: pick.count ?? 0 }
