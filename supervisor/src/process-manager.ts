@@ -154,13 +154,10 @@ function sessionKey(spec: Pick<RunSpec, 'repoPath' | 'sessionHandle'>): string {
   return spec.sessionHandle ? `handle:${spec.sessionHandle}` : `repo:${spec.repoPath}`
 }
 
-/** Compare directories, not spellings: the hub may send one host path with either slash. */
-function sameDir(a: string, b: string): boolean {
-  const norm = (p: string) => {
-    const s = p.replace(/\\/g, '/').replace(/\/+$/, '')
-    return process.platform === 'win32' ? s.toLowerCase() : s
-  }
-  return norm(a) === norm(b)
+/** One key per directory, whatever the spelling: the hub may send one host path with either slash. */
+export function dirKey(path: string): string {
+  const s = path.replace(/\\/g, '/').replace(/\/+$/, '')
+  return process.platform === 'win32' ? s.toLowerCase() : s
 }
 
 interface RunInstance {
@@ -353,7 +350,7 @@ export class ProcessManager {
     const key = sessionKey(spec)
     for (const r of this.runs.values()) {
       if (r.state === 'idle' || r.state === 'stopped') continue
-      if (sessionKey(r.spec) !== key && sameDir(r.spec.repoPath, spec.repoPath)) return true
+      if (sessionKey(r.spec) !== key && dirKey(r.spec.repoPath) === dirKey(spec.repoPath)) return true
     }
     return false
   }

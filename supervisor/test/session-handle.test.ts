@@ -297,6 +297,19 @@ describe('SupervisorClient', () => {
     await client.onSessionStart(startMsg('p', { repo_path: repo }))
     await client.onSessionStart(startMsg('a', { repo_path: repo + '/', session_handle: H1, branch: 'other' }))
     expect(git('branch', '--show-current')).toBe('main')
+    // The same holds when both starts arrive together: the first one's checkout finishes before the second spawns.
+    await client.pm.stopAll('test')
+    const headAtSpawn: string[] = []
+    const factory = client.pm.bridgeFactory
+    client.pm.bridgeFactory = (...a: any[]) => { headAtSpawn.push(git('branch', '--show-current')); return factory(...a) }
+    await Promise.all([
+      client.onSessionStart(startMsg('p2', { repo_path: repo, branch: 'other' })),
+      client.onSessionStart(startMsg('a2', { repo_path: repo, session_handle: H1 })),
+    ])
+    expect(headAtSpawn).toEqual(['other', 'other'])
+    expect(client.startQueues.size).toBe(0)
+    git('checkout', '-q', 'main')
+
     // With the directory free, the requested branch is checked out as before.
     await client.pm.stopAll('test')
     await client.onSessionStart(startMsg('b', { repo_path: repo, session_handle: H1, branch: 'other' }))

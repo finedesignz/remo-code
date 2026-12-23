@@ -6,7 +6,7 @@ import { dirname, join } from 'path'
 import { scanAll, scanRoots } from './repo-scanner'
 import { cloneRepo, pullRepo, pullLocal, checkoutBranch, listBranches, isDirty } from './git-ops'
 import { assertWithinRoots, assertTargetWithinRoots, SandboxEscapeError, SandboxCheckTimeoutError } from './sandbox'
-import { ProcessManager, type ProcState } from './process-manager'
+import { ProcessManager, dirKey, type ProcState } from './process-manager'
 import { scanAllCommands } from './commands-scanner'
 import { getHandler, nativeSupervisorCommands } from './commands/index'
 import { accountSlot } from './slot'
@@ -88,6 +88,8 @@ export class SupervisorClient {
   private reconnectAttempts = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private pm: ProcessManager
+  /** Tail of the start queue per directory. See {@link startInDirectory}. */
+  private startQueues = new Map<string, Promise<void>>()
 
   /** Phase 08 §15 — fs.watch handle on supervisor.json so Tauri "Rescan now"
    * (which nulls `last_scan_at`) triggers a fresh inventory emission. */
@@ -862,6 +864,27 @@ export class SupervisorClient {
       return
     }
 
+    await this.startInDirectory(msg.repo_path, () => this.preflightAndStart(msg, sessionHandle))
+  }
+
+  /**
+   * Run starts for one directory one at a time. A run is only visible to `hasLiveSibling` once its pre-flight is done,
+   * and frames are handled concurrently, so without this a second session could spawn mid-checkout and have HEAD move
+   * under it.
+   */
+  private async startInDirectory(repoPath: string, start: () => Promise<void>): Promise<void> {
+    const key = dirKey(repoPath)
+    const run = (this.startQueues.get(key) ?? Promise.resolve()).then(start)
+    const tail = run.catch(() => {}) // a failed start must not block the next one
+    this.startQueues.set(key, tail)
+    try {
+      await run
+    } finally {
+      if (this.startQueues.get(key) === tail) this.startQueues.delete(key)
+    }
+  }
+
+  private async preflightAndStart(msg: { run_id: string; repo_path: string; branch?: string; pull?: boolean; initial_prompt?: string; dangerously_skip_permissions?: boolean }, sessionHandle: string | undefined) {
     // Pre-flight: bring the worktree to the latest committed state on the requested branch.
     // pull=true → checkout + git pull --ff-only against existing remote (no token needed).
     // pull=false but branch set → just checkout. Both gates refuse if dirty.
