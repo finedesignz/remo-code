@@ -2,6 +2,8 @@ import type { ServerWebSocket } from 'bun'
 import { AgentInbound } from './agent-protocol'
 import { TermFrame, isTermFrameType, isAgentToHubTermType } from './term-protocol'
 import { verifyApiKeyWithScope, verifyApiKey, findOrCreateAgentSession, findOrCreateAgentSessionV2, findOrCreateRootlessSession, updateSessionStatus as setSessionStatus, insertMessage, insertAssistantPlaceholder, appendToMessage, finalizeMessage, getUserSystemPrompt, getUserInstructions, recentlyDisconnectedForProjectDir, updateSessionAgentInfo, getSessionHostname, getSupervisorHostnameForApiKey, backfillSessionHostname } from '../db/dal'
+import { bindAgentSessionByHandle } from '../db/session-handle-dal'
+import type { SupervisorSessionInventoryT } from './supervisor-protocol'
 import { createHash } from 'crypto'
 import { hashToken } from '../lib/crypto'
 import { generateToken } from '../utils/token'
@@ -387,7 +389,12 @@ export async function handleAgentMessage(ws: ServerWebSocket<AgentWsData>, raw: 
     // Refuse stale reconnects: if the user just clicked "Disconnect" in the UI,
     // any agent process that was alive at that moment will try to reconnect.
     // Tell it to give up so it exits cleanly instead of recreating the session.
-    const recentlyDisconnected = await recentlyDisconnectedForProjectDir(userId, projectDir, 30)
+    // A handle names one exact row, so bindAgentSessionByHandle checks that row's
+    // own deletion instead of the directory's.
+    const sessionHandle = msg.session_handle
+    const recentlyDisconnected = sessionHandle
+      ? null
+      : await recentlyDisconnectedForProjectDir(userId, projectDir, 30)
     if (recentlyDisconnected) {
       console.log(`[agent] refusing reconnect — session ${recentlyDisconnected.id} was disconnected by user`)
       ws.send(JSON.stringify({ type: 'auth_error', error: 'session_disconnected' }))
@@ -426,14 +433,30 @@ export async function handleAgentMessage(ws: ServerWebSocket<AgentWsData>, raw: 
         console.warn(`[agent] auth omitted hostname; resolved '${effectiveHostname}' from api_key supervisor to avoid a ghost session`)
       }
     }
-    const session = await findOrCreateAgentSessionV2(
-      userId,
-      projectDir,
-      tokenHash,
-      cliKind,
-      gitInput,
-      effectiveHostname || null,
-    )
+    let session: { id: string; created: boolean; repo_keyed: boolean; migrated?: boolean }
+    if (sessionHandle) {
+      // Never falls back to the directory: a bad handle landing on the primary
+      // would evict the primary's live socket and mix two transcripts.
+      const bound = await bindAgentSessionByHandle({
+        userId, handle: sessionHandle, projectDir, tokenHash, hostname: effectiveHostname || null,
+      })
+      if (!bound.ok) {
+        log.warn('agent.auth_fail', { reason: bound.reason, user_id: userId, hostname: effectiveHostname || 'unknown' })
+        ws.send(JSON.stringify({ type: 'auth_error', error: bound.reason, reason: bound.reason }))
+        ws.close(4002, bound.reason)
+        return
+      }
+      session = { id: bound.sessionId, created: false, repo_keyed: false }
+    } else {
+      session = await findOrCreateAgentSessionV2(
+        userId,
+        projectDir,
+        tokenHash,
+        cliKind,
+        gitInput,
+        effectiveHostname || null,
+      )
+    }
 
     if (!session.created) {
       unregisterChannel(session.id)
@@ -1271,7 +1294,7 @@ async function handleSupervisorMessage(ws: ServerWebSocket<AgentWsData>, msg: an
       // session is no longer hosted, so the Connections "running" dot stops
       // diverging from the (inventory-driven) Sessions list. See
       // finalizeOrphanedRunsForSupervisor for the race-grace rationale.
-      const liveIds = msg.sessions.map((s) => s.session_id)
+      const liveIds = msg.sessions.map((s: SupervisorSessionInventoryT['sessions'][number]) => s.session_id)
       const closed = await finalizeOrphanedRunsForSupervisor(supervisorId, liveIds)
       if (closed > 0) {
         console.log(`[supervisor] reconciled ${closed} ghost run(s) supervisor=${supervisorId}`)

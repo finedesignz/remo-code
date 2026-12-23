@@ -64,6 +64,7 @@ export async function findAskSession(
      WHERE user_id = ${userId}
        AND project_dir = ${projectDir}
        AND deleted_at IS NULL
+       AND session_handle IS NULL
        AND runner_type = 'stream-json'
        -- NEVER route automation into the orchestrator session: it is exempt from the
        -- git-push-credential scrub (scrubGitPush: !isOrchestratorSession), so an ask/work

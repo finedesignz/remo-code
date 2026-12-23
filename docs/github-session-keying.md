@@ -40,7 +40,8 @@ BEGIN TRANSACTION
   -- P1: existing github-keyed row for this user
   row = SELECT * FROM sessions
         WHERE user_id=$1 AND repo_key=$2
-          AND is_rootless=false AND deleted_at IS NULL
+          AND is_rootless=false AND session_handle IS NULL
+          AND deleted_at IS NULL
         FOR UPDATE
   If row: UPDATE token_hash, project_dir, last_activity; return row.
 
@@ -49,7 +50,8 @@ BEGIN TRANSACTION
   -- active as keeper; supersede the rest.
   legacy = SELECT * FROM sessions
            WHERE user_id=$1 AND repo_key IS NULL
-             AND is_rootless=false AND deleted_at IS NULL
+             AND is_rootless=false AND session_handle IS NULL
+             AND deleted_at IS NULL
              AND project_dir = ANY([projectDir, worktree_parent_path])
            ORDER BY last_activity DESC NULLS LAST
            FOR UPDATE
@@ -65,15 +67,29 @@ BEGIN TRANSACTION
     ON CONFLICT (user_id, repo_key) WHERE repo_key IS NOT NULL
                                       AND is_rootless = false
                                       AND deleted_at IS NULL
+                                      AND session_handle IS NULL
     DO UPDATE SET token_hash = EXCLUDED.token_hash, last_activity = now()
   return inserted.
 
 COMMIT
 ```
 
-The partial unique index `idx_sessions_user_repo_key` makes P3's `ON CONFLICT` correct. Rootless rows (`is_rootless=true`) and local-only rows (`repo_key IS NULL`) are excluded from the constraint so they never collide.
+The partial unique index `idx_sessions_user_repo_key_primary` makes P3's `ON CONFLICT` correct. Rootless rows (`is_rootless=true`) and local-only rows (`repo_key IS NULL`) are excluded from the constraint so they never collide.
 
 Tokens: when the supervisor uploads inventory (no runner yet attached) it calls the DAL with `tokenHash=null`. In that case P1 preserves the existing `token_hash`, and P3 inserts a synthetic marker (`pending_supervisor_inventory`). A real runner connect via `/ws/agent` then overwrites the marker through P1.
+
+## Primary and additional sessions (MSESS)
+
+Everything above describes the **primary** session of a repo or directory: the row with `session_handle IS NULL`. There is at most one primary per directory and per `repo_key`, and it is what an agent binds to when its auth frame carries no handle, which is every supervisor that predates handles.
+
+A row with a non-NULL `session_handle` (a hub-minted UUID) is an **additional** session on the same repo or directory. It is addressed only by its handle.
+
+- `session.start` carries `session_handle`; the bridge echoes it in its `/ws/agent` auth frame and in its `session_inventory` entry. A supervisor that understands this lists `session_handle` in the `capabilities` of `supervisor.hello`.
+- `hub/src/db/session-handle-dal.ts::bindAgentSessionByHandle` binds the socket to that exact row. It never creates a row and never falls back to the primary. Refusals are final and close with 4002: `unknown_session_handle` (also another user's handle), `session_disconnected`, `session_handle_dir_mismatch`.
+- Lookups by directory or repo (`findSessionByProjectDir`, `listSessionIdsForRepoKey`, `findAskSession`, task QC's rebind candidates) return the primary only, so automation never lands in an additional session.
+- Disconnecting an additional session does not trigger the 30 second reconnect refusal for the directory's primary.
+
+**Index rollout.** The primary-only indexes `idx_sessions_user_project_primary` and `idx_sessions_user_repo_key_primary` exist next to the older, stricter `idx_sessions_user_project_unique` and `idx_sessions_user_repo_key`. While the older pair exists, inserting an additional session on an occupied directory or repo fails with a unique violation. They are dropped in a separate, later deploy, once every running hub uses the `session_handle IS NULL` predicate in its `ON CONFLICT`; a hub older than that cannot upsert without them, so rolling back past this change after the drop means recreating them first.
 
 ## Pending-local-repos flow
 
