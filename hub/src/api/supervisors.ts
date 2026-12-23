@@ -14,6 +14,8 @@ import {
 import { isGitHubAppConfigured, mintTokenizedCloneUrl } from '../auth/github-app'
 import { reserveSessionSlot, getCapacitySnapshot } from '../sessions/budget'
 import { broadcastToUser } from '../ws/registry'
+import { normPath as canonicalPath } from '../db/session-caps-dal'
+import { buildRepoKey } from '../lib/repo-key'
 
 export const supervisors = new Hono()
 
@@ -195,9 +197,15 @@ supervisors.post('/:id/start', async (c) => {
   // before creating the run row so concurrent /start calls at cap can't both
   // win the race.
   // Reserve + consume the run row atomically inside the FOR-UPDATE tx.
+  // The repo key comes from the inventory, so a worktree the hub has no session for yet
+  // still counts against its repo's session cap (MSESS-05).
+  const target = canonicalPath(body.data.repo_path)
+  const github = getUserInventory(a.userId)?.repos
+    .find((r) => canonicalPath(r.local_path) === target)?.git_origin_github
   const reservation = await reserveSessionSlot(a.userId, a.supervisorId, {
     sessionId: null,
     repoPath: body.data.repo_path,
+    repoKey: github ? buildRepoKey(github) : null,
     branch: body.data.branch ?? null,
     pulled: body.data.pull ?? false,
     initialPrompt: body.data.initial_prompt ?? null,
@@ -211,6 +219,7 @@ supervisors.post('/:id/start', async (c) => {
     }
     return c.json({
       error: 'at_capacity',
+      scope: reservation.scope,
       running: reservation.running,
       cap: reservation.cap,
     }, 429)

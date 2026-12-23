@@ -1,0 +1,252 @@
+/**
+ * MSESS-05 - live-session caps per repo and per user.
+ *
+ * The decision is tested pure. The locking, the run binding and the routes run on real
+ * Postgres and are gated on REMO_E2E_DB_URL like supervisor-budget.test.ts.
+ */
+import { describe, test, expect, beforeAll, beforeEach, afterAll, afterEach } from 'bun:test'
+import { randomUUID } from 'node:crypto'
+
+process.env.JWT_SECRET ||= 'x'.repeat(32)
+const HAS_TEST_DB = !!process.env.REMO_E2E_DB_URL
+process.env.DATABASE_URL = process.env.REMO_E2E_DB_URL || process.env.DATABASE_URL || 'postgres://localhost:5432/placeholder'
+
+const {
+  decideSessionCaps, collectLiveSessions, sessionCapPerRepo, sessionCapPerUser,
+  checkSessionCaps, bindOpenRunToSession,
+  DEFAULT_SESSION_CAP_PER_REPO, DEFAULT_SESSION_CAP_PER_USER,
+} = await import('../src/db/session-caps-dal.ts')
+
+type Row = Parameters<typeof decideSessionCaps>[1][number]
+const KEY = 'github://acme/app'
+const row = (id: string, over: Partial<Row> = {}): Row => ({
+  id, project_dir: '/repo/app', repo_key: KEY, is_rootless: false, is_orchestrator: false,
+  session_handle: null, connected: false, ...over,
+})
+const run = (session_id: string | null, repo_path = '/repo/app') => ({ session_id, repo_path })
+const caps = { perRepo: 2, perUser: 3 }
+
+function withEnv(name: string, value: string | undefined, fn: () => void) {
+  const old = process.env[name]
+  if (value === undefined) delete process.env[name]
+  else process.env[name] = value
+  try { fn() } finally {
+    if (old === undefined) delete process.env[name]
+    else process.env[name] = old
+  }
+}
+
+describe('cap configuration', () => {
+  test('defaults, overrides, and no value that switches a cap off', () => {
+    for (const bad of [undefined, '', '0', '-1', 'none', 'Infinity', 'NaN', '0.5']) {
+      withEnv('REMO_SESSION_CAP_PER_REPO', bad, () => expect(sessionCapPerRepo()).toBe(DEFAULT_SESSION_CAP_PER_REPO))
+      withEnv('REMO_SESSION_CAP_PER_USER', bad, () => expect(sessionCapPerUser()).toBe(DEFAULT_SESSION_CAP_PER_USER))
+    }
+    withEnv('REMO_SESSION_CAP_PER_REPO', '7', () => expect(sessionCapPerRepo()).toBe(7))
+    withEnv('REMO_SESSION_CAP_PER_USER', ' 9 ', () => expect(sessionCapPerUser()).toBe(9))
+  })
+})
+
+describe('decideSessionCaps', () => {
+  test('refuses the start past the repo cap and says so', () => {
+    const sessions = [row('a'), row('b', { session_handle: 'h1' }), row('c', { session_handle: 'h2' })]
+    const d = decideSessionCaps({ sessionId: 'c', repoPath: '/repo/app' }, sessions, [run('a'), run('b')], caps)
+    expect(d).toEqual({ ok: false, scope: 'repo', running: 2, cap: 2 })
+  })
+
+  test('worktrees of one GitHub repo share its cap; another repo is unaffected', () => {
+    const sessions = [row('a'), row('b', { project_dir: '/repo/app-wt1' }), row('z', { project_dir: '/repo/z', repo_key: 'github://acme/z' })]
+    const runs = [run('a'), run('b', '/repo/app-wt1')]
+    const wt = decideSessionCaps({ sessionId: null, repoPath: '/repo/app-wt2', repoKey: 'github://Acme/App' }, sessions, runs, caps)
+    expect(wt).toMatchObject({ ok: false, scope: 'repo' })
+    expect(decideSessionCaps({ sessionId: 'z', repoPath: '/repo/z' }, sessions, runs, caps).ok).toBe(true)
+  })
+
+  test('a folder with no GitHub remote is capped by its path', () => {
+    const local = { repo_key: null, project_dir: 'C:\\Work\\Site' }
+    const sessions = [row('a', local), row('b', { ...local, session_handle: 'h' })]
+    const runs = [run('a', 'C:/work/site'), run('b', 'c:/Work/Site/')]
+    const d = decideSessionCaps({ sessionId: null, repoPath: 'c:/work/site', additional: true }, sessions, runs, caps)
+    expect(d).toMatchObject({ ok: false, scope: 'repo', running: 2 })
+  })
+
+  test('refuses past the user cap across repos', () => {
+    const sessions = ['a', 'b', 'c'].map((id) => row(id, { project_dir: `/r/${id}`, repo_key: `github://acme/${id}` }))
+    const runs = sessions.map((s) => run(s.id, s.project_dir!))
+    const d = decideSessionCaps({ sessionId: null, repoPath: '/r/new' }, sessions, runs, caps)
+    expect(d).toEqual({ ok: false, scope: 'user', running: 3, cap: 3 })
+  })
+
+  test('restarting a live session at the cap is allowed; an additional one is not', () => {
+    const sessions = [row('a'), row('b', { session_handle: 'h1' })]
+    const runs = [run('a'), run('b')]
+    expect(decideSessionCaps({ sessionId: 'b', repoPath: '/repo/app' }, sessions, runs, caps)).toEqual({ ok: true, sessionId: 'b' })
+    expect(decideSessionCaps({ sessionId: null, repoPath: '/repo/app' }, sessions, runs, caps)).toEqual({ ok: true, sessionId: 'a' })
+    expect(decideSessionCaps({ sessionId: null, repoPath: '/repo/app', additional: true }, sessions, runs, caps).ok).toBe(false)
+  })
+
+  test('a path-only start binds to the primary session, never an extra or the orchestrator', () => {
+    const sessions = [
+      row('orch', { is_orchestrator: true }),
+      row('extra', { session_handle: 'h1' }),
+      row('primary'),
+    ]
+    expect(decideSessionCaps({ sessionId: null, repoPath: '/repo/app/' }, sessions, [], caps)).toEqual({ ok: true, sessionId: 'primary' })
+    expect(decideSessionCaps({ sessionId: null, repoPath: '/elsewhere' }, sessions, [], caps)).toEqual({ ok: true, sessionId: null })
+  })
+
+  test('an owner/repo slug (external heal) counts against that repo', () => {
+    const sessions = [row('a'), row('b', { session_handle: 'h1' })]
+    const d = decideSessionCaps({ sessionId: null, repoPath: 'Acme/App' }, sessions, [run('a'), run('b')], caps)
+    expect(d).toMatchObject({ ok: false, scope: 'repo' })
+  })
+})
+
+describe('collectLiveSessions', () => {
+  test('one unit per session, connected or running, without double counting', () => {
+    const sessions = [
+      row('both', { connected: true }),
+      row('connected-only', { connected: true, project_dir: '/r/2' }),
+      row('just-connected', { connected: true, project_dir: '/r/3' }),
+      row('offline', { project_dir: '/r/4' }),
+      row('orch', { connected: true, is_orchestrator: true, project_dir: '/root' }),
+    ]
+    const runs = [run('both'), run(null, '/r/3'), run(null, '/r/5'), run('orch', '/root')]
+    const ids = collectLiveSessions(sessions, runs).map((e) => e.sessionId)
+    expect(ids).toEqual(['both', 'connected-only', 'just-connected', null])
+  })
+})
+
+const maybe = HAS_TEST_DB ? describe : describe.skip
+
+maybe('session caps on real Postgres', () => {
+  const userId = randomUUID()
+  const keyIds = [`k1-${userId}`, `k2-${userId}`]
+  const [h1, h2] = [`s1-${userId}`, `s2-${userId}`]
+  let sql: any
+  let reserve: any
+  let app: any
+
+  const fields = (over: Record<string, unknown> = {}) => ({
+    sessionId: null, repoPath: '/repo/app', branch: null, pulled: false, initialPrompt: null, ...over,
+  })
+  const addSession = async (over: Record<string, any> = {}): Promise<string> => {
+    const s = { project_dir: '/repo/app', repo_key: null, status: 'offline', session_handle: null, ...over }
+    const [r] = await sql`
+      INSERT INTO sessions (user_id, name, token_hash, project_dir, repo_key, status, session_handle)
+      VALUES (${userId}, 't', ${randomUUID()}, ${s.project_dir}, ${s.repo_key}, ${s.status}, ${s.session_handle})
+      RETURNING id`
+    return r.id
+  }
+
+  beforeAll(async () => {
+    sql = (await import('../src/db/postgres.ts')).sql
+    reserve = (await import('../src/sessions/budget.ts')).reserveSessionSlot
+    const { Hono } = await import('hono')
+    const { sessions } = await import('../src/api/sessions.ts')
+    app = new Hono()
+    app.use('*', async (c: any, next: any) => { c.set('userId', userId); await next() })
+    app.route('/sessions', sessions)
+    await sql`INSERT INTO users (id, email, password_hash, role) VALUES (${userId}, ${userId + '@test.local'}, 'x', 'user')`
+    for (const [i, sup] of [h1, h2].entries()) {
+      await sql`INSERT INTO api_keys (id, user_id, key_hash, name, purpose) VALUES (${keyIds[i]}, ${userId}, ${randomUUID()}, 'caps', 'host')`
+      await sql`INSERT INTO supervisors (id, user_id, api_key_id, hostname, roots, concurrency_budget)
+                VALUES (${sup}, ${userId}, ${keyIds[i]}, ${sup}, ARRAY[]::text[], 50)`
+    }
+  })
+  beforeEach(() => {
+    process.env.REMO_SESSION_CAP_PER_REPO = '2'
+    process.env.REMO_SESSION_CAP_PER_USER = '3'
+  })
+  afterEach(async () => {
+    delete process.env.REMO_SESSION_CAP_PER_REPO
+    delete process.env.REMO_SESSION_CAP_PER_USER
+    await sql`DELETE FROM session_runs WHERE user_id = ${userId}`
+    await sql`DELETE FROM sessions WHERE user_id = ${userId}`
+    await sql`UPDATE supervisors SET last_seen_at = now(), concurrency_budget = 50 WHERE user_id = ${userId}`
+  })
+  afterAll(async () => {
+    await sql`DELETE FROM users WHERE id = ${userId}`
+    await sql.end({ timeout: 5 })
+  })
+
+  test('parallel starts across two hosts admit exactly the user cap', async () => {
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => reserve(userId, i % 2 ? h1 : h2, fields({ repoPath: `/r/${i}` }))),
+    )
+    expect(results.filter((r: any) => r.ok).length).toBe(3)
+    expect(results.filter((r: any) => !r.ok).every((r: any) => r.reason === 'at_capacity' && r.scope === 'user')).toBe(true)
+    const [{ n }] = await sql`SELECT count(*)::int AS n FROM session_runs WHERE user_id = ${userId}`
+    expect(n).toBe(3)
+  })
+
+  test('parallel starts on one repo admit exactly the repo cap, and a closed run frees a slot', async () => {
+    const ids: string[] = []
+    for (let i = 0; i < 5; i++) ids.push(await addSession({ session_handle: i ? randomUUID() : null }))
+    const results = await Promise.all(ids.map((sessionId, i) => reserve(userId, i % 2 ? h1 : h2, fields({ sessionId }))))
+    const won = results.filter((r: any) => r.ok)
+    expect(won.length).toBe(2)
+    expect(results.find((r: any) => !r.ok)).toEqual({ ok: false, reason: 'at_capacity', scope: 'repo', running: 2, cap: 2 })
+    await sql`UPDATE session_runs SET ended_at = now() WHERE id = ${won[0].run.id}`
+    const loser = ids[results.findIndex((r: any) => !r.ok)]
+    expect((await reserve(userId, h1, fields({ sessionId: loser }))).ok).toBe(true)
+  })
+
+  test('a path-only start gets a run bound to the primary session', async () => {
+    const primary = await addSession()
+    await addSession({ session_handle: randomUUID() })
+    const r = await reserve(userId, h1, fields())
+    const [saved] = await sql`SELECT session_id FROM session_runs WHERE id = ${r.run.id}`
+    expect(saved.session_id).toBe(primary)
+  })
+
+  test('the host budget still refuses first, with its own scope', async () => {
+    await sql`UPDATE supervisors SET concurrency_budget = 1 WHERE id = ${h1}`
+    expect((await reserve(userId, h1, fields({ repoPath: '/r/1' }))).ok).toBe(true)
+    expect(await reserve(userId, h1, fields({ repoPath: '/r/2' }))).toMatchObject({ ok: false, scope: 'host', running: 1, cap: 1 })
+  })
+
+  test('runs left open on a host that is gone do not hold slots; connected sessions without a run do', async () => {
+    for (const p of ['/r/1', '/r/2', '/r/3']) expect((await reserve(userId, h1, fields({ repoPath: p }))).ok).toBe(true)
+    expect((await reserve(userId, h2, fields({ repoPath: '/r/4' }))).ok).toBe(false)
+    await sql`UPDATE supervisors SET last_seen_at = now() - interval '1 hour' WHERE id = ${h1}`
+    expect((await checkSessionCaps(userId, { sessionId: null, repoPath: '/r/4' })).ok).toBe(true)
+    for (const p of ['/r/5', '/r/6', '/r/7']) await addSession({ project_dir: p, status: 'online' })
+    expect(await checkSessionCaps(userId, { sessionId: null, repoPath: '/r/4' })).toMatchObject({ ok: false, scope: 'user' })
+  })
+
+  test('a session stuck on thinking since a hub crash stops counting', async () => {
+    const id = await addSession({ status: 'thinking' })
+    const target = { sessionId: null, repoPath: '/repo/app', additional: true }
+    process.env.REMO_SESSION_CAP_PER_REPO = '1'
+    await sql`UPDATE sessions SET last_activity = now() WHERE id = ${id}`
+    expect((await checkSessionCaps(userId, target)).ok).toBe(false)
+    await sql`UPDATE sessions SET last_activity = now() - interval '3 hours' WHERE id = ${id}`
+    expect((await checkSessionCaps(userId, target)).ok).toBe(true)
+  })
+
+  test('bindOpenRunToSession fills one unambiguous unbound run and nothing else', async () => {
+    const first = await reserve(userId, h1, fields({ repoPath: 'C:\\Work\\New' }))
+    const session = await addSession({ project_dir: 'c:/work/new' })
+    expect(await bindOpenRunToSession(randomUUID(), session, 'c:/work/new')).toBeNull()
+    expect(await bindOpenRunToSession(userId, session, 'c:/work/other')).toBeNull()
+    expect(await bindOpenRunToSession(userId, session, 'c:/work/new')).toBe(first.run.id)
+    expect(await bindOpenRunToSession(userId, session, 'c:/work/new')).toBeNull()
+
+    await sql`INSERT INTO session_runs (user_id, supervisor_id, repo_path) VALUES (${userId}, ${h1}, '/dup'), (${userId}, ${h1}, '/dup')`
+    expect(await bindOpenRunToSession(userId, session, '/dup')).toBeNull()
+  })
+
+  test('POST /sessions answers 429 with the scope once the caps are full', async () => {
+    const post = () => app.request('/sessions', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'new', project_dir: '/r/new' }),
+    })
+    for (const p of ['/r/1', '/r/2', '/r/3']) await reserve(userId, h1, fields({ repoPath: p }))
+    const refused = await post()
+    expect(refused.status).toBe(429)
+    expect((await refused.json()) as any).toEqual({ error: 'at_capacity', scope: 'user', running: 3, cap: 3 })
+    await sql`DELETE FROM session_runs WHERE user_id = ${userId}`
+    expect((await post()).status).toBe(201)
+  })
+})

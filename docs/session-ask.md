@@ -127,7 +127,7 @@ hostname, and the concurrency slot is reserved atomically.
 | several supervisors, none bound | 409 | `{error: "supervisor_ambiguous", detail}` |
 | session has no project dir | 409 | `{error: "no_project_dir"}` |
 | kill switch engaged | 409 | `{error: "automation_halted", scope}` |
-| supervisor at its concurrency cap | 429 | `{error: "at_capacity", running, cap}` |
+| supervisor at its concurrency cap, or a live-session cap (per repo or per user) reached | 429 | `{error: "at_capacity", running, cap}` |
 | `session.start` could not be sent | 503 | `{error: "dispatch_failed"}` |
 | unexpected failure | 500 | `{error: "internal_error"}` |
 

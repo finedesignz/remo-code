@@ -21,6 +21,11 @@
  * to insert (pure capacity probes) — it does NOT consume a slot and re-introduces
  * the race if used as a reserve-then-insert-later gate, so don't.
  *
+ * SESSION CAPS (MSESS-05): a run-consuming reservation must also fit the user's
+ * live-session caps, per repo and in total (see db/session-caps-dal.ts). Both refuse
+ * as `at_capacity` with a `scope`, so a caller that only knows `at_capacity` still
+ * refuses correctly. The gate-only form names no repo and checks the host only.
+ *
  * `releaseSessionSlot` is intentionally a no-op for now: the running count is
  * derived from `session_runs.ended_at IS NULL`, which the existing close paths
  * already update. The function exists as an explicit hook so future migrations
@@ -29,8 +34,8 @@
  *
  * See .planning/phases/04-coolify-dev-supervisor/ARCHITECTURE-REVIEW.md §3.
  */
-import path from 'node:path'
 import { sql } from '../db/postgres.ts'
+import { checkSessionCaps, normPath } from '../db/session-caps-dal.ts'
 
 /**
  * Run fields consumed atomically inside the reservation tx. Mirrors `createRun`
@@ -40,6 +45,8 @@ import { sql } from '../db/postgres.ts'
 export interface ReserveRunFields {
   sessionId: string | null
   repoPath: string
+  /** `github://owner/repo` when the caller knows it: lets the per-repo cap see worktrees. */
+  repoKey?: string | null
   branch: string | null
   pulled: boolean
   initialPrompt: string | null
@@ -49,22 +56,10 @@ export interface ReserveRunFields {
 
 export type ReserveResult =
   | { ok: true; running: number; cap: number; run: { id: string } | null }
-  | { ok: false; reason: 'at_capacity'; running: number; cap: number }
+  /** `scope` says which ceiling refused: the host's budget, or the repo / user session cap. */
+  | { ok: false; reason: 'at_capacity'; scope: 'host' | 'repo' | 'user'; running: number; cap: number }
   | { ok: false; reason: 'supervisor_not_found' }
   | { ok: false; reason: 'orchestrator_session'; sessionId: string }
-
-/**
- * Canonical form of a path for equality. Resolves `.`/`..`/repeated separators.
- * Windows-style paths (drive letter or backslashes) are case-folded; POSIX
- * paths stay case-SENSITIVE (`/srv/Code` != `/srv/code`).
- */
-function normPath(p: string): string {
-  if (!p) return ''
-  if (/^[a-zA-Z]:/.test(p) || p.includes('\\') || p.startsWith('//')) {
-    return path.win32.normalize(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-  }
-  return path.posix.normalize(p).replace(/(.)\/+$/, '$1')
-}
 
 /**
  * Atomically reserve a session slot against the supervisor's effective cap and,
@@ -120,7 +115,7 @@ export async function reserveSessionSlot(
     const running = Number(countRows[0]?.running ?? 0)
 
     if (running >= cap) {
-      return { ok: false, reason: 'at_capacity', running, cap } as const
+      return { ok: false, reason: 'at_capacity', scope: 'host', running, cap } as const
     }
 
     // ORCHESTRATOR GUARD (the lowest common seam for every run-consuming start
@@ -168,11 +163,19 @@ export async function reserveSessionSlot(
     // in the open-run count seen by the next reserver waiting on FOR UPDATE.
     let run: { id: string } | null = null
     if (runFields) {
+      // MSESS-05 (CAP-01/CAP-02): per-repo and per-user live-session caps. The
+      // per-user advisory lock taken above makes them exact across hosts. A caller
+      // that knows only a path gets the session at that path back, so the run row is
+      // bound to it instead of being reaped as a NULL-session orphan (CAP-03).
+      const caps = await checkSessionCaps(userId, runFields, tx as unknown as typeof sql)
+      if (!caps.ok) {
+        return { ok: false, reason: 'at_capacity', scope: caps.scope, running: caps.running, cap: caps.cap } as const
+      }
       const runRows = await tx<{ id: string }[]>`
         INSERT INTO session_runs
           (user_id, session_id, supervisor_id, repo_path, branch, pulled, initial_prompt, restart_of, restart_count)
         VALUES (
-          ${userId}, ${runFields.sessionId}, ${supervisorId}, ${runFields.repoPath},
+          ${userId}, ${caps.sessionId}, ${supervisorId}, ${runFields.repoPath},
           ${runFields.branch}, ${runFields.pulled}, ${runFields.initialPrompt},
           ${runFields.restartOf ?? null}, ${runFields.restartCount ?? 0}
         )
