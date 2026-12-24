@@ -118,7 +118,8 @@ maybe('session names and web launch (real Postgres, isolated schema)', () => {
       const handle = randomUUID()
       await mk({ host: 'host-2' })
       const id = await mk({ handle, host: 'host-2', dir: 'C:/GitHub/app-hotfix' })
-      const res = await req('POST', `/sessions/${id}/launch`)
+      // The caller may spell the session's own directory the Windows way.
+      const res = await req('POST', `/sessions/${id}/launch`, { local_path: 'c:\\GitHub\\app-hotfix' })
       expect(res.status).toBe(202)
       expect(hosts['host-1']!.frames).toEqual([])
       expect(hosts['host-2']!.frames).toHaveLength(1)

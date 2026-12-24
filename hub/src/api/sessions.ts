@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 import { createSession, getSession, deleteSession, updateSessionToken, markSessionDisconnected, getPendingPrompts, dismissLocalSession, setSessionAutoNudge, renameSession, setSessionRunnerType, getSessionPtyIdentity, setSessionSkipPermissions, getSessionSkipPermissions, getSessionSkipPermissionsByRepo, getCoolifyAppByRepoKey } from '../db/dal'
+import { sameDir } from '../db/session-handle-dal.ts'
 import { parseGitRemote } from '../lib/repo-key.ts'
 import { getMessagesForSessions } from '../db/chat-tabs-dal.ts'
 import { hashToken } from '../lib/crypto'
@@ -603,7 +604,7 @@ sessions.get('/:id/branches', async (c) => {
 
 async function launchAdditionalSession(c: Context, userId: string, session: any, localPath?: string) {
   if (session.status !== 'offline') return c.json({ error: 'already_online' }, 409)
-  if (localPath && localPath !== session.project_dir) {
+  if (localPath && !sameDir(localPath, session.project_dir ?? '')) {
     return c.json({ error: 'invalid_local_path', detail: 'an additional session always starts in its own directory' }, 400)
   }
   const res = await launchSessionForUser({ userId, sessionId: session.id })
