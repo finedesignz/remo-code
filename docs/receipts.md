@@ -1,0 +1,32 @@
+# Receipts
+
+One read-only feed of what automation did for an account (Milestone GOV). It records nothing: every
+row is read from a ledger another subsystem already writes.
+
+- API: `GET /api/receipts` (`hub/src/api/receipts.ts`, SQL in `hub/src/db/receipts-dal.ts`)
+- Web: Activity page, `#/activity` (`web/src/components/ReceiptsFeed.tsx`, wording in `web/src/lib/receipts.ts`).
+  The second tab, `?tab=runs`, is the older feed of scheduled-task runs.
+
+## Sources
+
+| `kind` | Table | What a row means |
+|---|---|---|
+| `turn` | `automation_inject_ledger` (`inject`) | An automated turn the hub reserved: `sent`, or `not_sent` when the reservation was released |
+| `auto_dev` | `routine_run_log` | An auto-dev decision, with its pull request. A turn that already has a ledger row is not repeated |
+| `heal` | `heal_events` | A self-heal attempt and its outcome |
+| `site_work` | `work_runs` | Client-site work. The request text, prompt and sender are never returned |
+| `task_check` | `task_qc_findings` | A scheduled-task problem found or fixed |
+| `limit` | ledger `page` and `reset` rows, `cap_hit_events`, `token_cap_alarms` | A limit warned about, reached or reset |
+| `switch` | `automation_kill_switch` | Automation stopped or resumed (one receipt each) |
+
+## Rules
+
+- Every source filters on the caller's user id and on the window (`days`, 1 to 90, default 30). A new
+  source must do both inside its own branch of `feed()`.
+- A global stop shows that it happened, never who did it or why.
+- Links can come from agent output, so only `http(s)` URLs leave the hub.
+- Paging is by `(time, id)` with microseconds, so rows that share a timestamp are never skipped or repeated.
+- The page re-reads its first page on hub events, on reconnect and when the tab returns. It never polls.
+  Sources with no hub event (self-heal, site work, checks) appear on the next of those.
+
+Tests: `hub/test/e2e/receipts.e2e.test.ts` (real Postgres), `web/test/receipts.test.tsx`.

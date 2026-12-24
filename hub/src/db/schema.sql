@@ -1715,6 +1715,9 @@ CREATE INDEX IF NOT EXISTS idx_automation_inject_ledger_key_seq
   ON automation_inject_ledger(counter_key, seq DESC);
 CREATE INDEX IF NOT EXISTS idx_automation_inject_ledger_session_created
   ON automation_inject_ledger(session_id, created_at);
+-- GET /api/receipts reads one user's window.
+CREATE INDEX IF NOT EXISTS idx_automation_inject_ledger_user_created
+  ON automation_inject_ledger(user_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS automation_kill_switch (
   id          TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
