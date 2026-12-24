@@ -37,6 +37,7 @@ export type ParsedCommand =
   | { kind: "doctor" }
   | { kind: "status" }
   | { kind: "stop" }
+  | { kind: "halt" }
   | { kind: "queue" }
   | { kind: "unknown"; raw: string }
   | { kind: "none" };
@@ -64,6 +65,8 @@ export function parseCommand(text: string | undefined | null): ParsedCommand {
       return { kind: "status" };
     case "stop":
       return { kind: "stop" };
+    case "halt":
+      return { kind: "halt" };
     case "queue":
       return { kind: "queue" };
     default:
@@ -82,6 +85,7 @@ export const BOT_COMMANDS: ReadonlyArray<{ command: string; description: string 
   { command: "session", description: "Set default session by id-prefix" },
   { command: "status", description: "Show link, default session, supervisor & daily cost" },
   { command: "stop", description: "Halt the running turn for your default session" },
+  { command: "halt", description: "Stop all automation for your account (resume from the web app)" },
   { command: "queue", description: "Read-only CORCH backlog: paused flag, live runs, top queued, blocked count" },
   { command: "doctor", description: "Diagnose & auto-fix an offline supervisor/session" },
   { command: "help", description: "Show the command reference" },
@@ -94,6 +98,7 @@ export const HELP_TEXT = [
   "/session <id> — set default by typed id-prefix (power users; /list is easier)",
   "/status — link, default session, supervisor, channel, daily cost",
   "/stop — halt the running turn for your default session",
+  "/halt — stop all automation for your account (resume from the web app)",
   "/queue — read-only CORCH backlog summary (pause, priority and cancel are web-only)",
   "/doctor — diagnose and auto-fix supervisor/session offline issues",
   "/help — this message",
