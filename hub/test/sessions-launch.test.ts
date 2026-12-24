@@ -146,6 +146,7 @@ mock.module('../src/ws/supervisor-registry.ts', () => ({
     state.sentMessages.push({ supId, msg })
   },
   updateSupervisorState: async () => {},
+  supportsSessionHandle: () => true,
   listOnlineSupervisorIdsForUser: () =>
     state.supervisorOnline ? [TEST_SUPERVISOR_ID] : [],
   getSupervisor: (supervisorId: string) => {
