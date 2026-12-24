@@ -4826,7 +4826,7 @@ Launches the session's runner on its supervisor through the shared machine-calle
 |401|[Unauthorized](https://tools.ietf.org/html/rfc7235#section-3.1)|Missing/invalid api key|Inline|
 |403|[Forbidden](https://tools.ietf.org/html/rfc7231#section-6.5.3)|Key lacks ext:read or an explicit ext:launch|Inline|
 |404|[Not Found](https://tools.ietf.org/html/rfc7231#section-6.5.4)|No such session for this key's user|Inline|
-|409|[Conflict](https://tools.ietf.org/html/rfc7231#section-6.5.8)|Refused (already online, orchestrator, no supervisor, ambiguous supervisor, no project dir, automation halted)|Inline|
+|409|[Conflict](https://tools.ietf.org/html/rfc7231#section-6.5.8)|Refused (already online, orchestrator, no supervisor, ambiguous supervisor, no project dir, automation halted, supervisor too old for an additional session)|Inline|
 |429|[Too Many Requests](https://tools.ietf.org/html/rfc6585#section-4)|Supervisor concurrency cap reached, or the /api/ext rate limit (30/min)|Inline|
 |500|[Internal Server Error](https://tools.ietf.org/html/rfc7231#section-6.6.1)|Internal error|Inline|
 |503|[Service Unavailable](https://tools.ietf.org/html/rfc7231#section-6.6.4)|The session.start could not be sent to the supervisor|Inline|
@@ -4893,6 +4893,7 @@ Status Code **409**
 |error|supervisor_ambiguous|
 |error|no_project_dir|
 |error|automation_halted|
+|error|session_handle_unsupported|
 
 Status Code **429**
 

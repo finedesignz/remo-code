@@ -33,6 +33,8 @@ export interface PickerSessionRow {
   github_repo?: string | null;
   /** ms epoch; used for repo_key dedupe survivor pick. */
   last_activity_ms?: number | null;
+  /** Non-null = an additional session on its repo (MSESS); it keeps its own button. */
+  session_handle?: string | null;
 }
 
 /**
@@ -60,14 +62,14 @@ function projectBasename(dir: string | null | undefined): string | null {
  * basename matches github_repo case-/separator-insensitively). Ties or
  * "no canonical present" → most-recently-active wins.
  *
- * Rows with null github_owner OR null github_repo are passed through
- * untouched.
+ * Rows with null github_owner OR null github_repo, and additional sessions
+ * (`session_handle` set), are passed through untouched.
  */
 function collapseWorktreesByRepo(rows: PickerSessionRow[]): PickerSessionRow[] {
   const groups = new Map<string, PickerSessionRow[]>();
   const passthrough: PickerSessionRow[] = [];
   for (const s of rows) {
-    if (!s.github_owner || !s.github_repo) {
+    if (s.session_handle || !s.github_owner || !s.github_repo) {
       passthrough.push(s);
       continue;
     }
@@ -95,7 +97,7 @@ function collapseWorktreesByRepo(rows: PickerSessionRow[]): PickerSessionRow[] {
   // Preserve original order.
   const out: PickerSessionRow[] = [];
   for (const s of rows) {
-    if (!s.github_owner || !s.github_repo) { out.push(s); continue; }
+    if (s.session_handle || !s.github_owner || !s.github_repo) { out.push(s); continue; }
     if (survivors.has(s)) out.push(s);
   }
   void passthrough;
@@ -109,6 +111,8 @@ function collapseWorktreesByRepo(rows: PickerSessionRow[]): PickerSessionRow[] {
  *     "legacy local offline" entries with no actionable surface.
  *  2. Dedupe by repo_key, keeping the most-recently-active row. Rows with
  *     null repo_key pass through keyed by id.
+ *     Additional sessions (`session_handle` set) are exempt from steps 1 and 2:
+ *     each is its own target, so hiding one would make it unreachable.
  *  3. Pin the orchestrator row (is_orchestrator=true) to position 0.
  *
  * Returns a NEW array; input is not mutated.
@@ -120,7 +124,7 @@ export function applySidebarParityFilter(rows: PickerSessionRow[]): PickerSessio
   // so the user can tap-to-select it — mirrors the web Sidebar position-0 pin,
   // which never hides the orchestrator on offline/no-repo grounds.
   const isOnline = (s: PickerSessionRow): boolean => s.status === "online" || s.status === "thinking";
-  const filtered = rows.filter((s) => s.is_orchestrator || isOnline(s) || !!s.repo_key);
+  const filtered = rows.filter((s) => s.is_orchestrator || isOnline(s) || !!s.repo_key || !!s.session_handle);
 
   // Step 1b (Bug A) — collapse worktrees by (github_owner, github_repo).
   const kept = collapseWorktreesByRepo(filtered);
@@ -129,7 +133,7 @@ export function applySidebarParityFilter(rows: PickerSessionRow[]): PickerSessio
   const byKey = new Map<string, PickerSessionRow>();
   const passthrough: PickerSessionRow[] = [];
   for (const s of kept) {
-    if (!s.repo_key) {
+    if (!s.repo_key || s.session_handle) {
       passthrough.push(s);
       continue;
     }
@@ -146,7 +150,7 @@ export function applySidebarParityFilter(rows: PickerSessionRow[]): PickerSessio
   const seen = new Set<PickerSessionRow>();
   const dedupedOrdered: PickerSessionRow[] = [];
   for (const s of kept) {
-    if (!s.repo_key) {
+    if (!s.repo_key || s.session_handle) {
       if (!seen.has(s)) { dedupedOrdered.push(s); seen.add(s); }
       continue;
     }
@@ -168,15 +172,23 @@ export function applySidebarParityFilter(rows: PickerSessionRow[]): PickerSessio
 /**
  * Derive a short, human-friendly label from project_dir (second-to-last
  * segment when it looks like a path; basename otherwise), falling back to the
- * stored `name`, then to the short id. Truncated to MAX_LABEL_LEN.
+ * stored `name`, then to the short id. Truncated to `max`.
+ *
+ * An additional session shares its repo's directory name, so it is labelled with
+ * its own name plus the short id; the id survives truncation.
  */
-export function deriveLabel(row: PickerSessionRow): string {
+export function deriveLabel(row: PickerSessionRow, max: number = MAX_LABEL_LEN): string {
+  if (row.session_handle) {
+    const suffix = ` · ${row.id.slice(0, 8)}`;
+    const base = row.name || repoNameFromProjectDir(row.project_dir) || "session";
+    return truncate(base, max - suffix.length) + suffix;
+  }
   const raw =
     repoNameFromProjectDir(row.project_dir) ??
     row.name ??
     row.project_dir?.split(/[\\/]/).filter(Boolean).pop() ??
     row.id.slice(0, 8);
-  return truncate(raw, MAX_LABEL_LEN);
+  return truncate(raw, max);
 }
 
 function repoNameFromProjectDir(dir: string | null): string | null {
@@ -221,7 +233,7 @@ export function buildSessionKeyboard(opts: {
       // derive their label from project_dir/name.
       const text = s.is_orchestrator
         ? truncate(checkMark + "🧭 Orchestrator (root)", MAX_LABEL_LEN)
-        : truncate(checkMark + statusDot + deriveLabel(s), MAX_LABEL_LEN);
+        : checkMark + statusDot + deriveLabel(s, MAX_LABEL_LEN - checkMark.length - statusDot.length);
       row.push({ text, callback_data: `s:${s.id}` });
     }
     keyboard.push(row);

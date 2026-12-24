@@ -217,6 +217,12 @@ other ~35) is a follow-up; it ships in-repo so it versions with the API it wraps
 
 ## Release gating
 
+- **Several sessions on one directory** share one transcript folder, so a transcript read names
+  the conversation: the hub sends an additional session's handle, or for the primary the sibling
+  handles to skip. The supervisor echoes the handle; a reply without it (a supervisor too old to
+  know the argument) is refused with `502 session_handle_unsupported`, never shown as that
+  session's. An additional session whose CLI does not write `<handle>.jsonl` (an interactive
+  terminal, or Codex) answers `no_transcript`. Memory files belong to the directory and stay shared.
 - **Phase 1 requires a NEW SIGNED SUPERVISOR RELEASE** to reach installed hosts: the
   `session_transcript_tail` / `session_memory` commands only exist in a supervisor built
   from this branch. Until a host runs it, the read endpoints answer

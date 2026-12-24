@@ -267,6 +267,12 @@ export async function runDoctor(opts: DoctorOpts): Promise<{ outcome: DoctorOutc
       case 'session_not_found':
         await safeSay(chatId, '❌ Check 6/6: Session vanished mid-fix. Use /list to pick a new one.')
         return { outcome: 'cmd_doctor_session_gone' }
+      case 'session_handle_unsupported':
+        await safeSay(
+          chatId,
+          "❌ Check 6/6: This is an extra session on its repo, and that computer's Supervisor app is too old to start it. Update the app, or use /list to pick the repo's main session.",
+        )
+        return { outcome: 'cmd_doctor_launch_failed' }
       case 'no_project_dir':
         await safeSay(chatId, '❌ Check 6/6: Session has no project directory — can\'t launch.')
         return { outcome: 'cmd_doctor_launch_failed' }
