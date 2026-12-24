@@ -64,6 +64,7 @@ interface SessionRow {
   github_owner: string | null
   github_repo: string | null
   last_activity: Date | null
+  session_handle: string | null
 }
 
 function repoIdent(s: SessionRow): string | null {
@@ -76,7 +77,7 @@ function repoIdent(s: SessionRow): string | null {
 async function resolveSession(userId: string, id: string): Promise<SessionRow | null> {
   const rows = await sql<SessionRow[]>`
     SELECT id, name, project_dir, runner_type, status, hostname,
-           repo_key, github_owner, github_repo, last_activity
+           repo_key, github_owner, github_repo, last_activity, session_handle
       FROM sessions
      WHERE user_id = ${userId} AND deleted_at IS NULL
      ORDER BY (session_handle IS NULL) DESC, last_activity DESC NULLS LAST
@@ -121,13 +122,48 @@ function supervisorForSession(
   }
 }
 
+type TranscriptRead =
+  | { ok: true; turns: Array<{ role: string; text: string }>; truncated: boolean }
+  | { ok: false; error: string }
+
+/**
+ * Read THIS session's transcript. Sessions on one directory share its transcript folder,
+ * so the supervisor is told which conversation to read: an additional session by its
+ * handle, the primary by which handles to skip. The reply must echo the handle, because a
+ * supervisor that predates it ignores the argument and returns the newest file.
+ */
+async function readTranscript(
+  supervisorId: string,
+  userId: string,
+  session: { project_dir: string; session_handle: string | null },
+  tail: string,
+): Promise<TranscriptRead> {
+  const handle = session.session_handle
+  // Disconnected siblings count too: their transcripts stay on disk.
+  const siblings = handle
+    ? []
+    : await sql<{ session_handle: string }[]>`
+        SELECT session_handle FROM sessions
+         WHERE user_id = ${userId} AND project_dir = ${session.project_dir} AND session_handle IS NOT NULL
+      `
+  const args = [session.project_dir, tail]
+  if (handle) args.push(handle)
+  else if (siblings.length > 0) args.push('', siblings.map((r) => r.session_handle).join(','))
+
+  const res = await runSupervisorReadCommand(supervisorId, userId, 'session_transcript_tail', args)
+  const payload = parseSnippet<{ turns: Array<{ role: string; text: string }>; truncated: boolean; session_handle?: string }>(res)
+  if (!payload) return { ok: false, error: res.error ?? 'transcript_unavailable' }
+  if (handle && payload.session_handle !== handle) return { ok: false, error: 'session_handle_unsupported' }
+  return { ok: true, turns: payload.turns, truncated: payload.truncated }
+}
+
 // ── Read surface (Phase 1) — zero tokens, zero PTY writes ────────────────────
 
 ext.get('/sessions', async (c) => {
   const userId = c.get('userId') as string
   const rows = await sql<SessionRow[]>`
     SELECT id, name, project_dir, runner_type, status, hostname,
-           repo_key, github_owner, github_repo, last_activity
+           repo_key, github_owner, github_repo, last_activity, session_handle
       FROM sessions
      WHERE user_id = ${userId} AND deleted_at IS NULL
      ORDER BY last_activity DESC NULLS LAST
@@ -157,13 +193,9 @@ ext.get('/sessions/:id/transcript', async (c) => {
   const tailRaw = Number(c.req.query('tail'))
   const tail = Number.isFinite(tailRaw) && tailRaw > 0 ? String(Math.floor(tailRaw)) : '30'
 
-  const res = await runSupervisorReadCommand(sup.id, userId, 'session_transcript_tail', [
-    session.project_dir,
-    tail,
-  ])
-  const payload = parseSnippet<{ turns: unknown[]; truncated: boolean }>(res)
-  if (!payload) return c.json({ error: res.error ?? 'transcript_unavailable' }, 502)
-  return c.json({ session_id: session.id, ...payload })
+  const read = await readTranscript(sup.id, userId, { ...session, project_dir: session.project_dir }, tail)
+  if (!read.ok) return c.json({ error: read.error }, 502)
+  return c.json({ session_id: session.id, turns: read.turns, truncated: read.truncated })
 })
 
 ext.get('/sessions/:id/memory', async (c) => {
@@ -283,6 +315,8 @@ ext.post('/sessions/:id/launch', async (c) => {
       return c.json({ error: 'no_project_dir' }, 409)
     case 'no_online_supervisor':
       return c.json({ error: 'supervisor_offline' }, 409)
+    case 'session_handle_unsupported':
+      return c.json({ error: 'session_handle_unsupported', detail: 'The supervisor on this host is too old to start an additional session.' }, 409)
     case 'supervisor_ambiguous':
       return c.json({ error: 'supervisor_ambiguous', detail: `${res.count} supervisors are online and none is bound to this session` }, 409)
     case 'at_capacity':
@@ -389,13 +423,9 @@ ext.post('/sessions/:id/ask', async (c) => {
   const sup = supervisorForSession(userId, target.id)
   if (!('error' in sup)) {
     if (body.include_transcript !== false) {
-      const r = await runSupervisorReadCommand(sup.id, userId, 'session_transcript_tail', [
-        target.project_dir,
-        '30',
-      ])
-      const p = parseSnippet<{ turns: Array<{ role: string; text: string }> }>(r)
-      if (p?.turns?.length) {
-        transcript = p.turns.map((t) => `[${t.role}] ${t.text}`).join('\n\n')
+      const r = await readTranscript(sup.id, userId, { ...target, project_dir: target.project_dir }, '30')
+      if (r.ok && r.turns.length) {
+        transcript = r.turns.map((t) => `[${t.role}] ${t.text}`).join('\n\n')
       }
     }
     if (body.include_memory !== false) {
