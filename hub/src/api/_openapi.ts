@@ -1223,6 +1223,7 @@ openapi.openapi(taskTemplatesRoute, (c) => {
       "supervisor_ambiguous",
       "no_project_dir",
       "automation_halted",
+      "session_handle_unsupported",
     ]),
     scope: z.string().optional().openapi({ description: "automation_halted only: global | user | session" }),
     detail: z.string().optional(),
@@ -1248,7 +1249,7 @@ openapi.openapi(taskTemplatesRoute, (c) => {
       401: { description: "Missing/invalid api key", ...json(Err) },
       403: { description: "Key lacks ext:read or an explicit ext:launch", ...json(MissingScope) },
       404: { description: "No such session for this key's user", ...json(Err) },
-      409: { description: "Refused (already online, orchestrator, no supervisor, ambiguous supervisor, no project dir, automation halted)", ...json(LaunchRefusal) },
+      409: { description: "Refused (already online, orchestrator, no supervisor, ambiguous supervisor, no project dir, automation halted, supervisor too old for an additional session)", ...json(LaunchRefusal) },
       429: {
         description: "Supervisor concurrency cap reached, or the /api/ext rate limit (30/min)",
         ...json(z.object({ error: z.string(), running: z.number().int().optional(), cap: z.number().int().optional() })),

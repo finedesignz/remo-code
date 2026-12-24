@@ -6105,7 +6105,7 @@
             }
           },
           "409": {
-            "description": "Refused (already online, orchestrator, no supervisor, ambiguous supervisor, no project dir, automation halted)",
+            "description": "Refused (already online, orchestrator, no supervisor, ambiguous supervisor, no project dir, automation halted, supervisor too old for an additional session)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6119,7 +6119,8 @@
                         "supervisor_offline",
                         "supervisor_ambiguous",
                         "no_project_dir",
-                        "automation_halted"
+                        "automation_halted",
+                        "session_handle_unsupported"
                       ]
                     },
                     "scope": {
