@@ -31,7 +31,7 @@ const MAPPING = {
   hostname_pattern: 'demo.example.com',
   repo_path: '/repos/demo',
   supervisor_id: null,
-  deploy_strategy: 'pr' as const,
+  deploy_strategy: 'pr' as 'pr' | 'direct',
   auto_merge: false,
   trusted: false,
   enabled: true,

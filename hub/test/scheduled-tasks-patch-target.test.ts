@@ -94,7 +94,7 @@ describe('PATCH /api/scheduled-tasks/:id — target re-validation gating', () =>
       body: JSON.stringify({ target_kind: 'supervisor' }),
     })
     expect(res.status).toBe(400)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.error).toBe('target_id_required')
   })
 
@@ -111,7 +111,7 @@ describe('PATCH /api/scheduled-tasks/:id — target re-validation gating', () =>
       }),
     })
     expect(res.status).toBe(400)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.error).toBe('target_id_required')
   })
 })

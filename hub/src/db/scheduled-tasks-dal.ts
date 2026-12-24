@@ -27,6 +27,8 @@ export type TaskType =
   | 'work'
   // PTYCAP-08: per-user task-quality auditor (seeded, never user-created).
   | 'task_qc'
+  // Phase 21: session-level auto-dev task, driven by the orchestrator due-tick.
+  | 'orchestrator'
 export type TargetKind = 'session' | 'supervisor' | 'all_agents' | 'all_supervisors'
 // Milestone once: 'cron' = recurring (schedule_rules/cron_expr); 'once' = fire
 // exactly once at run_at, then self-finalize (never re-arm).
@@ -603,6 +605,14 @@ export async function getRun(runId: string, userId: string): Promise<ScheduledTa
   return rows[0] ?? null
 }
 
+interface ChainAncestorRow {
+  triggered_by_run_id: string | null
+  output_snippet: string | null
+  task_type: string
+  repo: string | null
+  name: string
+}
+
 /**
  * auto-dev P4: walk up the `triggered_by_run_id` chain from a run to find the
  * nearest ancestor run whose task is a `qc_review` (or bare `qc`) root, and
@@ -619,7 +629,7 @@ export async function findQcReviewSnippetForRun(
 ): Promise<{ snippet: string | null; repo: string } | null> {
   let cursor: string | null = runId
   for (let hop = 0; hop < 5 && cursor; hop++) {
-    const rows = await sql<{ triggered_by_run_id: string | null; output_snippet: string | null; task_type: string; repo: string | null; name: string }[]>`
+    const rows: ChainAncestorRow[] = await sql<ChainAncestorRow[]>`
       SELECT r.triggered_by_run_id, r.output_snippet, t.task_type,
              t.payload->>'repo' AS repo, t.name
       FROM scheduled_task_runs r

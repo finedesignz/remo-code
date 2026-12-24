@@ -24,12 +24,13 @@
  * ADAPTER↔PIPELINE wiring (open()→finalize lifecycle) + the budget DispatchGate.
  */
 import { describe, test, expect, beforeEach, afterAll, mock } from 'bun:test'
+import type { AnnotationRow } from '../src/db/revanote-dal.ts'
 import { automationControlsLeaf } from './fixtures/automation-controls-leaf.ts'
 
 const realDal = await import(`../src/db/dal.ts?bust=${Date.now()}`)
 const realRevDal = await import(`../src/db/revanote-dal.ts?bust=${Date.now()}`)
 
-function makeAnnotation(over: Partial<any> = {}) {
+function makeAnnotation(over: Partial<AnnotationRow> = {}): AnnotationRow {
   return {
     id: 'ann-1',
     user_id: 'user-1',

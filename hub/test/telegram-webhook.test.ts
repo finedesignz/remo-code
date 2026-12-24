@@ -184,7 +184,7 @@ mock.module("../src/telegram/dispatch.ts", () => ({
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
-function post(app: Hono, path: string, body: any): Promise<Response> {
+async function post(app: Hono, path: string, body: any): Promise<Response> {
   return app.request(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -251,7 +251,7 @@ describe("auth", () => {
       config: { telegram: { botToken: "", webhookSecret: TEST_SECRET, botUsername: "" } },
     }));
     // Re-import the route module so it picks up the new config binding.
-    const mod = await import("../src/api/telegram-webhook.ts?disabled");
+    const mod = (await import("../src/api/telegram-webhook.ts?disabled" as string)) as typeof import("../src/api/telegram-webhook.ts");
     const a = new Hono();
     a.route("/api/telegram", mod.telegramWebhookRoutes);
     const res = await post(a, `/api/telegram/webhook/${TEST_SECRET}`, mkUpdate({ update_id: 9001, chatId: UNLINKED_CHAT, text: "hi" }));
@@ -405,7 +405,7 @@ describe("repo navigator — session-picker callbacks (Fix B)", () => {
     state.user = { id: LINKED_USER_ID, email: LINKED_EMAIL, telegram_chat_id: LINKED_CHAT, telegram_default_session_id: "sess_abc" } as any;
     const res = await post(app, `/api/telegram/webhook/${TEST_SECRET}`, mkCallback({ update_id: 600, chatId: LINKED_CHAT, data: "s:sess_abc" }));
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.outcome).toBe("callback_session_set");
     expect(state.user?.telegram_default_session_id).toBe("sess_abc");
   });
@@ -414,7 +414,7 @@ describe("repo navigator — session-picker callbacks (Fix B)", () => {
     state.user = { id: LINKED_USER_ID, email: LINKED_EMAIL, telegram_chat_id: LINKED_CHAT, telegram_default_session_id: "sess_abc" } as any;
     const res = await post(app, `/api/telegram/webhook/${TEST_SECRET}`, mkCallback({ update_id: 601, chatId: LINKED_CHAT, data: "p:20" }));
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.outcome).toBe("callback_paginate");
   });
 
@@ -422,7 +422,7 @@ describe("repo navigator — session-picker callbacks (Fix B)", () => {
     state.user = { id: LINKED_USER_ID, email: LINKED_EMAIL, telegram_chat_id: LINKED_CHAT, telegram_default_session_id: null } as any;
     const res = await post(app, `/api/telegram/webhook/${TEST_SECRET}`, mkCallback({ update_id: 602, chatId: LINKED_CHAT, data: "zzz:garbage" }));
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.outcome).toBe("callback_unknown");
   });
 });
@@ -439,7 +439,7 @@ describe("inline approval callbacks (Fix C)", () => {
 
     const res = await post(app, `/api/telegram/webhook/${TEST_SECRET}`, mkCallback({ update_id: 700, chatId: LINKED_CHAT, data: "pa:req-approve" }));
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.outcome).toBe("callback_permission_approved");
 
     expect(state.channelSends).toHaveLength(1);
@@ -450,7 +450,7 @@ describe("inline approval callbacks (Fix C)", () => {
     expect(frame.approved).toBe(true);
     // Prompt is consumed (resolved exactly once).
     const { takePendingPrompt } = await import("../src/telegram/approvals.ts");
-    expect(takePendingPrompt("req-approve")).toBeNull();
+    expect(takePendingPrompt("req-approve", LINKED_USER_ID)).toBeNull();
   });
 
   test("deny forwards approved:false", async () => {
@@ -461,7 +461,7 @@ describe("inline approval callbacks (Fix C)", () => {
       sessionId: "sess_perm", userId: LINKED_USER_ID, chatId: LINKED_CHAT, messageId: 50, toolName: "Write", createdAtMs: Date.now(),
     });
     const res = await post(app, `/api/telegram/webhook/${TEST_SECRET}`, mkCallback({ update_id: 701, chatId: LINKED_CHAT, data: "pd:req-deny" }));
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.outcome).toBe("callback_permission_denied");
     const frame = JSON.parse(state.channelSends![0]!.frame);
     expect(frame.approved).toBe(false);
@@ -471,7 +471,7 @@ describe("inline approval callbacks (Fix C)", () => {
     state.user = { id: LINKED_USER_ID, email: LINKED_EMAIL, telegram_chat_id: LINKED_CHAT, telegram_default_session_id: "sess_perm" } as any;
     state.channelSends = [];
     const res = await post(app, `/api/telegram/webhook/${TEST_SECRET}`, mkCallback({ update_id: 702, chatId: LINKED_CHAT, data: "pa:does-not-exist" }));
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.outcome).toBe("callback_permission_stale");
     expect(state.channelSends).toHaveLength(0);
   });
@@ -484,7 +484,7 @@ describe("inline approval callbacks (Fix C)", () => {
       sessionId: "sess_perm", userId: "SOME-OTHER-USER", chatId: LINKED_CHAT, messageId: 50, toolName: "Bash", createdAtMs: Date.now(),
     });
     const res = await post(app, `/api/telegram/webhook/${TEST_SECRET}`, mkCallback({ update_id: 703, chatId: LINKED_CHAT, data: "pa:req-foreign" }));
-    const body = await res.json();
+    const body = (await res.json()) as any;
     // Authorization now lives inside takePendingPrompt: an unauthorized user
     // simply finds no entry bound to them → "stale". Still fails closed (no
     // permission_response forwarded), which is the security-relevant assertion.
@@ -507,7 +507,7 @@ describe("inline question callbacks (multiple-choice answers)", () => {
 
     const res = await post(app, `/api/telegram/webhook/${TEST_SECRET}`, mkCallback({ update_id: 800, chatId: LINKED_CHAT, data: questionCallbackData(token) }));
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.outcome).toBe("callback_question_answered");
 
     expect(state.channelSends).toHaveLength(1);
@@ -524,7 +524,7 @@ describe("inline question callbacks (multiple-choice answers)", () => {
     state.user = { id: LINKED_USER_ID, email: LINKED_EMAIL, telegram_chat_id: LINKED_CHAT, telegram_default_session_id: "sess_q" } as any;
     state.channelSends = [];
     const res = await post(app, `/api/telegram/webhook/${TEST_SECRET}`, mkCallback({ update_id: 801, chatId: LINKED_CHAT, data: "qa:nope" }));
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.outcome).toBe("callback_question_stale");
     expect(state.channelSends).toHaveLength(0);
   });
@@ -538,7 +538,7 @@ describe("inline question callbacks (multiple-choice answers)", () => {
       label: "A", question: "q",
     });
     const res = await post(app, `/api/telegram/webhook/${TEST_SECRET}`, mkCallback({ update_id: 802, chatId: LINKED_CHAT, data: questionCallbackData(token) }));
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.outcome).toBe("callback_question_stale");
     expect(state.channelSends).toHaveLength(0);
   });
@@ -554,7 +554,7 @@ describe("stop — inline 🛑 button + /stop command", () => {
 
     const res = await post(app, `/api/telegram/webhook/${TEST_SECRET}`, mkCallback({ update_id: 800, chatId: LINKED_CHAT, data: "sx:sess_stop" }));
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.outcome).toBe("callback_stop_ok");
 
     expect(state.channelSends).toHaveLength(1);
@@ -574,7 +574,7 @@ describe("stop — inline 🛑 button + /stop command", () => {
 
     await post(app, `/api/telegram/webhook/${TEST_SECRET}`, mkCallback({ update_id: 810, chatId: LINKED_CHAT, data: "sx:sess_stop2" }));
     const res2 = await post(app, `/api/telegram/webhook/${TEST_SECRET}`, mkCallback({ update_id: 811, chatId: LINKED_CHAT, data: "sx:sess_stop2" }));
-    const body2 = await res2.json();
+    const body2 = (await res2.json()) as any;
     expect(body2.outcome).toBe("callback_stop_ok");
     expect(state.channelSends).toHaveLength(2); // owner re-stops; both taps forward cancel
   });
@@ -587,7 +587,7 @@ describe("stop — inline 🛑 button + /stop command", () => {
     state.channelSends = [];
 
     const res = await post(app, `/api/telegram/webhook/${TEST_SECRET}`, mkCallback({ update_id: 820, chatId: LINKED_CHAT, data: "sx:sess_foreign" }));
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.outcome).toBe("callback_stop_denied");
     expect(state.channelSends).toHaveLength(0);
   });
@@ -597,7 +597,7 @@ describe("stop — inline 🛑 button + /stop command", () => {
     state.channelSends = [];
     const res = await post(app, `/api/telegram/webhook/${TEST_SECRET}`, mkUpdate({ update_id: 830, chatId: LINKED_CHAT, text: "/stop" }));
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.outcome).toBe("cmd_stop_no_session");
     expect(state.sentMessages.map((m) => m.text).join("\n")).toContain("No active session.");
     expect(state.channelSends).toHaveLength(0);
@@ -608,7 +608,7 @@ describe("stop — inline 🛑 button + /stop command", () => {
     state.channelSends = [];
     const res = await post(app, `/api/telegram/webhook/${TEST_SECRET}`, mkUpdate({ update_id: 831, chatId: LINKED_CHAT, text: "/stop" }));
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.outcome).toBe("cmd_stop_ok");
     expect(state.channelSends).toHaveLength(1);
     expect(JSON.parse(state.channelSends![0]!.frame)).toEqual({ type: "cancel", session_id: "sess_live" });

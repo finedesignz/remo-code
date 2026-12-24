@@ -32,7 +32,7 @@ type Calls = {
 function makeDeps(over: Partial<InjectDeps>, calls: Calls): InjectDeps {
   return {
     // Offline session: no channel. isSessionLive false ⇒ routes to autospawn.
-    getChannel: () => null,
+    getChannel: () => undefined,
     isSessionLive: async () => false,
     // Default: both gates ON (tests flip via process.env through the real fns OR
     // override here). We override the predicates directly for determinism.

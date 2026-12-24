@@ -122,7 +122,7 @@ describe('POST /api/revanote/webhook/:user_id/:token', () => {
       body: JSON.stringify(validBody()),
     })
     expect(res.status).toBe(202)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.accepted).toBe(true)
     expect(body.annotation_id_external).toBe('ext-abc')
     expect(mockState.annotations.length).toBe(1)

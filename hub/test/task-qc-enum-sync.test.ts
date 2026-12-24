@@ -66,15 +66,12 @@ function zodSet(): Set<string> {
 
 /** Pre-existing per-carrier drift. Every entry needs a reason. */
 const EXEMPT: Record<'dal' | 'zod' | 'autoName', Record<string, string>> = {
-  dal: {
-    orchestrator: 'orchestrator rows are created by the orchestrator subsystem, never through the DAL TaskType path',
-  },
+  dal: {},
   zod: {
     work: "'work' is machine-created only by /api/ext/work; the public create route must not accept it",
   },
   autoName: {
     work: "'work' tasks are machine-created with an explicit name; auto-name never builds them",
-    orchestrator: 'orchestrator rows are created by the orchestrator subsystem with their own name',
   },
 }
 

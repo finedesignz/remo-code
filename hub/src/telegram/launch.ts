@@ -65,7 +65,7 @@ export async function pickSupervisorForSession(
   | { ok: true; supervisorId: string; hostname: string }
   | { ok: false; reason: 'no_online_supervisor' | 'supervisor_ambiguous'; count?: number }
 > {
-  const sups = (await listSupervisorsForUser(userId)) as Array<{
+  const sups = (await listSupervisorsForUser(userId)) as unknown as Array<{
     id: string
     hostname: string
   }>
