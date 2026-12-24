@@ -139,7 +139,7 @@ async function resolveTarget(
   | { ok: true; supervisorId: string; cwd: string; hostname: string }
   | { ok: false; reason: 'no_online_supervisor' | 'supervisor_has_no_roots' }
 > {
-  const all = (await listSupervisorsForUser(userId)) as Array<{
+  const all = (await listSupervisorsForUser(userId)) as unknown as Array<{
     id: string;
     hostname: string;
     roots?: string[];

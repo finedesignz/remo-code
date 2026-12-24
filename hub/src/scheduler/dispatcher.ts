@@ -385,7 +385,8 @@ async function fireTask(task: ScheduledTask, opts: FireOpts): Promise<{ runIds: 
     })
     void onRunFinalized(task, run.id, 'skipped_quota', errMsg)
     if (!opts.skipCronUpdate) updateFireTimestamps(task.id, now)
-    return
+    runIds.push(run.id)
+    return { runIds }
   }
 
   if (await isOverCostCap(userId, task.timezone)) {

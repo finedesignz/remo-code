@@ -167,6 +167,8 @@ export async function listInstallationRepos(installationId: number) {
     owner: r.owner.login,
     default_branch: r.default_branch,
     private: r.private,
+    archived: r.archived as boolean | undefined,
+    disabled: r.disabled as boolean | undefined,
     description: r.description,
     updated_at: r.updated_at,
     clone_url: r.clone_url,

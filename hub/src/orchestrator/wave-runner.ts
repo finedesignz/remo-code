@@ -164,6 +164,11 @@ export function makeLiveSeams(injectDeps?: InjectDeps): WaveSeams {
           return { outcome: 'refused_cost_cap' };
         case 'no_session':
           return { outcome: 'no_session' };
+        // Unreachable today (this seam passes no autospawn context), but a launch or
+        // park must be logged truthfully rather than fall through to undefined.
+        case 'autospawn_launched':
+        case 'autospawn_parked':
+          return { outcome: res.kind };
         case 'refused':
           return { outcome: `refused:${res.reason}` };
         case 'failed':

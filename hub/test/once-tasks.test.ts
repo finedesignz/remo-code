@@ -84,7 +84,7 @@ mock.module('../src/scheduler/post-run/dispatcher.ts', () => ({
   },
 }))
 
-const { fire } = await import('../src/scheduler/dispatcher.ts')
+const { fire, runNow } = await import('../src/scheduler/dispatcher.ts')
 
 const baseTask = (over: any = {}) => ({
   id: 'task-once-1',
@@ -177,5 +177,13 @@ describe('one-time task fire semantics', () => {
     await fire('task-once-1')
     expect(state.claimCalls).toEqual([])
     expect(state.runsInserted.length).toBe(0)
+  })
+
+  test('runNow over the usage threshold returns the skipped run id, not undefined', async () => {
+    // POST /api/scheduled-tasks/:id/run-now reads `res.runIds`; a bare return made it throw.
+    state.task = baseTask({ schedule_kind: 'cron', run_at: null })
+    const res = await runNow('task-once-1', 'user-1', { isManual: true })
+    expect(state.runsInserted[0].status).toBe('skipped_quota')
+    expect(res).toEqual({ runIds: ['run-1'] })
   })
 })

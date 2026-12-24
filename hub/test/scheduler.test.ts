@@ -457,6 +457,14 @@ describe('scheduler cost-cap predicate (locked to dispatcher logic)', () => {
 // auto-name: server-side task name prefix builder
 // ─────────────────────────────────────────────────────────────────────────────
 describe('scheduler/auto-name', () => {
+  test('orchestrator tasks get a readable label', () => {
+    const name = computeTaskAutoName(
+      { task_type: 'orchestrator', target_kind: 'all_agents', cron_expr: '0 * * * *' },
+      { sessions: [], supervisors: [] },
+    )
+    expect(name).toBe('Orchestrator on all agents hourly')
+  })
+
   const ctx = {
     sessions: [
       { id: 's1', name: 'kh-hub', project_dir: 'C:/Users/artic/GitHub/finedesignz/kh-hub' },

@@ -88,7 +88,7 @@ describe('GET /api/usage/summary', () => {
   test('happy path — full shape', async () => {
     const res = await app.request('/api/usage/summary')
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.timezone).toBe('America/Los_Angeles')
     expect(body.today_usd).toBe(1.23)
     expect(body.week_usd).toBe(4.56)
@@ -132,7 +132,7 @@ describe('GET /api/usage/summary', () => {
     try {
       const res = await app.request('/api/usage/summary')
       expect(res.status).toBe(200)
-      const body = await res.json()
+      const body = (await res.json()) as any
       expect(body.timezone).toBe('UTC')
     } finally {
       userRow.timezone = 'America/Los_Angeles'

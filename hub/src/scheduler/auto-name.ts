@@ -21,6 +21,7 @@ export type TaskType =
   | 'triage'
   | 'teab'
   | 'task_qc'
+  | 'orchestrator'
 export type TargetKind = 'session' | 'supervisor' | 'all_agents' | 'all_supervisors'
 
 export interface SessionLike {
@@ -68,6 +69,7 @@ const TYPE_LABELS: Record<TaskType, string> = {
   triage: 'Triage',
   teab: 'TEAB Build',
   task_qc: 'Task QC',
+  orchestrator: 'Orchestrator',
 }
 
 function shortenPath(p: string | null | undefined): string {

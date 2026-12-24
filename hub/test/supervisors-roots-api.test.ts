@@ -112,7 +112,7 @@ describe('PATCH /api/supervisors/:id/roots', () => {
   test('400 when a root has parent-traversal segment', async () => {
     const res = await patch('/api/supervisors/sup1/roots', { roots: ['/foo/../bad'] })
     expect(res.status).toBe(400)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.error).toBe('root_has_parent_traversal')
   })
 
@@ -125,7 +125,7 @@ describe('PATCH /api/supervisors/:id/roots', () => {
     online = false
     const res = await patch('/api/supervisors/sup1/roots', { roots: ['/home/u/code'] })
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.ok).toBe(true)
     expect(body.applied).toBe('queued')
     expect(body.roots).toEqual(['/home/u/code'])
@@ -139,7 +139,7 @@ describe('PATCH /api/supervisors/:id/roots', () => {
     ackBehavior = 'ok'
     const res = await patch('/api/supervisors/sup1/roots', { roots: ['/x'] })
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.applied).toBe('live')
     expect(body.supervisor_error).toBeNull()
     expect(stubSendRequest.mock.calls.length).toBe(1)
@@ -150,7 +150,7 @@ describe('PATCH /api/supervisors/:id/roots', () => {
     ackBehavior = 'throw'
     const res = await patch('/api/supervisors/sup1/roots', { roots: ['/x'] })
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.applied).toBe('queued')
     expect(body.supervisor_error).toBe('timeout')
   })
@@ -160,7 +160,7 @@ describe('PATCH /api/supervisors/:id/roots', () => {
     ackBehavior = 'nack'
     const res = await patch('/api/supervisors/sup1/roots', { roots: ['/x'] })
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.applied).toBe('queued')
     expect(body.supervisor_error).toBe('disk_full')
   })
@@ -169,7 +169,7 @@ describe('PATCH /api/supervisors/:id/roots', () => {
     online = false
     const res = await patch('/api/supervisors/sup1/roots', { roots: [] })
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.roots).toEqual([])
   })
 })

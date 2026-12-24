@@ -307,9 +307,9 @@ describe('helpers + flag-off dormancy', () => {
   test('flag OFF ⇒ registerCycleRunnerIfEnabled is false (merge path dormant)', async () => {
     const prev = process.env.REMO_ORCHESTRATOR_ENABLED;
     process.env.REMO_ORCHESTRATOR_ENABLED = '0';
-    const { registerCycleRunnerIfEnabled, isOrchestratorEnabled } = await import(
-      '../src/orchestrator/controller.ts?p29flagoff'
-    );
+    const { registerCycleRunnerIfEnabled, isOrchestratorEnabled } = (await import(
+      '../src/orchestrator/controller.ts?p29flagoff' as string
+    )) as typeof import('../src/orchestrator/controller.ts');
     expect(isOrchestratorEnabled()).toBe(false);
     expect(registerCycleRunnerIfEnabled()).toBe(false);
     if (prev === undefined) delete process.env.REMO_ORCHESTRATOR_ENABLED;
