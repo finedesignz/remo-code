@@ -15,8 +15,13 @@ let engageAlready = false
 let releaseResult = true
 
 mock.module('../src/db/postgres.ts', () => ({
-  // The only statement the router issues: session ownership. Values: [sessionId, userId].
+  // Session ownership: values [sessionId, userId].
   sql: async (_s: TemplateStringsArray, ...vals: any[]) => {
+    if (Array.isArray(vals[0])) {
+      // Session display names: values [ids, userId].
+      calls.push({ fn: 'names', args: vals })
+      return vals[0].filter((id: string) => ownedSessions.has(`${vals[1]}:${id}`)).map((id: string) => ({ id, name: `name of ${id}` }))
+    }
     calls.push({ fn: 'ownership', args: vals })
     return ownedSessions.has(`${vals[1]}:${vals[0]}`) ? [{ id: vals[0] }] : []
   },
@@ -57,6 +62,16 @@ mock.module('../src/orchestrator/orphan-resume', () => ({
     return {}
   },
 }))
+let broadcastThrows = false
+mock.module('../src/ws/registry', () => ({
+  broadcastToUser: (userId: string, message: any) => {
+    if (broadcastThrows) throw new Error('socket boom')
+    calls.push({ fn: 'broadcast', args: { to: userId, message } })
+  },
+  broadcastToAllUsers: (message: any) => {
+    calls.push({ fn: 'broadcast', args: { to: '*', message } })
+  },
+}))
 let stateOverride: any = null
 const flush = () => new Promise((r) => setTimeout(r, 0))
 
@@ -90,6 +105,7 @@ beforeEach(() => {
   resumeThrows = false
   listerRejects = false
   stateOverride = null
+  broadcastThrows = false
 })
 
 const GLOBAL_ROW = {
@@ -121,6 +137,55 @@ describe('GET /kill-switch', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ env: false, global: null, user: null, sessions: [] })
     expect(last('state')!.args).toEqual({ userId: 'u1' })
+  })
+})
+
+describe('GET /kill-switch session rows', () => {
+  const row = (session_id: string) => ({ ...GLOBAL_ROW, scope: 'session', user_id: 'u1', session_id })
+  test('carry the display name; a deleted session is marked; no session rows means no name query', async () => {
+    stateOverride = { env: false, global: null, user: null, sessions: [row('s-own'), row('s-gone')] }
+    const body = (await (await appAs('u1', 'user').request('/api/automation/kill-switch')).json()) as any
+    expect(body.sessions.map((s: any) => [s.session_id, s.session_name, s.session_deleted])).toEqual([
+      ['s-own', 'name of s-own', false],
+      ['s-gone', null, true],
+    ])
+    expect(last('names')!.args).toEqual([['s-own', 's-gone'], 'u1'])
+    calls.length = 0
+    stateOverride = null
+    await appAs('u1', 'user').request('/api/automation/kill-switch')
+    expect(last('names')).toBeUndefined()
+  })
+})
+
+describe('automation_switch_changed broadcast', () => {
+  const sent = () => calls.filter((c) => c.fn === 'broadcast').map((c) => c.args)
+  test('user and session changes reach the caller only; global reaches everyone; the event never says who or why', async () => {
+    await post(appAs('u1', 'user'), '/kill-switch/engage', { scope: 'user', reason: 'secret reason' })
+    await post(appAs('u1', 'user'), '/kill-switch/release', { scope: 'session', session_id: 's-own' })
+    await post(appAs('admin1', 'admin'), '/kill-switch/engage', { scope: 'global', reason: 'secret reason' })
+    await flush()
+    expect(sent()).toEqual([
+      { to: 'u1', message: { type: 'automation_switch_changed', scope: 'user' } },
+      { to: 'u1', message: { type: 'automation_switch_changed', scope: 'session' } },
+      { to: '*', message: { type: 'automation_switch_changed', scope: 'global' } },
+    ])
+  })
+
+  test('nothing changed or refused -> no event', async () => {
+    engageAlready = true
+    releaseResult = false
+    await post(appAs('u1', 'user'), '/kill-switch/engage', { scope: 'user' })
+    await post(appAs('u1', 'user'), '/kill-switch/release', { scope: 'user' })
+    await post(appAs('u1', 'user'), '/kill-switch/engage', { scope: 'global' })
+    await flush()
+    expect(sent()).toEqual([])
+  })
+
+  test('a failing broadcast never changes the response', async () => {
+    broadcastThrows = true
+    const res = await post(appAs('u1', 'user'), '/kill-switch/engage', { scope: 'user' })
+    await flush()
+    expect(res.status).toBe(200)
   })
 })
 

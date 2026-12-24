@@ -143,6 +143,14 @@ export function broadcastToUser(userId: string, message: object) {
   }
 }
 
+/** Send to every connected browser of every user. Payload must carry nothing user-specific. */
+export function broadcastToAllUsers(message: object) {
+  const json = JSON.stringify(message)
+  for (const client of clients) {
+    try { client.ws.send(json) } catch {}
+  }
+}
+
 /**
  * Validated broadcast for scheduled-run lifecycle events (W3/T15).
  * The dispatcher emits these via `broadcastToUser` directly today; this
