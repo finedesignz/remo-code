@@ -31,6 +31,8 @@ describe('automationStatusLine', () => {
 
 test('/halt is parsed, in the menu and in the help text', () => {
   expect(parseCommand('/halt')).toEqual({ kind: 'halt' })
+  expect(parseCommand('/halting')).toEqual({ kind: 'unknown', raw: 'halting' })
+  expect(parseCommand('/stop@remo_bot')).toEqual({ kind: 'stop' })
   expect(BOT_COMMANDS.some((c) => c.command === 'halt')).toBe(true)
   expect(HELP_TEXT).toContain('/halt')
 })

@@ -42,10 +42,14 @@ export type ParsedCommand =
   | { kind: "unknown"; raw: string }
   | { kind: "none" };
 
-const CMD_RE = /^\s*\/([a-zA-Z][a-zA-Z0-9_]*)(?:\s+([\s\S]*))?$/;
+// Telegram appends `@botname` when a command is picked in some clients.
+const CMD_RE = /^\s*\/([a-zA-Z][a-zA-Z0-9_]*)(?:@\w+)?(?:\s+([\s\S]*))?$/;
+// The emergency stop is matched loosely ("/halt!", "/halt."): a near miss must never reach a session as a prompt.
+const HALT_RE = /^\s*\/halt\b/i;
 
 export function parseCommand(text: string | undefined | null): ParsedCommand {
   if (!text) return { kind: "none" };
+  if (HALT_RE.test(text)) return { kind: "halt" };
   const m = CMD_RE.exec(text);
   if (!m) return { kind: "none" };
   const name = m[1]!.toLowerCase();
@@ -65,8 +69,6 @@ export function parseCommand(text: string | undefined | null): ParsedCommand {
       return { kind: "status" };
     case "stop":
       return { kind: "stop" };
-    case "halt":
-      return { kind: "halt" };
     case "queue":
       return { kind: "queue" };
     default:

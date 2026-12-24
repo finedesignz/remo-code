@@ -1095,9 +1095,9 @@ telegramWebhookRoutes.post("/webhook/:secret", async (c) => {
     const text = msg.text ?? msg.caption ?? "";
     const hasAttachment = !!(msg.photo || msg.document || msg.voice || msg.video || msg.sticker || msg.animation || msg.video_note);
 
-    // Commands only when there's no attachment AND text begins with `/`.
-    if (!hasAttachment && text.startsWith("/")) {
-      const cmd = parseCommand(text);
+    // Commands only when there's no attachment AND text begins with `/`. /halt also works as a caption.
+    const cmd = parseCommand(text);
+    if (cmd.kind === "halt" || (!hasAttachment && text.startsWith("/"))) {
       switch (cmd.kind) {
         case "help": {
           await safeSend(chatId, HELP_TEXT);

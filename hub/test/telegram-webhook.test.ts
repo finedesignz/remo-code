@@ -650,6 +650,19 @@ describe("/halt - account automation kill switch", () => {
     expect(haltState.rows[0]!.slice(0, 3)).toEqual(["user", LINKED_USER_ID, null]);
   });
 
+  test("near misses still halt and never reach the session", async () => {
+    const before = state.dispatchCalls.length;
+    for (const [i, t] of ["/halt!", "/halt.", "/HALT", "/halt@remo_bot", "/halt@remo_bot now"].entries()) {
+      expect((await send(850 + i, t)).outcome).toBe("cmd_halt_ok");
+    }
+    const u = mkUpdate({ update_id: 859, chatId: LINKED_CHAT, text: "" }) as any;
+    delete u.message.text;
+    Object.assign(u.message, { caption: "/halt", photo: [{ file_id: "f", file_unique_id: "f", width: 1, height: 1 }] });
+    expect(((await (await post(app, `/api/telegram/webhook/${TEST_SECRET}`, u)).json()) as any).outcome).toBe("cmd_halt_ok");
+    expect(haltState.rows).toHaveLength(6);
+    expect(state.dispatchCalls.length).toBe(before);
+  });
+
   test("already stopped: says so and does not broadcast", async () => {
     haltState.conflict = true;
     expect((await send(842, "/halt")).outcome).toBe("cmd_halt_already");
