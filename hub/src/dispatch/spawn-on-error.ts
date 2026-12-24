@@ -93,7 +93,7 @@ export function _resetSpawnLocks(): void {
 async function resolveStartTarget(
   userId: string,
   sessionId: string,
-): Promise<{ supervisorId: string; cwd: string; sessionSkipPerms: boolean } | null> {
+): Promise<{ supervisorId: string; cwd: string; sessionSkipPerms: boolean; sessionHandle: string | null } | null> {
   const { listOnlineSupervisorIdsForUser, isSupervisorOnline } = await import(
     '../ws/supervisor-registry.ts'
   )
@@ -133,7 +133,18 @@ async function resolveStartTarget(
   }
   const sessionSkipPerms = (session as any).dangerously_skip_permissions === true
 
-  return { supervisorId, cwd, sessionSkipPerms }
+  // MSESS: an additional session is started by its handle. An older supervisor would start
+  // the directory's primary session instead, so there is no target on it.
+  const sessionHandle = ((session as any).session_handle as string | null | undefined) ?? null
+  if (sessionHandle) {
+    const { supportsSessionHandle } = await import('../ws/supervisor-registry.ts')
+    if (!supportsSessionHandle(supervisorId)) {
+      log.info('spawn_on_error.session_handle_unsupported', { user_id: userId, session_id: sessionId })
+      return null
+    }
+  }
+
+  return { supervisorId, cwd, sessionSkipPerms, sessionHandle }
 }
 
 async function waitForOnline(sessionId: string, deadline: number): Promise<boolean> {
@@ -177,7 +188,7 @@ export async function ensureSessionOnline(
       log.info('spawn_on_error.no_target', { user_id: userId, session_id: sessionId })
       return false
     }
-    const { supervisorId, cwd, sessionSkipPerms } = target
+    const { supervisorId, cwd, sessionSkipPerms, sessionHandle } = target
 
     const { reserveSessionSlot, releaseSessionSlot } = await import('../sessions/budget.ts')
     const { endRun } = await import('../db/supervisor-dal.ts')
@@ -259,6 +270,7 @@ export async function ensureSessionOnline(
         api_key: '__use_local__',
         hub_url: '__same__',
         dangerously_skip_permissions: skipPerms,
+        ...(sessionHandle ? { session_handle: sessionHandle } : {}),
       } as any)
     } catch (err: any) {
       // Send failed → the run never began. End it + release the slot so the

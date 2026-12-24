@@ -4,8 +4,8 @@
  *      supervisor read a file outside `~/.claude/projects/<slug>`.
  *   2. The returned payload is BYTE-CAPPED.
  */
-import { describe, test, expect } from 'bun:test'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, realpathSync } from 'fs'
+import { describe, test, expect, afterEach } from 'bun:test'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, realpathSync, utimesSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
@@ -176,5 +176,54 @@ describe('runSessionMemory — byte cap applies to the real read path', () => {
       rmSync(home, { recursive: true, force: true })
       rmSync(outside, { recursive: true, force: true })
     }
+  })
+})
+
+describe('runSessionTranscriptTail - sessions sharing one directory (MSESS-10)', () => {
+  const OWN = '11111111-1111-4111-8111-111111111111'
+  const SIBLING = '22222222-2222-4222-8222-222222222222'
+  const projectDir = process.platform === 'win32' ? 'C:/fake/shared' : '/fake/shared'
+
+  let home: string
+  afterEach(() => rmSync(home, { recursive: true, force: true }))
+
+  /** One transcript per name, with the given mtime; each holds its own name as text. */
+  function transcripts(files: Record<string, number>) {
+    home = mkdtempSync(join(tmpdir(), 'msess-home-'))
+    const dir = join(home, '.claude', 'projects', slugForProjectDir(projectDir))
+    mkdirSync(dir, { recursive: true })
+    for (const [name, mtime] of Object.entries(files)) {
+      writeFileSync(join(dir, `${name}.jsonl`), JSON.stringify({ message: { role: 'user', content: name } }))
+      utimesSync(join(dir, `${name}.jsonl`), mtime, mtime)
+    }
+  }
+  // A child process, because on Linux Bun's homedir() ignores a HOME set after start.
+  function tail(...rest: string[]) {
+    const module = join(import.meta.dir, '../src/commands/session-read.ts')
+    const code = `const m = await import(${JSON.stringify(module)}); console.log(JSON.stringify(await m.runSessionTranscriptTail(${JSON.stringify([projectDir, '30', ...rest])})))`
+    const out = Bun.spawnSync([process.execPath, '-e', code], { env: { ...process.env, HOME: home, USERPROFILE: home } })
+    const r = JSON.parse(out.stdout.toString())
+    return r.exit_code === 0 ? JSON.parse(r.snippet) : r.error
+  }
+
+  test('a handle reads its own transcript, not the newer one, and is echoed', () => {
+    transcripts({ [OWN]: 100, [SIBLING]: 200, primary: 300 })
+    expect(tail(OWN)).toEqual({ turns: [{ role: 'user', text: OWN }], truncated: false, session_handle: OWN })
+  })
+
+  test('a handle with no transcript never falls back to a sibling', () => {
+    transcripts({ [SIBLING]: 200 })
+    expect(tail(OWN)).toBe('no_transcript')
+  })
+
+  test('the primary skips its siblings; without the list the newest file wins as before', () => {
+    transcripts({ primary: 100, [OWN]: 200, [SIBLING]: 300 })
+    expect(tail('', `${OWN},${SIBLING.toUpperCase()}`)).toEqual({ turns: [{ role: 'user', text: 'primary' }], truncated: false })
+    expect(tail().turns[0].text).toBe(SIBLING)
+  })
+
+  test.each(['../primary', 'primary', `${OWN}/..`])('refuses the handle %s', (bad) => {
+    transcripts({ primary: 100 })
+    expect(tail(bad)).toBe('invalid_session_handle')
   })
 })

@@ -192,7 +192,7 @@ export async function prewarmAfterLink(opts: {
     const rows = await sql<{ id: string; name: string | null; project_dir: string | null }[]>`
       SELECT id, name, project_dir
         FROM sessions
-       WHERE user_id = ${opts.userId} AND deleted_at IS NULL
+       WHERE user_id = ${opts.userId} AND session_handle IS NULL AND deleted_at IS NULL
        ORDER BY (status IN ('online','thinking')) DESC, last_activity DESC NULLS LAST
        LIMIT 1
     `;
@@ -229,15 +229,17 @@ export interface TgSessionRow {
   name: string | null;
   project_dir: string | null;
   last_activity: Date | null;
+  repo_key: string | null;
+  session_handle: string | null;
 }
 
-async function listUserSessions(userId: string): Promise<TgSessionRow[]> {
+async function listUserSessions(userId: string, limit: number | null = 25): Promise<TgSessionRow[]> {
   return await sql<TgSessionRow[]>`
-    SELECT id, name, project_dir, last_activity
+    SELECT id, name, project_dir, last_activity, repo_key, session_handle
       FROM sessions
      WHERE user_id = ${userId} AND deleted_at IS NULL
      ORDER BY last_activity DESC NULLS LAST
-     LIMIT 25
+     LIMIT ${limit}
   `;
 }
 
@@ -275,9 +277,10 @@ export async function listUserSessionsForPicker(userId: string): Promise<PickerS
     github_owner: string | null;
     github_repo: string | null;
     last_activity: Date | string | null;
+    session_handle: string | null;
   }[]>`
     SELECT id, name, project_dir, status, repo_key, is_orchestrator,
-           github_owner, github_repo, last_activity
+           github_owner, github_repo, last_activity, session_handle
       FROM sessions
      WHERE user_id = ${userId} AND deleted_at IS NULL
      ORDER BY (status IN ('online','thinking')) DESC, last_activity DESC NULLS LAST
@@ -292,6 +295,7 @@ export async function listUserSessionsForPicker(userId: string): Promise<PickerS
     is_orchestrator: !!r.is_orchestrator,
     github_owner: r.github_owner,
     github_repo: r.github_repo,
+    session_handle: r.session_handle ?? null,
     last_activity_ms: r.last_activity ? new Date(r.last_activity as any).getTime() : null,
   }));
   const filtered = applySidebarParityFilter(mapped);
@@ -362,10 +366,39 @@ function renderRelative(d: Date | null): string {
   return `${Math.floor(ms / 86_400_000)}d ago`;
 }
 
+function repoDirName(s: Pick<TgSessionRow, "project_dir">): string | null {
+  return s.project_dir?.split(/[\\/]/).filter(Boolean).pop() ?? null;
+}
+
+/**
+ * Sessions a typed `/session` argument names. An id or session handle (exact or
+ * 4+ character prefix) addresses one session. A repo name addresses the repo, so
+ * it also returns the repo's additional sessions, wherever they are checked out;
+ * more than one result means the caller must ask which.
+ */
+export function matchSessions(rows: TgSessionRow[], rawArg: string): TgSessionRow[] {
+  const arg = rawArg.trim().toLowerCase();
+  if (!arg) return [];
+  const exact = rows.filter((r) => r.id.toLowerCase() === arg || r.session_handle?.toLowerCase() === arg);
+  if (exact.length > 0) return exact;
+
+  const byName = rows.filter((r) => repoDirName(r)?.toLowerCase() === arg);
+  const inNamedRepo = (r: TgSessionRow): boolean =>
+    !!r.repo_key &&
+    byName.some((n) => n.repo_key === r.repo_key && !!(n.session_handle || r.session_handle));
+  return rows.filter(
+    (r) =>
+      byName.includes(r) ||
+      inNamedRepo(r) ||
+      (arg.length >= 4 && (r.id.toLowerCase().startsWith(arg) || r.session_handle?.toLowerCase().startsWith(arg))),
+  );
+}
+
 function sessionLabel(s: TgSessionRow): string {
   const short = s.id.slice(0, 8);
-  const name = s.name || s.project_dir?.split(/[\\/]/).pop() || "(unnamed)";
-  return `${short}  ${name}  (${renderRelative(s.last_activity)})`;
+  const name = s.name || repoDirName(s) || "(unnamed)";
+  const repo = s.session_handle && s.name ? repoDirName(s) : null;
+  return `${short}  ${name}${repo && repo !== s.name ? ` [${repo}]` : ""}  (${renderRelative(s.last_activity)})`;
 }
 
 export async function handleList(opts: { user: TelegramUserRow }): Promise<{ reply: string }> {
@@ -385,6 +418,9 @@ export async function handleList(opts: { user: TelegramUserRow }): Promise<{ rep
   return { reply: lines.join("\n") };
 }
 
+/** Keeps the reply under Telegram's 4096-character limit. */
+const MAX_AMBIGUOUS_LISTED = 20;
+
 export async function handleSession(opts: {
   user: TelegramUserRow;
   arg: string | null;
@@ -401,23 +437,17 @@ export async function handleSession(opts: {
     return { reply: lines.join("\n") };
   }
   const arg = opts.arg.trim();
-  const rows = await listUserSessions(opts.user.id);
-  // Match by id-prefix (>=4 chars to be unambiguous-ish) or exact id, or project_dir basename.
-  const matches = rows.filter((r) => {
-    if (r.id === arg) return true;
-    if (arg.length >= 4 && r.id.startsWith(arg)) return true;
-    const base = r.project_dir?.split(/[\\/]/).pop();
-    if (base && base.toLowerCase() === arg.toLowerCase()) return true;
-    return false;
-  });
+  // No limit: a sibling outside the recent list must still make a repo name ambiguous.
+  const matches = matchSessions(await listUserSessions(opts.user.id, null), arg);
   if (matches.length === 0) {
     return { reply: `No session matched "${arg}". Use /list to see your sessions.` };
   }
   if (matches.length > 1) {
     const lines = [`Ambiguous: ${matches.length} sessions matched "${arg}":`, ""];
-    for (const m of matches) lines.push(sessionLabel(m));
+    for (const m of matches.slice(0, MAX_AMBIGUOUS_LISTED)) lines.push(sessionLabel(m));
+    if (matches.length > MAX_AMBIGUOUS_LISTED) lines.push(`…and ${matches.length - MAX_AMBIGUOUS_LISTED} more.`);
     lines.push("");
-    lines.push("Use the full id (first 8+ chars).");
+    lines.push("Pick one with /session <id> (the 8 characters at the start of its line), or tap it in /list.");
     return { reply: lines.join("\n") };
   }
   const pick = matches[0]!;

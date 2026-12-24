@@ -60,7 +60,7 @@ export async function getSession(sessionId: string, userId: string) {
            cli_kind, is_rootless, hostname, is_orchestrator,
            repo_key, github_owner, github_repo, auto_nudge,
            dangerously_skip_permissions,
-           runner_type, pty_backend_id, transcript_path, cloud_session_id
+           runner_type, pty_backend_id, transcript_path, cloud_session_id, session_handle
     FROM sessions WHERE id = ${sessionId} AND user_id = ${userId} AND deleted_at IS NULL
   `;
   return rows[0] ?? null;

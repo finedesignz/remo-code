@@ -18,11 +18,15 @@
  *     what matters), so a huge transcript can never blow up the WS frame.
  *
  * RPC contract:
- *   session_transcript_tail args: [projectDir, n?]  → { turns: [...], truncated }
+ *   session_transcript_tail args: [projectDir, n?, handle?, siblingHandles?]
+ *                                                   → { turns: [...], truncated, session_handle? }
+ *     Sessions on one directory share its transcript folder (MSESS). `handle` reads exactly that
+ *     session's conversation, never a sibling's, and is echoed back. Without it the newest
+ *     transcript is read, skipping the comma-separated `siblingHandles`.
  *   session_memory           args: [projectDir]     → { files: [{name, content}], truncated }
  *
  * Failure reasons (fail closed): invalid_project_dir | path_escape | no_transcript |
- * no_memory
+ * no_memory | invalid_session_handle
  */
 import { existsSync, readFileSync, readdirSync, statSync, realpathSync } from 'fs'
 import { homedir } from 'os'
@@ -99,10 +103,10 @@ export function capBytes(s: string, max: number = MAX_BYTES): [string, boolean] 
   return [buf.subarray(buf.length - max).toString('utf8'), true]
 }
 
-function newestJsonl(dir: string): string | null {
+function newestJsonl(dir: string, skip: ReadonlySet<string> = new Set()): string | null {
   let names: string[]
   try {
-    names = readdirSync(dir).filter((n) => n.endsWith('.jsonl'))
+    names = readdirSync(dir).filter((n) => n.endsWith('.jsonl') && !skip.has(n.slice(0, -'.jsonl'.length).toLowerCase()))
   } catch {
     return null
   }
@@ -158,15 +162,23 @@ export function parseTranscriptJsonl(raw: string, tail: number): TranscriptTurn[
   return turns.slice(-tail)
 }
 
-/** session_transcript_tail args: [projectDir, n?] */
+/** A handle becomes a file name, so anything but a UUID is refused. */
+const HANDLE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** session_transcript_tail args: [projectDir, n?, handle?, siblingHandles?] */
 export async function runSessionTranscriptTail(args: string[]): Promise<CommandResult> {
   const r = resolveSessionDir(args?.[0])
   if (!r.ok) return { exit_code: 1, error: r.error }
   const nRaw = Number(args?.[1])
   const tail = Number.isFinite(nRaw) && nRaw > 0 ? Math.min(Math.floor(nRaw), MAX_TAIL) : DEFAULT_TAIL
 
+  const handle = args?.[2] || undefined
+  if (handle && !HANDLE_RE.test(handle)) return { exit_code: 1, error: 'invalid_session_handle' }
+  const siblings = new Set((args?.[3] ?? '').split(',').filter(Boolean).map((h) => h.toLowerCase()))
+
   if (!existsSync(r.dir)) return { exit_code: 1, error: 'no_transcript' }
-  const file = newestJsonl(r.dir)
+  const own = handle ? join(r.dir, `${handle}.jsonl`) : null
+  const file = own ? (existsSync(own) ? own : null) : newestJsonl(r.dir, siblings)
   if (!file) return { exit_code: 1, error: 'no_transcript' }
   // realpath check catches a symlinked transcript file OR a symlinked session dir
   // resolving outside `~/.claude/projects`.
@@ -179,11 +191,12 @@ export async function runSessionTranscriptTail(args: string[]): Promise<CommandR
     return { exit_code: 1, error: 'no_transcript' }
   }
   const turns = parseTranscriptJsonl(raw, tail)
+  const echo = handle ? { session_handle: handle } : {}
   const [text, truncated] = capBytes(JSON.stringify(turns))
   // When the cap bit, the JSON is no longer parseable — return the turns we can
   // fit by dropping from the front until it does.
   if (!truncated) {
-    return { exit_code: 0, snippet: JSON.stringify({ turns, truncated: false }) }
+    return { exit_code: 0, snippet: JSON.stringify({ turns, truncated: false, ...echo }) }
   }
   let kept = turns
   while (kept.length > 1 && Buffer.byteLength(JSON.stringify(kept), 'utf8') > MAX_BYTES) {
@@ -194,7 +207,7 @@ export async function runSessionTranscriptTail(args: string[]): Promise<CommandR
     kept = [{ role: kept[0].role, text: only }]
   }
   void text
-  return { exit_code: 0, snippet: JSON.stringify({ turns: kept, truncated: true }) }
+  return { exit_code: 0, snippet: JSON.stringify({ turns: kept, truncated: true, ...echo }) }
 }
 
 export interface MemoryFile {
