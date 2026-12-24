@@ -104,9 +104,9 @@ maybe('session addressing (real Postgres, isolated schema)', () => {
     const repo = o.repo === undefined ? REPO : o.repo
     const [owner, name] = repo ? repo.replace('github://', '').split('/') : [null, null]
     return (await sql`
-      INSERT INTO sessions (user_id, name, project_dir, token_hash, hostname, repo_key, github_owner, github_repo, session_handle, last_activity)
+      INSERT INTO sessions (user_id, name, project_dir, token_hash, hostname, repo_key, github_owner, github_repo, session_handle, concurrent_writes_acknowledged, last_activity)
       VALUES (${userId}, ${o.name ?? 'app'}, ${o.dir ?? DIR}, 'pending', 'host-1', ${repo}, ${owner}, ${name},
-              ${o.handle ?? null}, now() - make_interval(mins => ${o.ageMin ?? 0}))
+              ${o.handle ?? null}, ${o.handle ? true : null}, now() - make_interval(mins => ${o.ageMin ?? 0}))
       RETURNING id`)[0].id as string
   }
   const user = (): any => ({ id: userId, telegram_default_session_id: null })

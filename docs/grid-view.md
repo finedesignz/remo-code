@@ -329,6 +329,17 @@ total unread count (e.g. `"3 unread messages across cells"`), never the
 message content. Screen readers stay quiet during high-frequency streams
 but still surface the fact that background work has progressed.
 
+## Shared working tree badge (MSESS-08)
+
+The desktop cell header, the mobile accordion row and the session picker show an amber badge
+(`web/src/components/SharedTreeBadge.tsx`) when the session shares its working tree. The number
+is how many OTHER live sessions work in the same directory on the same machine, counting only
+pairs where at least one is an additional session; the tooltip reads "Shares working tree with
+N others". It comes from `shares_tree_with` on the session list (`GET /api/sessions` and the WS
+`session_list`), and nothing renders at 0. The badge is a warning only: you can still type in
+the session, while automation is refused (see
+[github-session-keying.md](github-session-keying.md)).
+
 ## Scheduled-task queue badge per cell
 
 Each cell header has a slot for a small badge when the cell's session has

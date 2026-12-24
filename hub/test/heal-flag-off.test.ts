@@ -267,6 +267,7 @@ for (const flag of FLAG_VALUES) {
 // ---------------------------------------------------------------------------
 const LEGACY_GATE_NAMES = [
   'automation_kill_switch',
+  'shared_tree',
   'threshold',
   'daily_cost_cap',
   'daily_token_cap',
