@@ -91,6 +91,8 @@ machine. Connects to `/ws/agent` with an API key; hosts one CLI subprocess per a
 - **Primary vs additional sessions** (MSESS): `sessions.session_handle IS NULL` = the one primary session of a
   directory/repo; non-NULL = an additional session, bound only by that handle (`hub/src/db/session-handle-dal.ts`).
   Any lookup by `project_dir`/`repo_key` that picks a session for automation must filter `session_handle IS NULL`.
+  A person adds one with `POST /api/sessions/:id/additional`, by default in a git worktree the supervisor makes
+  (`hub/src/sessions/worktree.ts`); only a worktree carrying the supervisor's own marker may ever be removed.
   See [docs/github-session-keying.md](docs/github-session-keying.md).
 - **Shared working trees** (MSESS-08, `hub/src/sessions/shared-tree.ts`): create an additional session only through
   `createAdditionalSession`; on an occupied directory it requires the user's acknowledgement

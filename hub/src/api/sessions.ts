@@ -21,6 +21,7 @@ import { releaseSessionSlot, reserveSessionSlot } from '../sessions/budget.ts'
 import { checkSessionCaps } from '../db/session-caps-dal.ts'
 import { disconnectSession } from '../sessions/disconnect.ts'
 import { checkDirectoryTree } from '../sessions/shared-tree.ts'
+import { createRepoSession, getHubWorktree, removeSessionWorktree } from '../sessions/worktree.ts'
 import { listSessionsForUserEnriched } from '../sessions/enrich.ts'
 import { probeGithubAppScope } from '../lib/github-scope.ts'
 import { enqueueCreateGithubRepoJob } from '../lib/github-repo-job.ts'
@@ -194,10 +195,13 @@ sessions.post('/cloud', async (c) => {
 // 1. Tell the connected agent to shut down (kill Claude subprocess + close WS + exit).
 // 2. Soft-delete the row so the agent cannot resurrect it via findOrCreateAgentSession.
 // 3. Close the channel.
+// `hub_worktree` in the reply is the git worktree the hub made for this session, still on
+// disk; the client offers POST /:id/worktree/remove for it. null = nothing to offer.
 sessions.delete('/:id', async (c) => {
   const userId = c.get('userId') as string
   const sessionId = c.req.param('id')
   try {
+    const hubWorktree = await getHubWorktree(userId, sessionId)
     const channel = getChannel(sessionId)
     if (channel) {
       try { channel.ws.send(JSON.stringify({ type: 'shutdown', reason: 'user_disconnect' })) } catch {}
@@ -223,10 +227,49 @@ sessions.delete('/:id', async (c) => {
         try { ch.ws.close(4010, 'session disconnected') } catch {}
       }
     }, 5_000)
-    return c.json({ ok: true })
+    return c.json({ ok: true, hub_worktree: hubWorktree })
   } catch {
     return c.json({ error: 'not found' }, 404)
   }
+})
+
+// ── MSESS-07 — another session on the same repo ──────────────────────────────
+// `worktree` (the default) gives it a git worktree of its own on `branch`; `same_dir`
+// shares the directory and needs `acknowledge_shared_tree` when that is occupied.
+// Creates the session only; POST /:id/launch starts it. See docs/github-session-keying.md.
+const AdditionalSessionBody = z.object({
+  mode: z.enum(['worktree', 'same_dir']).default('worktree'),
+  branch: z.string().trim().min(1).max(200).optional(),
+  name: z.string().trim().min(1).max(100).optional(),
+  acknowledge_shared_tree: z.boolean().default(false),
+})
+
+sessions.post('/:id/additional', async (c) => {
+  const parsed = AdditionalSessionBody.safeParse(await c.req.json().catch(() => ({})))
+  if (!parsed.success) return c.json({ error: 'invalid_input', detail: parsed.error.issues[0]?.message }, 400)
+  const r = await createRepoSession({
+    userId: c.get('userId') as string,
+    baseSessionId: c.req.param('id'),
+    mode: parsed.data.mode,
+    branch: parsed.data.branch,
+    name: parsed.data.name,
+    acknowledgeSharedTree: parsed.data.acknowledge_shared_tree,
+  })
+  return c.json(r.body, r.status)
+})
+
+// `force` also discards uncommitted changes. The branch is kept either way.
+const RemoveWorktreeBody = z.object({ force: z.boolean().default(false) })
+
+sessions.post('/:id/worktree/remove', async (c) => {
+  const parsed = RemoveWorktreeBody.safeParse(await c.req.json().catch(() => ({})))
+  if (!parsed.success) return c.json({ error: 'invalid_input' }, 400)
+  const r = await removeSessionWorktree({
+    userId: c.get('userId') as string,
+    sessionId: c.req.param('id'),
+    force: parsed.data.force,
+  })
+  return c.json(r.body, r.status)
 })
 
 // ── POST /api/sessions/:id/disconnect — user-initiated Disconnect ────────────

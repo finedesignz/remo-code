@@ -105,6 +105,12 @@ export function checkDirectoryTree(userId: string, repo: string): Promise<TreeCh
   })
 }
 
+/** Does any live or starting session work in this directory on this machine? */
+export async function isDirectoryLive(userId: string, projectDir: string, hostname: string | null): Promise<boolean> {
+  const rows = await loadTreeRows(userId, null)
+  return rows.some((r) => r.live && sameTree(r, { project_dir: projectDir, hostname }))
+}
+
 /** RISK-03. Required on every machine gate list (hub/test/shared-tree-coverage.test.ts). */
 export const sharedTreeGate: DispatchGate = {
   name: SHARED_TREE_GATE_NAME,
@@ -112,33 +118,51 @@ export const sharedTreeGate: DispatchGate = {
 }
 
 export type CreateAdditionalSessionResult =
-  | { ok: true; sessionId: string; sessionHandle: string; sharesTree: boolean }
+  | { ok: true; sessionId: string; sessionHandle: string; name: string; projectDir: string; sharesTree: boolean }
   | { ok: false; reason: 'session_not_found' | 'no_project_dir' }
   | { ok: false; reason: 'shared_tree_ack_required'; projectDir: string; occupants: number }
+
+/** `<repo> #2`, `<repo> #3`, ...: one above the highest number in use for this repo or directory. */
+function nextSessionName(
+  base: { project_dir: string | null; repo_key: string | null; github_repo: string | null },
+  rows: { name: string; project_dir: string | null; repo_key: string | null }[],
+): string {
+  const label = (base.github_repo ?? base.project_dir?.split(/[\\/]/).filter(Boolean).pop() ?? 'session').slice(0, 90)
+  const used = rows
+    .filter((r) => base.repo_key ? r.repo_key === base.repo_key : r.project_dir === base.project_dir)
+    .filter((r) => r.name.startsWith(`${label} #`))
+    .map((r) => Number(r.name.slice(label.length + 2)))
+    .filter(Number.isInteger)
+  return `${label} #${Math.max(1, ...used) + 1}`
+}
 
 /**
  * Create an additional session next to `baseSessionId`: in the same directory, or in
  * `projectDir` (another worktree of the repo). An occupied directory is refused unless
  * the caller passes the user's explicit acknowledgement, which is stored on the row.
+ * `hostname` is the machine it will run on, when that is not the base session's.
+ * `worktreeBranch` marks `projectDir` as a worktree the hub made, which it may later remove.
  * Does not check the live-session caps; the caller does.
  */
 export async function createAdditionalSession(input: {
   userId: string
   baseSessionId: string
-  name: string
+  name?: string
   projectDir?: string
+  hostname?: string
+  worktreeBranch?: string
   acknowledgeSharedTree?: boolean
 }): Promise<CreateAdditionalSessionResult> {
-  const { userId, baseSessionId, name } = input
+  const { userId, baseSessionId } = input
   // Replaced when the agent connects; until then no token matches it.
   const tokenHash = await hashToken(randomBytes(32).toString('hex'))
   return sql.begin(async (tx): Promise<CreateAdditionalSessionResult> => {
     // Two parallel creates on one free directory must not both see it as free.
     await tx`SELECT pg_advisory_xact_lock(hashtext(${'additional-session:' + userId})::bigint)`
     const rows = await tx<(Omit<TreeSession, 'live'> & {
-      repo_key: string | null; github_owner: string | null; github_repo: string | null; cli_kind: string
+      name: string; repo_key: string | null; github_owner: string | null; github_repo: string | null; cli_kind: string
     })[]>`
-      SELECT id, project_dir, hostname, session_handle, repo_key, github_owner, github_repo, cli_kind
+      SELECT id, name, project_dir, hostname, session_handle, repo_key, github_owner, github_repo, cli_kind
       FROM sessions
       WHERE user_id = ${userId} AND deleted_at IS NULL AND is_rootless = false
         AND is_orchestrator = false AND cloud_session_id IS NULL
@@ -147,19 +171,23 @@ export async function createAdditionalSession(input: {
     if (!base) return { ok: false, reason: 'session_not_found' }
     const projectDir = input.projectDir ?? base.project_dir
     if (!projectDir) return { ok: false, reason: 'no_project_dir' }
+    const hostname = input.hostname ?? base.hostname
 
-    const occupants = rows.filter((r) => sameTree(r, { project_dir: projectDir, hostname: base.hostname })).length
+    const occupants = rows.filter((r) => sameTree(r, { project_dir: projectDir, hostname })).length
     if (occupants > 0 && input.acknowledgeSharedTree !== true) {
       return { ok: false, reason: 'shared_tree_ack_required', projectDir, occupants }
     }
     const sessionHandle = randomUUID()
+    const name = input.name ?? nextSessionName(base, rows)
     const inserted = await tx<{ id: string }[]>`
       INSERT INTO sessions (user_id, name, project_dir, token_hash, cli_kind, hostname, repo_key,
-                            github_owner, github_repo, session_handle, concurrent_writes_acknowledged)
-      VALUES (${userId}, ${name}, ${projectDir}, ${tokenHash}, ${base.cli_kind}, ${base.hostname}, ${base.repo_key},
-              ${base.github_owner}, ${base.github_repo}, ${sessionHandle}, ${occupants > 0})
+                            github_owner, github_repo, session_handle, concurrent_writes_acknowledged,
+                            hub_worktree_branch)
+      VALUES (${userId}, ${name}, ${projectDir}, ${tokenHash}, ${base.cli_kind}, ${hostname}, ${base.repo_key},
+              ${base.github_owner}, ${base.github_repo}, ${sessionHandle}, ${occupants > 0},
+              ${input.worktreeBranch ?? null})
       RETURNING id
     `
-    return { ok: true, sessionId: inserted[0]!.id, sessionHandle, sharesTree: occupants > 0 }
+    return { ok: true, sessionId: inserted[0]!.id, sessionHandle, name, projectDir, sharesTree: occupants > 0 }
   }) as Promise<CreateAdditionalSessionResult>
 }

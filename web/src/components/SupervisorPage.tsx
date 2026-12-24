@@ -1436,7 +1436,7 @@ function StartDialog(props: StartDialogProps) {
           initial_prompt: prompt || undefined,
         }),
       })
-      if (!r.ok) { onError((await r.json()).error || 'start failed'); return }
+      if (!r.ok) { const e = await r.json(); onError(e.detail || e.error || 'start failed'); return }
       const data = await r.json()
       onStarted(data.run_id, repoPath)
     } finally { setBusy(false) }

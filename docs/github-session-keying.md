@@ -94,12 +94,31 @@ A row with a non-NULL `session_handle` (a hub-minted UUID) is an **additional** 
 
 Git does not protect agents that write in one checkout from each other, so sharing is deliberate, visible, and closed to automation. Code: `hub/src/sessions/shared-tree.ts`.
 
-- **Deliberate.** `createAdditionalSession` refuses an occupied directory with `shared_tree_ack_required` unless the caller passes the user's acknowledgement. The answer is stored in `sessions.concurrent_writes_acknowledged`: `true` = shares and acknowledged, `false` = has the directory to itself, NULL = a primary session. The CHECK `sessions_shared_tree_stated_check` rejects a new or updated row with a handle and no answer (it is `NOT VALID`, so an older row cannot stop a boot). No route calls this function yet; the one that does must also check the live-session caps.
+- **Deliberate.** `createAdditionalSession` refuses an occupied directory with `shared_tree_ack_required` unless the caller passes the user's acknowledgement. The answer is stored in `sessions.concurrent_writes_acknowledged`: `true` = shares and acknowledged, `false` = has the directory to itself, NULL = a primary session. The CHECK `sessions_shared_tree_stated_check` rejects a new or updated row with a handle and no answer (it is `NOT VALID`, so an older row cannot stop a boot).
 - **Visible.** `GET /api/sessions` and every `session_list` broadcast carry `shares_tree_with`, the number of other live sessions in the same directory on the same host. The sidebar, grid, session picker, mobile list and Connections table show it as a badge.
 - **Closed to automation.** `sharedTreeGate` refuses with `shared_tree` when the target was created as a sharer, or when a live or starting sharer uses its directory. It rides every machine gate list and the automated terminal chain. `launchSessionForUser({ machine: true })` and `POST /api/sessions/heal` (409) check as well, because no gate list runs before they start a session: the launch checks the machine it picked, and a heal that names `github://owner/repo` instead of a path is refused while any additional session of that repo is live. A failed check refuses with `shared_tree_check_failed`. People are never refused.
 - Not covered: the web app's idle auto-nudge, which is sent from the user's own browser, and supervisor commands such as TEAB, which do not target a session.
 
 Two primary rows that spell one directory differently predate handles and are not treated as sharing.
+
+### Worktrees (MSESS-07)
+
+`POST /api/sessions/:id/additional` creates another session on the repo of session `:id`. It only creates the row; the client then calls `POST /api/sessions/:id/launch` for it. Code: `hub/src/sessions/worktree.ts`, and `supervisor/src/commands/session-worktree.ts` for the git work.
+
+| Body | Meaning |
+|---|---|
+| `mode` | `worktree` (default): a git worktree of its own. `same_dir`: share the directory. |
+| `branch` | Worktree: the branch to use or create, else `session/<8 hex>`. Same directory: must be the branch already checked out. |
+| `name` | Else `<repo> #2`, `<repo> #3`, ... |
+| `acknowledge_shared_tree` | Required for `same_dir` when any session uses the directory. |
+
+- **Where.** `<repo>-<branch slug>` next to the repo's main working tree, on the machine that runs session `:id`. The supervisor derives the path; the hub never sends one. It must lie inside a configured root, so a repo that is itself a root is refused with `worktree_outside_roots`.
+- **From what.** An existing local branch, else the same branch on `origin`, else a new branch from the remote's default branch after a best-effort fetch (`HEAD` without a remote). The repo's own checkout is not touched.
+- **Refusals.** `branch_conflict` (same directory, different branch), `shared_tree_ack_required`, `branch_checked_out`, `worktree_path_exists`, `at_capacity` (429, with `scope`), `supervisor_update_required`, `supervisor_offline`. A refusal leaves no session and no worktree.
+- **HEAD never moves under a live session.** `POST /api/supervisors/:id/start` with a `branch` answers 409 `branch_conflict` when a session is live in that directory on another branch, and 502 `branch_check_failed` when the current branch can't be read.
+- **Removal.** `sessions.hub_worktree_branch` marks a session whose directory the hub made. `DELETE /api/sessions/:id` leaves the worktree on disk and returns it as `hub_worktree: { path, branch }`, and the client offers `POST /api/sessions/:id/worktree/remove`. That refuses while the CLI is still exiting (`session_still_running`, retry after a few seconds) or another session uses the directory (`worktree_in_use`), and refuses uncommitted changes (`worktree_dirty`) and commits no branch holds (`worktree_unreferenced_commits`) unless `force` is true. The branch is always kept.
+- **Never the user's own directory.** The supervisor writes a marker into the worktree's git admin directory when it creates one and removes only directories that have it, whatever the hub asks. A kept worktree is reused when a new session asks for the same branch.
+- **Release.** Needs a supervisor release that carries `session.worktree_ensure` and `session.worktree_remove`. An older one gets `supervisor_update_required`.
 
 **Index rollout.** Uniqueness covers primaries only: `idx_sessions_user_project_primary` and `idx_sessions_user_repo_key_primary`. The stricter indexes they replaced (`idx_sessions_user_project_unique`, `idx_sessions_user_repo_key`) allowed one session per directory and repo, additional ones included, and are dropped at boot. A hub older than #582 (`b63f3f87`) cannot upsert sessions without them, so rolling back past #582 means recreating both first. That only works while no live additional session shares a directory or repo with another live session; disconnect those first.
 
