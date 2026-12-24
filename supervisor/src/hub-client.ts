@@ -868,7 +868,7 @@ export class SupervisorClient {
   }
 
   /**
-   * Run starts for one directory one at a time. A run is only visible to `hasLiveSibling` once its pre-flight is done,
+   * Run starts for one directory one at a time. A run is only visible to `hasLiveSession` once its pre-flight is done,
    * and frames are handled concurrently, so without this a second session could spawn mid-checkout and have HEAD move
    * under it.
    */
@@ -889,8 +889,8 @@ export class SupervisorClient {
     // pull=true → checkout + git pull --ff-only against existing remote (no token needed).
     // pull=false but branch set → just checkout. Both gates refuse if dirty.
     // Failures log but don't block start — the user already opted in via the UI.
-    if ((msg.pull || msg.branch) && this.pm.hasLiveSibling({ repoPath: msg.repo_path, sessionHandle })) {
-      this.log('warn', `pre-flight skipped: another session is live in this directory; starting on current HEAD`, msg.run_id)
+    if ((msg.pull || msg.branch) && this.pm.hasLiveSession(msg.repo_path)) {
+      this.log('warn', `pre-flight skipped: a session is live in this directory; leaving HEAD where it is`, msg.run_id)
     } else if (msg.pull) {
       const dirtyNow = await isDirty(msg.repo_path)
       if (dirtyNow) {

@@ -282,7 +282,7 @@ describe('SupervisorClient', () => {
     expect(isSessionHandle(H1)).toBe(true)
   })
 
-  test('HEAD is never moved under a live sibling', async () => {
+  test('HEAD is never moved under a live session', async () => {
     const repo = join(ROOT, 'gitrepo')
     const git = (...a: string[]) => {
       const r = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: repo })
@@ -295,6 +295,9 @@ describe('SupervisorClient', () => {
     git('branch', 'other')
     const { client } = makeClient()
     await client.onSessionStart(startMsg('p', { repo_path: repo }))
+    // A repeated start of the live session itself is refused as a duplicate, so it must not switch branches either.
+    await client.onSessionStart(startMsg('p-again', { repo_path: repo, branch: 'other' }))
+    expect(git('branch', '--show-current')).toBe('main')
     await client.onSessionStart(startMsg('a', { repo_path: repo + '/', session_handle: H1, branch: 'other' }))
     expect(git('branch', '--show-current')).toBe('main')
     // The same holds when both starts arrive together: the first one's checkout finishes before the second spawns.

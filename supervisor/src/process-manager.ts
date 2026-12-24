@@ -343,14 +343,16 @@ export class ProcessManager {
   }
 
   /**
-   * True when a DIFFERENT session is live on this directory. The caller must then
+   * True when any session is live on this directory, including the one being
+   * started again (`start()` refuses that as a duplicate). The caller must then
    * leave the working tree alone: a checkout or pull would move HEAD under it.
+   * Stranded slots are evicted first, so a dead run doesn't hold the directory.
    */
-  hasLiveSibling(spec: Pick<RunSpec, 'repoPath' | 'sessionHandle'>): boolean {
-    const key = sessionKey(spec)
+  hasLiveSession(repoPath: string): boolean {
+    this.reconcileSlots()
     for (const r of this.runs.values()) {
       if (r.state === 'idle' || r.state === 'stopped') continue
-      if (sessionKey(r.spec) !== key && dirKey(r.spec.repoPath) === dirKey(spec.repoPath)) return true
+      if (dirKey(r.spec.repoPath) === dirKey(repoPath)) return true
     }
     return false
   }

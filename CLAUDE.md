@@ -94,7 +94,7 @@ machine. Connects to `/ws/agent` with an API key; hosts one CLI subprocess per a
   and advertises the `session_handle` capability. A handled stream-json CLI runs with `--session-id <handle>`, then
   `--resume <handle>` once that transcript exists. A refused handle (close 4002, or `auth_error`
   `unknown_session_handle` / `session_disconnected` / `session_handle_dir_mismatch`) is final: never retried, and never
-  retried without the handle. `branch`/`pull` pre-flight is skipped while another session is live in the directory.
+  retried without the handle. `branch`/`pull` pre-flight is skipped while any session is live in the directory.
   PTY sessions do NOT resume their own CLI conversation after a full app restart (the PTY argv allowlist has no
   resume flag). **New signed MSI required.**
 - **Primary vs additional sessions** (MSESS): `sessions.session_handle IS NULL` = the one primary session of a
