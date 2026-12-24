@@ -1,8 +1,8 @@
 /**
  * The automation stop switch in Settings > Usage (Milestone GOV; API: hub/src/api/automation.ts).
  *
- * Stopping refuses every new automated prompt and launch in that scope. It never ends a running session or
- * turn, and it never affects prompts a person types. `AutomationSwitchView` is data-only so it can be rendered
+ * Stopping refuses every new automated prompt and launch in that scope. Running automated turns continue unless
+ * the person ticks the box to stop those too. It never ends a session, and it never affects prompts a person types. `AutomationSwitchView` is data-only so it can be rendered
  * in tests; `AutomationSwitchCard` wires it to the hub.
  */
 import { useState, type ReactNode } from 'react'
@@ -93,19 +93,21 @@ export interface AutomationSwitchViewProps {
   state: SwitchState | null
   loadError: string | null
   actionError: string | null
+  /** Result of stopping running turns. */
+  notice?: string | null
   busy: boolean
   isAdmin: boolean
   onStop: (target: SwitchTarget) => void
   onResume: (target: SwitchTarget) => void
 }
 
-export function AutomationSwitchView({ state, loadError, actionError, busy, isAdmin, onStop, onResume }: AutomationSwitchViewProps) {
+export function AutomationSwitchView({ state, loadError, actionError, notice, busy, isAdmin, onStop, onResume }: AutomationSwitchViewProps) {
   const rows = switchRows(state, isAdmin)
   return (
     <Card className="space-y-1">
       <div className="flex items-center gap-1">
         <h3 className="text-sm font-semibold text-[var(--text-primary)]">Automation</h3>
-        <InfoTip content="Stopping refuses new scheduled, webhook and orchestrator work. Sessions already running continue, and prompts you type are never blocked." />
+        <InfoTip content="Stopping refuses new scheduled, webhook and orchestrator work. Automated turns already running continue unless you choose to stop them too. Prompts you type are never blocked." />
       </div>
       <ul aria-label="Automation switches" className="divide-y divide-[var(--border-color)]/40">
         {rows.map((r) => {
@@ -134,6 +136,7 @@ export function AutomationSwitchView({ state, loadError, actionError, busy, isAd
           )
         })}
       </ul>
+      {notice && <p role="status" className="text-xs text-[var(--text-secondary)]">{notice}</p>}
       {(actionError ?? loadError) && (
         <p role="alert" className="text-xs text-red-400">{actionError ?? `Couldn't read the current state: ${loadError}`}</p>
       )}
@@ -143,8 +146,9 @@ export function AutomationSwitchView({ state, loadError, actionError, busy, isAd
 
 export function AutomationSwitchCard({ token, isAdmin }: { token: string; isAdmin: boolean }) {
   const { subscribe, connectionId } = useWebSocketContext()
-  const { state, loadError, actionError, busy, act } = useAutomationSwitch(token, subscribe, connectionId)
+  const { state, loadError, actionError, notice, busy, act } = useAutomationSwitch(token, subscribe, connectionId)
   const [confirm, setConfirm] = useState<SwitchTarget | null>(null)
+  const [stopRunning, setStopRunning] = useState(false)
   const everyone = confirm?.scope === 'global'
 
   return (
@@ -153,9 +157,13 @@ export function AutomationSwitchCard({ token, isAdmin }: { token: string; isAdmi
         state={state}
         loadError={loadError}
         actionError={actionError}
+        notice={notice}
         busy={busy}
         isAdmin={isAdmin}
-        onStop={setConfirm}
+        onStop={(t) => {
+          setStopRunning(false)
+          setConfirm(t)
+        }}
         onResume={(t) => void act('release', t)}
       />
       <Modal
@@ -170,7 +178,7 @@ export function AutomationSwitchCard({ token, isAdmin }: { token: string; isAdmi
               variant="danger"
               size="sm"
               onClick={() => {
-                if (confirm) void act('engage', confirm)
+                if (confirm) void act('engage', confirm, stopRunning)
                 setConfirm(null)
               }}
             >
@@ -180,9 +188,13 @@ export function AutomationSwitchCard({ token, isAdmin }: { token: string; isAdmi
         }
       >
         <p className="text-sm text-[var(--text-secondary)]">
-          New scheduled, webhook and orchestrator work is refused until you resume. Sessions already running continue.
+          New scheduled, webhook and orchestrator work is refused until you resume.
           Resuming needs a sign-in from the last 15 minutes.
         </p>
+        <label className="mt-3 flex min-h-11 cursor-pointer items-center gap-2 text-sm text-[var(--text-primary)]">
+          <input type="checkbox" className="h-4 w-4 accent-blue-500" checked={stopRunning} onChange={(e) => setStopRunning(e.target.checked)} />
+          Also stop automated turns that are running now
+        </label>
       </Modal>
     </>
   )

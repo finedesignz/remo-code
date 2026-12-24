@@ -720,7 +720,7 @@ break-glass that engages global regardless of the database (a restart is needed 
 | Route | Auth | Notes |
 |---|---|---|
 | `GET /api/automation/kill-switch` | session | env flag, global row (a non-admin sees only `{engaged: true}`), caller's user row, session rows (with `session_name` and `session_deleted`) |
-| `POST /api/automation/kill-switch/engage` | session, NO step-up, ACTIVE license | row only; never stops a running session or cancels an in-flight turn |
+| `POST /api/automation/kill-switch/engage` | session, NO step-up, ACTIVE license | row only by default; `stop_running: true` also interrupts running automated turns (below). Never ends a session |
 | `POST /api/automation/kill-switch/release` | session + login under 15 min old | fires the event-driven resume of deferred work for that scope |
 | `POST /api/automation/lifetime/reset` | session + login under 15 min old | appends a reset marker; answers `{ok, counter_key}`; 404 with no ledger rows |
 
@@ -733,6 +733,16 @@ browser for the global scope; the card then re-reads the GET. It never polls.
 
 **Telegram control (Milestone GOV).** `/halt` engages the caller's user scope, with no license check, so it
 also works in expired-license grace. Engage only: see [telegram-bridge.md](telegram-bridge.md).
+
+**Stopping running turns (opt-in, Milestone GOV).** An engage refuses new turns and leaves running ones
+alone. With `stop_running: true` (the checkbox in the web dialog, `/halt now` in Telegram) the hub then
+interrupts the automated turns already running in that scope: `dispatch/stop-running.ts` calls
+`cancelMachineTurns` in the pipeline, which sends the session a `cancel`, closes the run as failed with
+`automation_stopped` and frees the slot. The switch row is always written first, so an automated waiter
+promoted by that is refused by its own gates. A turn counts as automated when its gate list carries the
+kill-switch gate, so a person's turn is never interrupted. The answer carries `running: {stopped, failed}`;
+`failed` turns had no live connection and may still be running. **Not covered:** turns sent before the last
+hub restart (ownership is in memory), and supervisor-side jobs (TEAB, `run_command`).
 
 Other emergency paths: the API engage; the env break-glass plus restart (the path for
 an owner in expired-license grace); recovery from a stale login is a fresh login.
@@ -773,8 +783,7 @@ The door reserves after the governors with `{counterKey, turnToken}` supplied on
   recorded PTY consumption (and so the effective ceiling) is roughly 2.5x too low.
 - The real-Postgres proof of the SQL is CI-only (`hub/test/e2e/automation-controls-checks.ts`,
   called from an existing DB-gated e2e test body; zero new skips).
-- Deferred to Milestone GOV: opt-in cancellation of
-  active runs; counter policy for the Phase 7 and Phase 9 QC keys.
+- Deferred to Milestone GOV: counter policy for the Phase 7 and Phase 9 QC keys.
 
 ### Counter key family `taskqc:` (PTYCAP Phase 8)
 

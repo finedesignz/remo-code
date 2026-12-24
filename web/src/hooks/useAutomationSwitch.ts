@@ -27,6 +27,18 @@ export interface SwitchTarget {
   sessionId?: string
 }
 
+interface EngageResult {
+  running?: { stopped: number; failed: number } | null
+}
+
+/** What an engage with `stop_running` did to the turns that were running. */
+export function runningResult(r: EngageResult['running']): { ok: boolean; text: string } {
+  if (!r) return { ok: false, text: 'Automation is stopped, but turns already running were not. Try again.' }
+  const turns = (n: number) => `${n} running automated turn${n === 1 ? '' : 's'}`
+  if (r.failed > 0) return { ok: false, text: `Stopped ${turns(r.stopped)}. Could not reach ${turns(r.failed)}: the session is offline.` }
+  return { ok: true, text: r.stopped > 0 ? `Stopped ${turns(r.stopped)}.` : 'No automated turn was running.' }
+}
+
 type Subscribe = (handler: (msg: any) => void) => () => void
 
 export function switchErrorMessage(e: unknown): string {
@@ -40,6 +52,7 @@ export function useAutomationSwitch(token: string, subscribe: Subscribe, connect
   const [state, setState] = useState<SwitchState | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const latest = useRef(0)
 
@@ -71,14 +84,20 @@ export function useAutomationSwitch(token: string, subscribe: Subscribe, connect
   )
 
   const act = useCallback(
-    async (action: 'engage' | 'release', target: SwitchTarget) => {
+    async (action: 'engage' | 'release', target: SwitchTarget, stopRunning = false) => {
       setBusy(true)
       setActionError(null)
+      setNotice(null)
       try {
-        await hubFetch(token, `/api/automation/kill-switch/${action}`, {
+        const res = await hubFetch<EngageResult>(token, `/api/automation/kill-switch/${action}`, {
           method: 'POST',
-          json: { scope: target.scope, ...(target.sessionId ? { session_id: target.sessionId } : {}) },
+          json: { scope: target.scope, ...(target.sessionId ? { session_id: target.sessionId } : {}), ...(stopRunning ? { stop_running: true } : {}) },
         })
+        if (stopRunning) {
+          const r = runningResult(res?.running)
+          if (r.ok) setNotice(r.text)
+          else setActionError(r.text)
+        }
       } catch (e) {
         setActionError(switchErrorMessage(e))
       }
@@ -89,5 +108,5 @@ export function useAutomationSwitch(token: string, subscribe: Subscribe, connect
     [token, load],
   )
 
-  return { state, loadError, actionError, busy, act }
+  return { state, loadError, actionError, notice, busy, act }
 }

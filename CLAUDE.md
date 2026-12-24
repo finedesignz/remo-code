@@ -608,7 +608,7 @@ Cross-cutting prose + all historical phase rollups: [docs/claude-architecture-no
 - **Owner emergency paths.** (0) Web: the Automation card at the top of Settings > Usage (same routes and rules as the API); Telegram: `/halt` (own account, engage only, no license check). (1) API engage: `POST /api/automation/kill-switch/engage`
   (`{scope: global|user|session, session_id?, reason?}`), cookie or JWT, NO step-up, but behind the license
   gate, so it needs an ACTIVE license: an owner in an expired-grace state must use path (2). Global scope needs
-  the admin role. Engage writes a row only; it never stops a running session or cancels an in-flight turn.
+  the admin role. Engage writes a row only unless `stop_running: true` is passed (`/halt now` in Telegram, a checkbox on the web), which also interrupts running AUTOMATED turns sent by this hub process (`hub/src/dispatch/stop-running.ts`); it never ends a session or touches a person's turn.
   (2) Env break-glass: set `REMO_AUTOMATION_KILL_SWITCH=1` and restart or redeploy (works with the DB down,
   not immediate). Release (`/kill-switch/release`) and counter reset (`/lifetime/reset`) require a login less
   than 15 minutes old (`requireRecentAuth`, `re_auth_required`); recovery is to log in again.

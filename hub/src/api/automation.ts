@@ -3,15 +3,16 @@
 // Settings > Usage, web/src/components/AutomationSwitchCard.tsx).
 //
 //   GET  /api/automation/kill-switch          - env flag + the caller's engaged rows (+ global)
-//   POST /api/automation/kill-switch/engage   - {scope, session_id?, reason?}; NO step-up (emergency stop)
+//   POST /api/automation/kill-switch/engage   - {scope, session_id?, reason?, stop_running?}; NO step-up (emergency stop)
 //   POST /api/automation/kill-switch/release  - same body; step-up applied at mount time (index.ts)
 //   POST /api/automation/lifetime/reset       - {counter_key}; step-up applied at mount time (index.ts)
 //
 // Tenancy: user scope is always the caller's own id (a body user_id is never read);
 // session scope verifies sessions.user_id equals the caller; global requires the
 // admin role (checked here, not by prefix middleware, because user and session scope
-// are open to every authenticated user). Engage writes a row only (D-07): it never
-// stops a running session and this module must not import the supervisor registry.
+// are open to every authenticated user). Engage writes a row only (D-07) and this
+// module must not import the supervisor registry. The one opt-in exception is `stop_running`, which
+// also interrupts running automated turns (dispatch/stop-running.ts); a session itself is never stopped.
 
 import { Hono } from 'hono'
 import { z } from 'zod'
@@ -32,6 +33,8 @@ const ScopeBody = z.object({
   scope: z.enum(['global', 'user', 'session']),
   session_id: z.string().min(1).max(200).optional(),
   reason: z.string().max(500).optional(),
+  /** Engage only: also interrupt automated turns already running in the scope. Default false. */
+  stop_running: z.boolean().optional(),
 })
 
 const ResetBody = z.object({
@@ -110,7 +113,7 @@ async function ownsSession(userId: string, sessionId: string): Promise<boolean> 
 }
 
 type Resolved =
-  | { ok: true; scope: KillScope; sessionId: string | null; reason: string | null }
+  | { ok: true; scope: KillScope; sessionId: string | null; reason: string | null; stopRunning: boolean }
   | { ok: false; res: Response }
 
 /** Shared body + tenancy validation for engage and release. */
@@ -121,11 +124,12 @@ async function resolveScope(c: any): Promise<Resolved> {
     return { ok: false, res: c.json({ error: 'invalid_input', detail: parsed.error.flatten() }, 400) }
   }
   const { scope, session_id, reason } = parsed.data
+  const stopRunning = parsed.data.stop_running === true
   if (scope === 'global') {
     if ((c.get('userRole') as string | undefined) !== 'admin') {
       return { ok: false, res: c.json({ error: 'forbidden', reason: 'admin_required' }, 403) }
     }
-    return { ok: true, scope, sessionId: null, reason: reason ?? null }
+    return { ok: true, scope, sessionId: null, reason: reason ?? null, stopRunning }
   }
   if (scope === 'session') {
     if (!session_id) {
@@ -134,9 +138,9 @@ async function resolveScope(c: any): Promise<Resolved> {
     if (!(await ownsSession(userId, session_id))) {
       return { ok: false, res: c.json({ error: 'not_found' }, 404) }
     }
-    return { ok: true, scope, sessionId: session_id, reason: reason ?? null }
+    return { ok: true, scope, sessionId: session_id, reason: reason ?? null, stopRunning }
   }
-  return { ok: true, scope, sessionId: null, reason: reason ?? null }
+  return { ok: true, scope, sessionId: null, reason: reason ?? null, stopRunning }
 }
 
 automationApi.get('/kill-switch', async (c) => {
@@ -172,7 +176,16 @@ automationApi.post('/kill-switch/engage', async (c) => {
   })
   audit(userId, 'kill_switch_engage', r.scope === 'session' ? `session:${r.sessionId}` : r.scope)
   if (!out.alreadyEngaged) void announceChange(r.scope, userId)
-  return c.json({ engaged: true, alreadyEngaged: out.alreadyEngaged, scope: r.scope })
+  const base = { engaged: true, alreadyEngaged: out.alreadyEngaged, scope: r.scope }
+  if (!r.stopRunning) return c.json(base)
+  // The switch is already on. A failure here must not read as "not engaged", so it is reported beside it.
+  try {
+    const { stopRunningAutomation } = await import('../dispatch/stop-running')
+    return c.json({ ...base, running: await stopRunningAutomation({ scope: r.scope, userId, sessionId: r.sessionId }) })
+  } catch (err: any) {
+    console.error(`[automation-api] stop_running failed: ${err?.message ?? err}`)
+    return c.json({ ...base, running: null })
+  }
 })
 
 automationApi.post('/kill-switch/release', async (c) => {

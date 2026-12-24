@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { AutomationSwitchView, switchRows } from '../src/components/AutomationSwitchCard'
-import { switchErrorMessage, type SwitchState } from '../src/hooks/useAutomationSwitch'
+import { runningResult, switchErrorMessage, type SwitchState } from '../src/hooks/useAutomationSwitch'
 import { HubFetchError } from '../src/lib/api'
 
 const RUNNING: SwitchState = { env: false, global: null, user: null, sessions: [] }
@@ -77,4 +77,12 @@ test('the hook never polls and listens for the hub event', () => {
   expect(src).not.toMatch(/setInterval|setTimeout/)
   expect(src).toContain("'automation_switch_changed'")
   expect(src).toMatch(/\[load, connectionId\]/)
+})
+
+test('the result of stopping running turns never overstates it', () => {
+  expect(runningResult({ stopped: 1, failed: 0 })).toEqual({ ok: true, text: 'Stopped 1 running automated turn.' })
+  expect(runningResult({ stopped: 0, failed: 0 })).toEqual({ ok: true, text: 'No automated turn was running.' })
+  expect(runningResult({ stopped: 1, failed: 2 })).toMatchObject({ ok: false })
+  expect(runningResult(null)).toMatchObject({ ok: false })
+  expect(runningResult(undefined)).toMatchObject({ ok: false })
 })

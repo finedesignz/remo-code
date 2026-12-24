@@ -1803,7 +1803,7 @@
     },
     "/api/automation/kill-switch/engage": {
       "post": {
-        "summary": "Engage the kill switch (writes a row only; never stops a running session)",
+        "summary": "Engage the kill switch; with stop_running, also interrupt running automated turns",
         "tags": [
           "automation"
         ],
@@ -1834,6 +1834,10 @@
                   "reason": {
                     "type": "string",
                     "maxLength": 500
+                  },
+                  "stop_running": {
+                    "type": "boolean",
+                    "description": "Also interrupt automated turns already running in the scope (default false). Covers turns this hub sent since it last started; never a turn a person sent."
                   }
                 },
                 "required": [
@@ -1862,6 +1866,23 @@
                     },
                     "scope": {
                       "type": "string"
+                    },
+                    "running": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "stopped": {
+                          "type": "number"
+                        },
+                        "failed": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "stopped",
+                        "failed"
+                      ],
+                      "description": "Only with stop_running. null = the switch is engaged but running turns could not be stopped"
                     }
                   },
                   "required": [

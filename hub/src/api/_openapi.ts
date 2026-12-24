@@ -470,13 +470,32 @@ openapi.openapi(dismissLocalRoute, async (c) => {
   register({
     method: "post",
     path: "/api/automation/kill-switch/engage",
-    summary: "Engage the kill switch (writes a row only; never stops a running session)",
+    summary: "Engage the kill switch; with stop_running, also interrupt running automated turns",
     ...base,
-    request: { body: json(ScopeBody) },
+    request: {
+      body: json(
+        ScopeBody.extend({
+          stop_running: z.boolean().optional().openapi({
+            description:
+              "Also interrupt automated turns already running in the scope (default false). Covers turns this hub " +
+              "sent since it last started; never a turn a person sent.",
+          }),
+        }),
+      ),
+    },
     responses: {
       200: {
         description: "Engaged (idempotent)",
-        ...json(z.object({ engaged: z.literal(true), alreadyEngaged: z.boolean(), scope: z.string() })),
+        ...json(
+          z.object({
+            engaged: z.literal(true),
+            alreadyEngaged: z.boolean(),
+            scope: z.string(),
+            running: z.object({ stopped: z.number(), failed: z.number() }).nullable().optional().openapi({
+              description: "Only with stop_running. null = the switch is engaged but running turns could not be stopped",
+            }),
+          }),
+        ),
       },
       400: { description: "Invalid body", ...json(Err) },
       401: { description: "Missing or invalid JWT", ...json(Err) },

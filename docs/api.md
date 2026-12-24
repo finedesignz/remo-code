@@ -1534,7 +1534,7 @@ To perform this operation, you must be authenticated by means of one of the foll
 bearerAuth
 </aside>
 
-## Engage the kill switch (writes a row only; never stops a running session)
+## Engage the kill switch; with stop_running, also interrupt running automated turns
 
 > Code samples
 
@@ -1551,7 +1551,8 @@ curl -X POST https://app.remo-code.com/api/automation/kill-switch/engage \
 const inputBody = '{
   "scope": "global",
   "session_id": "string",
-  "reason": "string"
+  "reason": "string",
+  "stop_running": true
 }';
 const headers = {
   'Content-Type':'application/json',
@@ -1581,11 +1582,12 @@ fetch('https://app.remo-code.com/api/automation/kill-switch/engage',
 {
   "scope": "global",
   "session_id": "string",
-  "reason": "string"
+  "reason": "string",
+  "stop_running": true
 }
 ```
 
-<h3 id="engage-the-kill-switch-(writes-a-row-only;-never-stops-a-running-session)-parameters">Parameters</h3>
+<h3 id="engage-the-kill-switch;-with-stop_running,-also-interrupt-running-automated-turns-parameters">Parameters</h3>
 
 |Name|In|Type|Required|Description|
 |---|---|---|---|---|
@@ -1593,6 +1595,7 @@ fetch('https://app.remo-code.com/api/automation/kill-switch/engage',
 |» scope|body|string|true|global requires the admin role; user is always the caller; session must be owned by the caller|
 |» session_id|body|string|false|Required for session scope|
 |» reason|body|string|false|none|
+|» stop_running|body|boolean|false|Also interrupt automated turns already running in the scope (default false). Covers turns this hub sent since it last started; never a turn a person sent.|
 
 #### Enumerated Values
 
@@ -1610,11 +1613,15 @@ fetch('https://app.remo-code.com/api/automation/kill-switch/engage',
 {
   "engaged": true,
   "alreadyEngaged": true,
-  "scope": "string"
+  "scope": "string",
+  "running": {
+    "stopped": 0,
+    "failed": 0
+  }
 }
 ```
 
-<h3 id="engage-the-kill-switch-(writes-a-row-only;-never-stops-a-running-session)-responses">Responses</h3>
+<h3 id="engage-the-kill-switch;-with-stop_running,-also-interrupt-running-automated-turns-responses">Responses</h3>
 
 |Status|Meaning|Description|Schema|
 |---|---|---|---|
@@ -1624,7 +1631,7 @@ fetch('https://app.remo-code.com/api/automation/kill-switch/engage',
 |403|[Forbidden](https://tools.ietf.org/html/rfc7231#section-6.5.3)|Global scope requires the admin role|Inline|
 |404|[Not Found](https://tools.ietf.org/html/rfc7231#section-6.5.4)|Session not found or not owned by the caller|Inline|
 
-<h3 id="engage-the-kill-switch-(writes-a-row-only;-never-stops-a-running-session)-responseschema">Response Schema</h3>
+<h3 id="engage-the-kill-switch;-with-stop_running,-also-interrupt-running-automated-turns-responseschema">Response Schema</h3>
 
 Status Code **200**
 
@@ -1633,6 +1640,9 @@ Status Code **200**
 |» engaged|boolean|true|none|none|
 |» alreadyEngaged|boolean|true|none|none|
 |» scope|string|true|none|none|
+|» running|object¦null|false|none|Only with stop_running. null = the switch is engaged but running turns could not be stopped|
+|»» stopped|number|true|none|none|
+|»» failed|number|true|none|none|
 
 #### Enumerated Values
 

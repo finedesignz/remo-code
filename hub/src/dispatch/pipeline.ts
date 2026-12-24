@@ -217,6 +217,12 @@ interface ActiveHook {
   req: DispatchRequest
   deps: PipelineDeps
   startedAt: number
+  /** Sent through a kill-switch-gated list, so automation owns this turn (never a person's). */
+  machine: boolean
+  /** True once `deps.send` resolved. Before that there is no turn on the session to interrupt. */
+  sent: boolean
+  /** Set by cancelMachineTurns while `sent` is false; dispatch() runs it right after the send. */
+  cancelAfterSend?: () => Promise<void>
 }
 const activeBySession = new Map<string, ActiveHook>()
 
@@ -471,7 +477,7 @@ export async function dispatch(req: DispatchRequest, deps: PipelineDeps): Promis
   //    the hook, the run row and the slot when this exact hook object is still the session's
   //    active one; otherwise they already belong to the releaser or a successor. The
   //    reservation release stays token-scoped (it is keyed by this request's own token).
-  const hook: ActiveHook = { token: openedId, req, deps, startedAt: Date.now() }
+  const hook: ActiveHook = { token: openedId, req, deps, startedAt: Date.now(), machine, sent: false }
   activeBySession.set(req.sessionId, hook)
   const ownsHook = () => activeBySession.get(req.sessionId) === hook
   try {
@@ -496,6 +502,7 @@ export async function dispatch(req: DispatchRequest, deps: PipelineDeps): Promis
       }
     }
     await deps.send(req)
+    hook.sent = true
   } catch (err: any) {
     const owner = ownsHook()
     if (owner) activeBySession.delete(req.sessionId)
@@ -512,6 +519,7 @@ export async function dispatch(req: DispatchRequest, deps: PipelineDeps): Promis
     return { kind: 'failed', reason: msg }
   }
 
+  if (hook.cancelAfterSend) await hook.cancelAfterSend()
   return { kind: 'dispatched', runId: openedId }
 }
 
@@ -626,6 +634,46 @@ export async function releaseClosedRunByToken(
     }
   }
   return false
+}
+
+/**
+ * Interrupt every automated turn in flight that `matches`: tell the session to cancel, record the run as
+ * failed with `reason`, and free its slot. The caller engages the kill switch FIRST, so an automated waiter
+ * promoted here is refused by its own gates while a person's waiter still goes through.
+ *
+ * A turn whose send is still in progress is cancelled the moment the send resolves: a cancel that overtook
+ * its prompt would do nothing and leave the turn running with no hook. A turn that cannot be told to stop
+ * keeps its slot, because it may still be running.
+ */
+export async function cancelMachineTurns(
+  matches: (turn: { userId: string; sessionId: string }) => boolean,
+  sendCancel: (sessionId: string) => void,
+  reason: string,
+): Promise<{ stopped: number; failed: number }> {
+  let stopped = 0
+  let failed = 0
+  const cancelOne = async (sessionId: string, hook: ActiveHook): Promise<boolean> => {
+    if (activeBySession.get(sessionId) !== hook) return false // finished meanwhile
+    try {
+      sendCancel(sessionId)
+    } catch (err: any) {
+      console.warn(`[dispatch] cancel failed session=${sessionId} token=${hook.token}: ${err?.message ?? err}`)
+      failed++
+      return false
+    }
+    await releaseClosedRun(sessionId, reason, { token: hook.token })
+    return true
+  }
+  for (const [sessionId, hook] of [...activeBySession]) {
+    if (!hook.machine || !matches({ userId: hook.req.userId, sessionId })) continue
+    if (!hook.sent) {
+      hook.cancelAfterSend = async () => void (await cancelOne(sessionId, hook))
+      stopped++
+    } else if (await cancelOne(sessionId, hook)) {
+      stopped++
+    }
+  }
+  return { stopped, failed }
 }
 
 let hookReaperTimer: ReturnType<typeof setInterval> | null = null

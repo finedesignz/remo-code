@@ -37,7 +37,7 @@ export type ParsedCommand =
   | { kind: "doctor" }
   | { kind: "status" }
   | { kind: "stop" }
-  | { kind: "halt" }
+  | { kind: "halt"; now: boolean }
   | { kind: "queue" }
   | { kind: "unknown"; raw: string }
   | { kind: "none" };
@@ -46,10 +46,11 @@ export type ParsedCommand =
 const CMD_RE = /^\s*\/([a-zA-Z][a-zA-Z0-9_]*)(?:@\w+)?(?:\s+([\s\S]*))?$/;
 // The emergency stop is matched loosely ("/halt!", "/halt."): a near miss must never reach a session as a prompt.
 const HALT_RE = /^\s*\/halt\b/i;
+const HALT_NOW_RE = /^\s*\/halt(?:@\w+)?\W+now\b/i;
 
 export function parseCommand(text: string | undefined | null): ParsedCommand {
   if (!text) return { kind: "none" };
-  if (HALT_RE.test(text)) return { kind: "halt" };
+  if (HALT_RE.test(text)) return { kind: "halt", now: HALT_NOW_RE.test(text) };
   const m = CMD_RE.exec(text);
   if (!m) return { kind: "none" };
   const name = m[1]!.toLowerCase();
@@ -101,6 +102,7 @@ export const HELP_TEXT = [
   "/status — link, default session, supervisor, channel, daily cost",
   "/stop — halt the running turn for your default session",
   "/halt — stop new automation for your account (resume in web Settings > Usage)",
+  "/halt now — also stop automated turns that are running",
   "/queue — read-only CORCH backlog summary (pause, priority and cancel are web-only)",
   "/doctor — diagnose and auto-fix supervisor/session offline issues",
   "/help — this message",

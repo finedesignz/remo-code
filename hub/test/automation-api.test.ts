@@ -72,6 +72,14 @@ mock.module('../src/ws/registry', () => ({
     calls.push({ fn: 'broadcast', args: { to: '*', message } })
   },
 }))
+let stopThrows = false
+mock.module('../src/dispatch/stop-running', () => ({
+  stopRunningAutomation: async (a: any) => {
+    if (stopThrows) throw new Error('stop boom')
+    calls.push({ fn: 'stop-running', args: a })
+    return { stopped: 3, failed: 0 }
+  },
+}))
 let stateOverride: any = null
 const flush = () => new Promise((r) => setTimeout(r, 0))
 
@@ -372,5 +380,32 @@ describe('D-07 static pin', () => {
     const src = readFileSync(join(import.meta.dir, '..', 'src', 'api', 'automation.ts'), 'utf8')
     expect(src).toContain('resumeOrphansForSupervisor')
     expect(src).not.toContain('resumeOrphanSessionsForUser')
+  })
+})
+
+describe('engage with stop_running', () => {
+  const engage = async (role: string, body: object) => (await post(appAs('u1', role), '/kill-switch/engage', body)).json() as any
+
+  test('is off unless asked for', async () => {
+    const body = await engage('user', { scope: 'user' })
+    expect('running' in body).toBe(false)
+    expect(last('stop-running')).toBeUndefined()
+  })
+  test('runs after the switch is engaged, in the same scope, for the caller', async () => {
+    expect((await engage('user', { scope: 'user', stop_running: true })).running).toEqual({ stopped: 3, failed: 0 })
+    const order = calls.map((c) => c.fn).filter((f) => f === 'engage' || f === 'stop-running')
+    expect(order).toEqual(['engage', 'stop-running'])
+    expect(last('stop-running')!.args).toEqual({ scope: 'user', userId: 'u1', sessionId: null })
+  })
+  test("cannot reach further than the caller's own permissions", async () => {
+    expect((await engage('user', { scope: 'global', stop_running: true })).error).toBe('forbidden')
+    expect((await engage('user', { scope: 'session', session_id: 'not-mine', stop_running: true })).error).toBe('not_found')
+    expect(last('stop-running')).toBeUndefined()
+  })
+  test('a failure still says the switch is engaged', async () => {
+    stopThrows = true
+    const body = await engage('user', { scope: 'user', stop_running: true })
+    stopThrows = false
+    expect(body).toMatchObject({ engaged: true, running: null })
   })
 })

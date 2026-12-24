@@ -1133,7 +1133,7 @@ telegramWebhookRoutes.post("/webhook/:secret", async (c) => {
           return c.json({ ok: true, outcome: r.outcome });
         }
         case "halt": {
-          const r = await handleHalt({ user });
+          const r = await handleHalt({ user, now: cmd.now });
           await safeSend(chatId, r.reply);
           return c.json({ ok: true, outcome: r.outcome });
         }
