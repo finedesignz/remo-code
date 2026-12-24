@@ -74,6 +74,8 @@ interface SupervisorEntry {
   accountSlot?: string | null
   /** CORCH-02: hello max_concurrent (default 1). */
   maxConcurrent?: number
+  /** Capabilities advertised in the hello (empty for supervisors that send none). */
+  capabilities?: string[]
   pendingReqs: Map<string, { resolve: (v: any) => void; reject: (e: any) => void; timer: ReturnType<typeof setTimeout> }>
 }
 
@@ -216,6 +218,7 @@ export function registerSupervisor(args: {
   hostname?: string
   accountSlot?: string | null
   maxConcurrent?: number
+  capabilities?: string[]
 }): SupervisorEntry {
   // Replace any existing
   const existing = supervisorsByApiKey.get(args.apiKeyId)
@@ -247,6 +250,7 @@ export function registerSupervisor(args: {
     statusServer: null,
     accountSlot: args.accountSlot ?? null,
     maxConcurrent: args.maxConcurrent ?? 1,
+    capabilities: args.capabilities ?? [],
     pendingReqs: new Map(),
   }
   const isReplace = supervisors.has(args.supervisorId)
@@ -254,6 +258,11 @@ export function registerSupervisor(args: {
   supervisorsByApiKey.set(args.apiKeyId, args.supervisorId)
   if (!isReplace) wsConnections.inc({ role: 'supervisor' })
   return entry
+}
+
+/** MSESS: can this supervisor start and address an additional session by its handle? */
+export function supportsSessionHandle(supervisorId: string): boolean {
+  return supervisors.get(supervisorId)?.capabilities?.includes('session_handle') ?? false
 }
 
 export function unregisterSupervisor(supervisorId: string, ws?: ServerWebSocket<any>) {
