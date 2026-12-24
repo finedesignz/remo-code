@@ -1,6 +1,7 @@
 import type { CodeSession } from '../hooks/useSessions'
 import { githubOwnerRepo } from '../hooks/useSessions'
 import { sessionLabel, shortId } from './SessionDropdown'
+import { hasOwnName } from '../lib/session-list'
 
 export function timeAgo(dateStr: string | null): string {
   if (!dateStr) return 'never'
@@ -24,6 +25,9 @@ export function SessionTooltip({ session, messageCount, lastMessage }: Props) {
   const ownerRepo = githubOwnerRepo(session)
   return (
     <div className="p-2.5 max-w-[260px]">
+      {ownerRepo && hasOwnName(session) && (
+        <div className="font-medium text-[var(--text-primary)] text-sm leading-tight truncate mb-1">{session.name}</div>
+      )}
       <div className="font-medium text-[var(--text-primary)] text-sm leading-tight flex items-center gap-1.5">
         {ownerRepo ? (
           <>

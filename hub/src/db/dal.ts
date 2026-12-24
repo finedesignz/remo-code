@@ -31,7 +31,7 @@ export async function listSessions(userId: string) {
     SELECT id, name, project_dir, status, token_hash, last_activity, created_at, agent_info,
            cli_kind, is_rootless, hostname, is_orchestrator,
            repo_key, github_owner, github_repo, auto_nudge,
-           dangerously_skip_permissions, cloud_session_id
+           dangerously_skip_permissions, cloud_session_id, session_handle, name_is_custom
     FROM sessions WHERE user_id = ${userId} AND deleted_at IS NULL
     ORDER BY last_activity DESC NULLS LAST
   `;
@@ -223,6 +223,20 @@ export async function setSessionAutoNudge(
     UPDATE sessions SET auto_nudge = ${autoNudge}
     WHERE id = ${sessionId} AND user_id = ${userId} AND deleted_at IS NULL
     RETURNING auto_nudge
+  `;
+  return rows[0];
+}
+
+// MSESS-09 — rename a session. User-scoped; undefined when no owned session matched.
+export async function renameSession(
+  sessionId: string,
+  userId: string,
+  name: string,
+): Promise<{ name: string } | undefined> {
+  const rows = await sql<{ name: string }[]>`
+    UPDATE sessions SET name = ${name}, name_is_custom = true
+    WHERE id = ${sessionId} AND user_id = ${userId} AND deleted_at IS NULL
+    RETURNING name
   `;
   return rows[0];
 }

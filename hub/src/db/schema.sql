@@ -1475,6 +1475,11 @@ CREATE INDEX IF NOT EXISTS idx_token_usage_daily_user_day ON token_usage_daily(u
 --   unconditionally (NULL means inherit the per-user default, not "always on").
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS auto_nudge BOOLEAN;
 
+-- MSESS-09: TRUE once the user renamed the session. Until then `name` of a primary
+--   session is only the folder name it was created with, and the web shows its
+--   owner/repo instead. Additional sessions (session_handle set) always show `name`.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS name_is_custom BOOLEAN NOT NULL DEFAULT false;
+
 -- sessions.dangerously_skip_permissions: per-session toggle to bypass the CLI's
 --   tool-permission prompts (--dangerously-skip-permissions). NULL or FALSE means
 --   OFF; only TRUE requests skip. NEW sessions now DEFAULT ON (SET DEFAULT TRUE

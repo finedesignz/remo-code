@@ -3,14 +3,16 @@ import { createPortal } from 'react-dom'
 import type { AuthUser } from '../lib/auth.ts'
 import type { CodeSession } from '../hooks/useSessions'
 import { githubOwnerRepo } from '../hooks/useSessions'
-import { sessionLabel, shortId } from './SessionDropdown'
-import { repoSessionList, sessionRepoIdent } from '../lib/session-list'
+import { shortId } from './SessionDropdown'
+import { hasOwnName, nestByRepo, repoSessionList, sessionRepoIdent, sessionTitle, siblingLabel } from '../lib/session-list'
 import { useRepoGroups } from '../hooks/useRepoGroups'
 import { partitionIntoGroups } from '../lib/group-partition'
 import { GroupSection } from './groups/GroupSection'
 import { SessionActionButton } from './SessionActionButton'
 import { SessionAvatar } from './SessionAvatar'
 import { UnreadBadge } from './UnreadBadge'
+import { RenameButton } from './RenameButton'
+import { SessionNameInput } from './SessionNameInput'
 import { SessionTooltip } from './SessionTooltip'
 import { CloneHereModal } from './CloneHereModal'
 import { Toggle } from './ui/Toggle'
@@ -49,6 +51,7 @@ interface Props {
   onSetAutoNudge?: (id: string, value: boolean | null) => Promise<{ ok: boolean; error?: string }>
   /** Per-session "bypass permissions" override (default OFF). */
   onSetSkipPermissions?: (id: string, enabled: boolean) => Promise<{ ok: boolean; error?: string }>
+  onRenameSession?: (id: string, name: string) => Promise<{ ok: boolean; error?: string }>
 }
 
 export function Sidebar({
@@ -67,12 +70,20 @@ export function Sidebar({
   globalNudgeDefault = true,
   onSetAutoNudge,
   onSetSkipPermissions,
+  onRenameSession,
 }: Props) {
   const [cloneModal, setCloneModal] = useState<{ sessionId: string; repoLabel: string } | null>(null)
-  const [toast, setToast] = useState<string | null>(null)
-  const showToast = (msg: string) => {
-    setToast(msg)
+  const [toast, setToast] = useState<{ msg: string; failed: boolean } | null>(null)
+  const showToast = (msg: string, failed = false) => {
+    setToast({ msg, failed })
     window.setTimeout(() => setToast(null), 3500)
+  }
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const startRename = (id: string) => {
+    if (!onRenameSession) return
+    setHoverInfo(null)
+    setMoreInfo(null)
+    setRenamingId(id)
   }
   const [confirmingId, setConfirmingId] = useState<string | null>(null)
   const [hoverInfo, setHoverInfo] = useState<{ id: string; top: number; left: number } | null>(null)
@@ -96,6 +107,9 @@ export function Sidebar({
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
       onSelectSession(id)
+    } else if (e.key === 'F2') {
+      e.preventDefault()
+      startRename(id)
     }
   }
   // Close the "more" popover on Escape or any outside pointer-down.
@@ -161,7 +175,7 @@ export function Sidebar({
             dot overlay mirrors the expanded rows (amber=thinking, green=idle). */}
         <div className="flex flex-col items-center gap-1.5 mt-1 overflow-y-auto w-full">
           {connectedList.map((s) => {
-            const label = githubOwnerRepo(s) ?? sessionLabel(s)
+            const label = sessionTitle(s)
             return (
               <button
                 key={s.id}
@@ -323,13 +337,13 @@ export function Sidebar({
         {/* Session list — only connected sessions */}
         <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
           {(() => {
-          const renderSessionRow = (s: CodeSession) => {
+          const renderSessionRow = (s: CodeSession, nested = false) => {
             const ownerRepo = githubOwnerRepo(s)
-            const primaryLabel = ownerRepo ?? sessionLabel(s)
+            const primaryLabel = nested ? siblingLabel(s) : sessionTitle(s)
             const branch = branchFor(s)
             // Full folder path lives in the row tooltip only (never as body text).
             const rowTitle = s.project_dir
-              ? `${primaryLabel}${branch ? ` · ${branch}` : ''}\n${s.project_dir}`
+              ? `${primaryLabel}${branch ? ` · ${branch}` : ''}${ownerRepo && hasOwnName(s) ? `\n${ownerRepo}` : ''}\n${s.project_dir}`
               : primaryLabel
             return (
             <div key={s.id} className="group relative">
@@ -337,6 +351,7 @@ export function Sidebar({
                 role="button"
                 tabIndex={0}
                 onClick={() => onSelectSession(s.id)}
+                onDoubleClick={() => startRename(s.id)}
                 onKeyDown={(e) => handleRowKeyDown(e, s.id)}
                 onMouseEnter={(e) => handleRowEnter(s.id, e.currentTarget)}
                 onMouseLeave={() => handleRowLeave(s.id)}
@@ -355,7 +370,7 @@ export function Sidebar({
                     s.status === 'thinking' ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400'
                   }`} />
                   {/* Phase 08 — GitHub mark for keyed sessions, folder icon for legacy/local-only */}
-                  {ownerRepo ? (
+                  {nested ? null : ownerRepo ? (
                     <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" className="text-[var(--text-muted)] shrink-0" aria-label="GitHub-keyed session">
                       <path d="M8 .25a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8.25 8 8 0 0 0 8 .25z" />
                     </svg>
@@ -364,15 +379,26 @@ export function Sidebar({
                       <path d="M1.5 4a1 1 0 0 1 1-1h3l1.5 1.5H13.5a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z" />
                     </svg>
                   )}
-                  <span className="truncate flex-1 min-w-0">
-                    <span className="font-medium">{primaryLabel}</span>
-                    {branch && (
-                      <>
-                        <span className="opacity-60"> · </span>
-                        <span className="text-[var(--text-secondary)]">{branch}</span>
-                      </>
-                    )}
-                  </span>
+                  {renamingId === s.id && onRenameSession ? (
+                    <SessionNameInput
+                      name={primaryLabel}
+                      className="flex-1"
+                      onDone={() => setRenamingId(null)}
+                      onSave={(name) => {
+                        void onRenameSession(s.id, name).then((r) => { if (!r.ok) showToast('Rename failed. Try again.', true) })
+                      }}
+                    />
+                  ) : (
+                    <span className="truncate flex-1 min-w-0">
+                      <span className="font-medium">{primaryLabel}</span>
+                      {branch && (
+                        <>
+                          <span className="opacity-60"> · </span>
+                          <span className="text-[var(--text-secondary)]">{branch}</span>
+                        </>
+                      )}
+                    </span>
+                  )}
                   {s.is_orchestrator && (
                     <span
                       className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 shrink-0 font-semibold"
@@ -412,8 +438,8 @@ export function Sidebar({
                       data-session-more
                       onClick={(e) => { e.stopPropagation(); openMore(s.id, e.currentTarget) }}
                       className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)]/60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                      title={`Session details for ${sessionLabel(s)}`}
-                      aria-label={`Session details for ${sessionLabel(s)}`}
+                      title={`Session details for ${sessionTitle(s)}`}
+                      aria-label={`Session details for ${sessionTitle(s)}`}
                       aria-haspopup="dialog"
                       aria-expanded={moreInfo?.id === s.id}
                     >
@@ -444,7 +470,7 @@ export function Sidebar({
                         <SessionActionButton
                           kind="stop"
                           onClick={() => setConfirmingId(s.id)}
-                          label={`Stop ${sessionLabel(s)} — the agent is working; this closes the subprocess and removes the session`}
+                          label={`Stop ${sessionTitle(s)} — the agent is working; this closes the subprocess and removes the session`}
                         />
                       )
                     ) : (
@@ -452,7 +478,7 @@ export function Sidebar({
                         <SessionActionButton
                           kind="disconnect"
                           onClick={() => { void onDisconnectSession(s.id) }}
-                          label={`Disconnect ${sessionLabel(s)} — frees the slot; reconnect resumes this session with its history`}
+                          label={`Disconnect ${sessionTitle(s)} — frees the slot; reconnect resumes this session with its history`}
                         />
                       )
                     )}
@@ -462,6 +488,20 @@ export function Sidebar({
             </div>
             )
           }
+
+          const renderSessionRows = (list: CodeSession[]) => nestByRepo(list).map((nest) => {
+            if (nest.label === null) return renderSessionRow(nest.sessions[0])
+            return (
+              <div key={nest.key} role="group" aria-label={`Sessions of ${nest.label}`}>
+                <div className="px-3 pt-2 pb-1 text-sm font-medium text-[var(--text-secondary)] truncate" title={nest.label}>
+                  {nest.label}
+                </div>
+                <div className="ml-3 space-y-0.5">
+                  {nest.sessions.map((s) => renderSessionRow(s, true))}
+                </div>
+              </div>
+            )
+          })
 
           if (sessionSections) {
             return (
@@ -479,7 +519,7 @@ export function Sidebar({
                     dense
                   >
                     <div className="space-y-0.5">
-                      {section.items.map((s) => renderSessionRow(s))}
+                      {renderSessionRows(section.items)}
                     </div>
                   </GroupSection>
                 ))}
@@ -494,7 +534,7 @@ export function Sidebar({
 
           return (
             <>
-              {connectedList.map((s) => renderSessionRow(s))}
+              {renderSessionRows(connectedList)}
               {connectedList.length === 0 && (
                 <p className="text-sm text-[var(--text-muted)] text-center py-8">
                   No active sessions. Connect a Claude Code instance to get started.
@@ -506,8 +546,10 @@ export function Sidebar({
         </div>
 
         {toast && (
-          <div className="mx-2 mb-2 rounded-lg bg-emerald-500/10 ring-1 ring-emerald-500/30 px-3 py-1.5 text-[11px] text-emerald-300">
-            {toast}
+          <div role="status" className={`mx-2 mb-2 rounded-lg ring-1 px-3 py-1.5 text-[11px] ${
+            toast.failed ? 'bg-red-500/10 ring-red-500/30 text-red-300' : 'bg-emerald-500/10 ring-emerald-500/30 text-emerald-300'
+          }`}>
+            {toast.msg}
           </div>
         )}
 
@@ -527,7 +569,7 @@ export function Sidebar({
       {moreInfo && (() => {
         const s = connectedList.find(x => x.id === moreInfo.id)
         if (!s) return null
-        const label = githubOwnerRepo(s) ?? sessionLabel(s)
+        const label = sessionTitle(s)
         return createPortal(
           <div
             data-session-more
@@ -537,7 +579,10 @@ export function Sidebar({
             className="bg-[var(--bg-secondary)] ring-1 ring-[var(--border-color)] rounded-lg shadow-xl p-3 space-y-2.5"
           >
             <div className="text-[11px] text-[var(--text-muted)]">
-              <div className="font-medium text-[var(--text-secondary)] truncate" title={label}>{label}</div>
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-medium text-[var(--text-secondary)] truncate" title={label}>{label}</span>
+                {onRenameSession && <RenameButton label={label} onClick={() => startRename(s.id)} />}
+              </div>
               <div className="mt-0.5 flex items-center gap-1.5">
                 <span>Session</span>
                 <span className="font-mono text-[var(--text-primary)]">{shortId(s)}</span>
