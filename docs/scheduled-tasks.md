@@ -89,6 +89,9 @@ to the web UI over WebSocket.
 | GET    | `/api/tasks/activity`                  | User-wide run feed (parked surface — see Activity below)        |
 | GET    | `/api/tasks/templates`                 | Static, read-only GSD template catalog (see GSD templates below) |
 
+`run-now` answers `202 { ok, status, run_ids }`. A run the usage threshold or cost cap skips still
+has a row, and its id is in `run_ids` (pinned by `hub/test/once-tasks.test.ts`).
+
 ### GSD task templates
 
 `hub/src/scheduler/task-templates.ts` is a **static, code-defined catalog** of

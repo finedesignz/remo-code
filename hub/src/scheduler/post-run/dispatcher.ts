@@ -35,6 +35,8 @@ import { reportSelfErrorToAgentautofix, reportTriageFindingToAgentautofix, scrub
 import { INTERNAL_TRIAGE_TASK_NAME, claimTriageFindingForward } from '../../db/dal.ts'
 import { parseTriageOutput, type TriageResult } from '../triage-schema.ts'
 
+type ChainAction = Extract<PostRunAction, { type: 'chain_task' }>
+
 const MAX_CHAIN_DEPTH = 5
 const RUN_URL_PREFIX = process.env.REMO_PUBLIC_URL || 'https://app.remo-code.com'
 
@@ -448,8 +450,8 @@ export async function routeControllerDecision(
   }
 
   // Resolve which chain_task edge points at the selected step kind.
-  const chainEdges = actions.filter((a) => a.type === 'chain_task' && a.config?.task_id)
-  let matched: PostRunAction | null = null
+  const chainEdges = actions.filter((a): a is ChainAction => a.type === 'chain_task' && !!a.config?.task_id)
+  let matched: ChainAction | null = null
   for (const edge of chainEdges) {
     const child = await getTaskById(edge.config.task_id)
     if (child && child.task_type === nextStep) {
@@ -524,8 +526,8 @@ export async function routeQcReviewDecision(
   }
 
   // Resolve the qc_fix chain edge.
-  const chainEdges = actions.filter((a) => a.type === 'chain_task' && a.config?.task_id)
-  let matched: PostRunAction | null = null
+  const chainEdges = actions.filter((a): a is ChainAction => a.type === 'chain_task' && !!a.config?.task_id)
+  let matched: ChainAction | null = null
   for (const edge of chainEdges) {
     const child = await getTaskById(edge.config.task_id)
     if (child && child.task_type === 'qc_fix') {

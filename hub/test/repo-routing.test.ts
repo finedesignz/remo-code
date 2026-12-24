@@ -56,9 +56,9 @@ mock.module('../src/sessions/coolify-app-repo.ts', () => ({
   resolveRepoKeyFromAppUuid: async (uuid: string) => repoKeyForUuid[uuid] ?? null,
 }))
 
-const { resolveRepoKeyedAgentSession } = await import(
-  '../src/sessions/repo-routing.ts?repo-routing'
-)
+const { resolveRepoKeyedAgentSession } = (await import(
+  '../src/sessions/repo-routing.ts?repo-routing' as string
+)) as typeof import('../src/sessions/repo-routing.ts')
 
 afterAll(() => mock.restore())
 

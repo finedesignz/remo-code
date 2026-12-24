@@ -12,6 +12,7 @@
  * All tests use Bun mock.module to keep the module boundary clean. No DB, no network.
  */
 import { describe, test, expect, mock, afterAll } from 'bun:test';
+import type { RoutineRunLogEntry } from '../src/orchestrator/run-log.ts';
 import { renderPrometheus } from '../src/observability/metrics.ts';
 
 // ── Helper: assert a Prometheus exposition line exists ────────────────────────
@@ -129,9 +130,9 @@ describe('orchestratorCycleSkipReason', () => {
 
     const deps = {
       getLatestAssistantReply: async () => null,
-      appendRunLog: async () => {},
+      appendRunLog: async () => ({}) as RoutineRunLogEntry,
       inject: async () => ({ kind: 'dispatched' as const }),
-      fanOut: async () => {},
+      fanOut: async () => ({ delivered: [] }),
       isRunLive: () => true,
     };
 
@@ -148,9 +149,9 @@ describe('orchestratorCycleSkipReason', () => {
     const deps = {
       getLatestAssistantReply: async () =>
         '<<STATE lifecycle=beta>>\n<<GATE reason="needs approval" detail="PR review required">>\n',
-      appendRunLog: async () => {},
+      appendRunLog: async () => ({}) as RoutineRunLogEntry,
       inject: async () => ({ kind: 'dispatched' as const }),
-      fanOut: async () => {},
+      fanOut: async () => ({ delivered: [] }),
       isRunLive: () => false,
     };
 
@@ -172,9 +173,9 @@ describe('orchestratorCycleSkipReason', () => {
 
     const deps = {
       getLatestAssistantReply: async () => null,
-      appendRunLog: async () => {},
+      appendRunLog: async () => ({}) as RoutineRunLogEntry,
       inject: async () => ({ kind: 'dispatched' as const }),
-      fanOut: async () => {},
+      fanOut: async () => ({ delivered: [] }),
       isRunLive: () => false,
     };
 
@@ -211,9 +212,9 @@ describe('orchestratorDispatchOutcome', () => {
 
     const deps = {
       getLatestAssistantReply: async () => null,
-      appendRunLog: async () => {},
+      appendRunLog: async () => ({}) as RoutineRunLogEntry,
       inject: async () => ({ kind, ...extra } as any),
-      fanOut: async () => {},
+      fanOut: async () => ({ delivered: [] }),
       isRunLive: () => false,
     };
 

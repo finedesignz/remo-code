@@ -345,7 +345,7 @@ describe('P0 #1 — SHA pin end to end (TOCTOU)', () => {
 
   test('publishWork passes the QC-verified head_sha (not the branch ref) to work_publish', async () => {
     const qc = await qcWith({ site: { auto_publish: true }, diff: { files: ['sites/clientco/x.html'], head_sha: 'feedface99' } })
-    let seenSha: string | null = null
+    let seenSha = ''
     await publishWork(
       { supervisorId: 's1', userId: 'u1', projectDir: 'C:/repo', branch: 'work/deadbeef', site: SITE({ auto_publish: true }), qc },
       {

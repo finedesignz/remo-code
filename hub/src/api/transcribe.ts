@@ -21,7 +21,7 @@ transcribe.post('/', async (c) => {
     return c.json({ error: 'Invalid multipart body' }, 400)
   }
 
-  const audio = form.get('audio')
+  const audio = form.get('audio') as unknown
   if (!(audio instanceof File) && !(audio instanceof Blob)) {
     return c.json({ error: 'Missing "audio" file field' }, 400)
   }

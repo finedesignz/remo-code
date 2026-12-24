@@ -32,7 +32,7 @@ mock.module('../src/db/dal.ts', () => ({
   recordVerifiedFinding: async () => {},
 }))
 
-const mod = await import('../src/scheduler/post-run/dispatcher.ts?qc-routing')
+const mod = (await import('../src/scheduler/post-run/dispatcher.ts?qc-routing' as string)) as typeof import('../src/scheduler/post-run/dispatcher.ts')
 const { routeQcReviewDecision } = mod as {
   routeQcReviewDecision: (args: any, actions: any[]) => Promise<boolean>
 }

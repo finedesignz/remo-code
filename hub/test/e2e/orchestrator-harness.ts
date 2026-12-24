@@ -294,7 +294,7 @@ export function createScriptedSink(opts: SinkOptions = {}): ScriptedSink {
       captured.push({ input, at: Date.now() });
       return injectOutcome;
     }) as MacroCycleDeps['inject'],
-    fanOut: (async (ev: any): Promise<void> => {
+    fanOut: async (ev) => {
       notifies.push({
         userId: ev.userId,
         sessionId: ev.sessionId,
@@ -304,7 +304,8 @@ export function createScriptedSink(opts: SinkOptions = {}): ScriptedSink {
         channels: ev.channels,
         at: Date.now(),
       });
-    }) as MacroCycleDeps['fanOut'],
+      return { delivered: ev.channels };
+    },
     isRunLive: () => opts.isRunLive ?? false,
   };
 
