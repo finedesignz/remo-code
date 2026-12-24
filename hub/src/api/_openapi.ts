@@ -232,6 +232,10 @@ const dismissLocalRoute = createRoute({
 
 openapi.use("/api/sessions/*", authMiddleware);
 
+function toIsoString(value: unknown): string {
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
 openapi.openapi(pendingPromptsRoute, async (c) => {
   const userId = c.get("userId") as string;
   const pending = await getPendingPrompts(userId);
@@ -241,10 +245,8 @@ openapi.openapi(pendingPromptsRoute, async (c) => {
     hostname: p.hostname,
     project_dir: p.project_dir,
     is_git_repo: p.is_git_repo,
-    first_seen_at:
-      p.first_seen_at instanceof Date ? p.first_seen_at.toISOString() : String(p.first_seen_at),
-    last_seen_at:
-      p.last_seen_at instanceof Date ? p.last_seen_at.toISOString() : String(p.last_seen_at),
+    first_seen_at: toIsoString(p.first_seen_at),
+    last_seen_at: toIsoString(p.last_seen_at),
   }));
   return c.json({ pending: serialized }, 200);
 });
@@ -276,7 +278,7 @@ openapi.openapi(dismissLocalRoute, async (c) => {
   const GroupWithMembers = Group.extend({ members: z.array(GroupMember) });
   const json = (schema: any) => ({ content: { "application/json": { schema } } });
   const reg = openapi.openAPIRegistry;
-  const base = { tags: ["repo-groups"], security: [{ bearerAuth: [] }] } as const;
+  const base = { tags: ["repo-groups"], security: [{ bearerAuth: [] as string[] }] };
 
   reg.registerPath({
     method: "get",
@@ -420,7 +422,7 @@ openapi.openapi(dismissLocalRoute, async (c) => {
   // Loosely typed like the zod-to-openapi registry calls elsewhere in this file: the strict
   // overload rejects the shared `base`/`json` helper shapes (pre-existing typing gap).
   const register = (r: any) => reg.registerPath(r);
-  const base = { tags: ["automation"], security: [{ bearerAuth: [] }] } as const;
+  const base = { tags: ["automation"], security: [{ bearerAuth: [] as string[] }] };
   const Forbidden = z.object({ error: z.literal("forbidden"), reason: z.literal("admin_required") });
   const ReAuth = z.object({ error: z.literal("re_auth_required"), max_age_seconds: z.number().int() });
   const KillRow = z.object({
@@ -631,7 +633,7 @@ openapi.openapi(dismissLocalRoute, async (c) => {
   const Err = z.object({ error: z.string() });
   const json = (schema: any) => ({ content: { "application/json": { schema } } });
   const reg = openapi.openAPIRegistry;
-  const base = { tags: ["orchestrator-tasks"], security: [{ bearerAuth: [] }] } as const;
+  const base = { tags: ["orchestrator-tasks"], security: [{ bearerAuth: [] as string[] }] };
   const Stage = z.enum(["development", "beta", "production-maintenance"]);
   // Milestone TMAC: the macro task_type driving the autonomous routine prompt.
   const MacroType = z.enum(["dev", "maintenance", "security", "brainstorming"]);
@@ -1043,7 +1045,7 @@ openapi.openapi(taskTemplatesRoute, (c) => {
   const Err = z.object({ error: z.string(), detail: z.string().optional() });
   const json = (schema: any) => ({ content: { "application/json": { schema } } });
   const reg = openapi.openAPIRegistry;
-  const base = { tags: ["ext"], security: [{ apiKeyAuth: [] }] } as const;
+  const base = { tags: ["ext"], security: [{ apiKeyAuth: [] as string[] }] };
   const SessionParam = z.object({
     id: z.string().openapi({
       param: { name: "id", in: "path" },
@@ -1700,7 +1702,7 @@ openapi.openapi(taskTemplatesRoute, (c) => {
   const Err = z.object({ error: z.string(), reason: z.string().optional(), detail: z.string().optional() });
   const json = (schema: any) => ({ content: { "application/json": { schema } } });
   const reg = openapi.openAPIRegistry;
-  const base = { tags: ["chat"], security: [{ apiKeyAuth: [] }] } as const;
+  const base = { tags: ["chat"], security: [{ apiKeyAuth: [] as string[] }] };
   const Id = z.object({ id: z.string().openapi({ param: { name: "id", in: "path" } }) });
   const common = {
     401: { description: "Missing/invalid api key", ...json(Err) },

@@ -12,7 +12,7 @@ export interface JwtPayload {
 }
 
 export function signJwt(payload: JwtPayload, expiresInSeconds?: number): string {
-  const expiresIn = expiresInSeconds ? `${expiresInSeconds}s` : "30d";
+  const expiresIn: jwt.SignOptions["expiresIn"] = expiresInSeconds ? `${expiresInSeconds}s` : "30d";
   return jwt.sign(payload, config.jwtSecret, { expiresIn });
 }
 

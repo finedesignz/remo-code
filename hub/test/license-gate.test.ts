@@ -184,7 +184,7 @@ describe("requireActiveLicense — decision matrix", () => {
     const res = await app2.request("/", { method: "GET" });
     (config.titanium as any).licenseCacheTtlSeconds = origTtl;
     expect(res.status).toBe(402);
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(body.reason).toBe("expired");
   });
 
@@ -193,7 +193,7 @@ describe("requireActiveLicense — decision matrix", () => {
     const app = makeApp({ readOnlyOk: true });
     const res = await app.request("/", { method: "GET" });
     expect(res.status).toBe(402);
-    expect((await res.json()).reason).toBe("banned");
+    expect(((await res.json()) as any).reason).toBe("banned");
   });
 
   test("NONE → 402", async () => {
@@ -201,7 +201,7 @@ describe("requireActiveLicense — decision matrix", () => {
     const app = makeApp({ readOnlyOk: true });
     const res = await app.request("/", { method: "POST" });
     expect(res.status).toBe(402);
-    expect((await res.json()).reason).toBe("none");
+    expect(((await res.json()) as any).reason).toBe("none");
   });
 
   test("blocklisted subject → 402 blocked", async () => {
@@ -209,7 +209,7 @@ describe("requireActiveLicense — decision matrix", () => {
     const app = makeApp({ readOnlyOk: true });
     const res = await app.request("/", { method: "GET" });
     expect(res.status).toBe(402);
-    expect((await res.json()).reason).toBe("blocked");
+    expect(((await res.json()) as any).reason).toBe("blocked");
   });
 
   test("missing userId → 401", async () => {
@@ -276,7 +276,7 @@ describe("requireActiveLicense — 402 response shape", () => {
     installDal(freshFields({ license_status: "BANNED" }));
     const app = makeApp();
     const res = await app.request("/", { method: "POST" });
-    const body = await res.json();
+    const body = (await res.json()) as any;
     expect(Object.keys(body).sort()).toEqual(["error", "reason"]);
     expect(body.error).toBe("license_required");
   });

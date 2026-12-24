@@ -85,7 +85,7 @@ describe('scheduled-tasks task_type=orchestrator acceptance', () => {
       body: JSON.stringify({ task_type: 'orchestrator', enabled: false }),
     })
     if (res.status !== 200) {
-      const body = await res.clone().json().catch(() => ({}))
+      const body = (await res.clone().json().catch(() => ({}))) as any
       expect(body.error).not.toBe('invalid_body')
     }
     expect(res.status).toBe(200)
@@ -104,7 +104,7 @@ describe('scheduled-tasks task_type=orchestrator acceptance', () => {
         payload: { prompt: 'hi' },
       }),
     })
-    const body = await res.clone().json().catch(() => ({}))
+    const body = (await res.clone().json().catch(() => ({}))) as any
     expect(body.error).not.toBe('invalid_body')
   })
 })

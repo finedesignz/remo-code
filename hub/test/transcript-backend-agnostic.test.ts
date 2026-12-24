@@ -18,7 +18,7 @@ describe('transcript backend-agnostic seam (R-TG-01)', () => {
   })
 
   it('the normalized union has exactly the 5 members', () => {
-    expect([...TRANSCRIPT_ENTRY_KINDS].sort()).toEqual(
+    expect([...TRANSCRIPT_ENTRY_KINDS].sort() as string[]).toEqual(
       ['assistant_text', 'permission_request', 'tool_use', 'turn_complete', 'user_question'].sort(),
     )
   })

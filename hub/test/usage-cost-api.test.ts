@@ -53,7 +53,7 @@ describe('GET /api/usage/cost', () => {
   test('returns today/7d/total + per-session + per-repo, labeled estimate', async () => {
     const res = await app.request('/api/usage/cost')
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.timezone).toBe('UTC')
     expect(body.cost_is_estimate).toBe(true)
     expect(body.today.cost_usd).toBe(0.5)

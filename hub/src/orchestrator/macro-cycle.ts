@@ -94,7 +94,7 @@ async function realDeps(): Promise<MacroCycleDeps> {
   return {
     getLatestAssistantReply: async (sessionId, userId) => {
       try {
-        const rows = (await dal.listMessages(sessionId, userId)) as Array<{
+        const rows = (await dal.listMessages(sessionId, userId)) as unknown as Array<{
           role: string;
           content: string | null;
         }>;

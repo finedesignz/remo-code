@@ -32,9 +32,9 @@ const origFetch = globalThis.fetch
 // @ts-expect-error override
 globalThis.fetch = (url: string, init?: any) => fetchImpl(url, init)
 
-const { resolveRepoKeyFromAppUuid, extractGitUrl } = await import(
-  '../src/sessions/coolify-app-repo.ts?app-repo'
-)
+const { resolveRepoKeyFromAppUuid, extractGitUrl } = (await import(
+  '../src/sessions/coolify-app-repo.ts?app-repo' as string
+)) as typeof import('../src/sessions/coolify-app-repo.ts')
 
 afterAll(() => {
   globalThis.fetch = origFetch

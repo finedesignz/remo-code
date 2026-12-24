@@ -61,7 +61,7 @@ describe('per-session skip-permissions — default OFF, explicit opt-in', () => 
   test('a session can opt in (enabled: true)', async () => {
     const res = await patchSkip(TEST_SESSION_ID, true)
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.dangerously_skip_permissions).toBe(true)
     expect(state.skip.get(TEST_SESSION_ID)).toBe(true)
   })
@@ -69,7 +69,7 @@ describe('per-session skip-permissions — default OFF, explicit opt-in', () => 
   test('a session can be set back OFF (enabled: false)', async () => {
     const res = await patchSkip(TEST_SESSION_ID, false)
     expect(res.status).toBe(200)
-    expect((await res.json()).dangerously_skip_permissions).toBe(false)
+    expect(((await res.json()) as any).dangerously_skip_permissions).toBe(false)
     expect(state.skip.get(TEST_SESSION_ID)).toBe(false)
   })
 

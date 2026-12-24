@@ -109,7 +109,7 @@ export async function hasActiveCycle(sessionId: string): Promise<boolean> {
  */
 export async function claimCycles(cap = GLOBAL_CONCURRENCY): Promise<RoutineQueueEntry[]> {
   if (cap <= 0) return [];
-  return sql.begin(async (tx: typeof sql) => {
+  return sql.begin(async (tx) => {
     const runningRow = await tx<{ n: string }[]>`
       SELECT count(*)::text AS n FROM routine_queue WHERE status = 'running'
     `;
