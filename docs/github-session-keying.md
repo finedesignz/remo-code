@@ -85,6 +85,7 @@ Everything above describes the **primary** session of a repo or directory: the r
 A row with a non-NULL `session_handle` (a hub-minted UUID) is an **additional** session on the same repo or directory. It is addressed only by its handle.
 
 - `session.start` carries `session_handle`; the bridge echoes it in its `/ws/agent` auth frame and in its `session_inventory` entry. A supervisor that understands this lists `session_handle` in the `capabilities` of `supervisor.hello`.
+- `launchSessionForUser` (Telegram, `/api/ext/sessions/:id/launch`, scheduler, heal) and `ensureSessionOnline` send the target's handle. On a supervisor without that capability they refuse (`session_handle_unsupported` / no target), because it would start the directory's primary instead. `POST /api/sessions/:id/launch` does not send the handle yet; whatever phase adds the web entry point must.
 - `hub/src/db/session-handle-dal.ts::bindAgentSessionByHandle` binds the socket to that exact row. It never creates a row and never falls back to the primary. Refusals are final and close with 4002: `unknown_session_handle` (also another user's handle), `session_disconnected`, `session_handle_dir_mismatch`.
 - Lookups by directory or repo (`findSessionByProjectDir`, `listSessionIdsForRepoKey`, `findAskSession`, task QC's rebind candidates) return the primary only, so automation never lands in an additional session.
 - Disconnecting an additional session does not trigger the 30 second reconnect refusal for the directory's primary.

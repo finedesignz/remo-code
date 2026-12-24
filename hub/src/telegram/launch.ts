@@ -37,6 +37,7 @@ export type LaunchResult =
   | { ok: false; reason: 'no_project_dir' }
   | { ok: false; reason: 'no_online_supervisor' }
   | { ok: false; reason: 'supervisor_ambiguous'; count: number }
+  | { ok: false; reason: 'session_handle_unsupported' }
   | { ok: false; reason: 'at_capacity'; running: number; cap: number }
   | { ok: false; reason: 'send_failed'; error: string }
   | { ok: false; reason: 'internal_error'; error: string }
@@ -48,6 +49,7 @@ interface SessionRow {
   project_dir: string | null
   hostname: string | null
   is_orchestrator: boolean | null
+  session_handle: string | null
 }
 
 /**
@@ -139,7 +141,7 @@ export async function launchSessionForUser(args: {
       if (halt.halted) return { ok: false, reason: `automation_halted:${halt.scope}` }
     }
     const rows = await sql<SessionRow[]>`
-      SELECT id, project_dir, hostname, is_orchestrator
+      SELECT id, project_dir, hostname, is_orchestrator, session_handle
         FROM sessions
        WHERE id = ${args.sessionId}
          AND user_id = ${args.userId}
@@ -204,6 +206,13 @@ export async function launchSessionForUser(args: {
       return { ok: false, reason: 'no_online_supervisor' }
     }
 
+    // A supervisor that predates handles would ignore the field and start the directory's
+    // primary session instead of this one.
+    if (session.session_handle) {
+      const { supportsSessionHandle } = await import('../ws/supervisor-registry.ts')
+      if (!supportsSessionHandle(pick.supervisorId)) return { ok: false, reason: 'session_handle_unsupported' }
+    }
+
     // Concurrency gate — reserve + consume the run row atomically (one tx).
     // Bind the run to the real session id (the SELECT above proved it exists).
     // A null session_id makes the run un-reconcilable: the inventory reconciler
@@ -263,6 +272,7 @@ export async function launchSessionForUser(args: {
         api_key: '__use_local__',
         hub_url: '__same__',
         dangerously_skip_permissions: skipPerms,
+        ...(session.session_handle ? { session_handle: session.session_handle } : {}),
       } as any)
     } catch (err: any) {
       await closeReservedRun('send_failed')
