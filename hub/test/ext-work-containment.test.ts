@@ -30,7 +30,11 @@ const SITE: WorkSite = {
   client_emails: ['Owner@ClientCo.com'],
   auto_publish: false,
   publish_cmd: null,
+  build_cmd: null,
   verify_url: 'https://clientco.example/',
+  preview_verify_url: null,
+  coolify_app_uuid: null,
+  default_branch: 'main',
 }
 
 // ── (a) sender allowlist ─────────────────────────────────────────────────────

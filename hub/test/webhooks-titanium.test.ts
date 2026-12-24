@@ -78,7 +78,7 @@ describe("POST /webhooks/titanium/license-changed", () => {
       body,
     });
     expect(res.status).toBe(503);
-    expect((await res.json()).error).toBe("webhook_disabled");
+    expect(((await res.json()) as any).error).toBe("webhook_disabled");
   });
 
   test("missing signature header → 401", async () => {
@@ -93,7 +93,7 @@ describe("POST /webhooks/titanium/license-changed", () => {
       body: "{}",
     });
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe("missing_signature");
+    expect(((await res.json()) as any).error).toBe("missing_signature");
   });
 
   test("bad signature → 401", async () => {
@@ -110,7 +110,7 @@ describe("POST /webhooks/titanium/license-changed", () => {
       body,
     });
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe("bad_signature");
+    expect(((await res.json()) as any).error).toBe("bad_signature");
   });
 
   test("stale timestamp (>5min) → 401", async () => {
@@ -127,7 +127,7 @@ describe("POST /webhooks/titanium/license-changed", () => {
       body,
     });
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toBe("stale_timestamp");
+    expect(((await res.json()) as any).error).toBe("stale_timestamp");
   });
 
   test("good signature + valid payload → 200 + updateLicenseStatus called", async () => {
@@ -167,7 +167,7 @@ describe("POST /webhooks/titanium/license-changed", () => {
       body,
     });
     expect(res.status).toBe(200);
-    expect((await res.json()).noop).toBe("unknown_subject");
+    expect(((await res.json()) as any).noop).toBe("unknown_subject");
     expect(dalCalls.updateLicenseStatus.length).toBe(0);
   });
 

@@ -74,7 +74,7 @@ mock.module('../src/db/scheduled-tasks-dal.ts', () => ({
   },
 }))
 
-const mod = await import('../src/scheduler/post-run/propose-notify.ts?p3')
+const mod = (await import('../src/scheduler/post-run/propose-notify.ts?p3' as string)) as typeof import('../src/scheduler/post-run/propose-notify.ts')
 const {
   parseRoadmapItems,
   formatProposalMessage,

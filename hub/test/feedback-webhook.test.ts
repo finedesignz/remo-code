@@ -84,7 +84,7 @@ describe('feedback intake — happy path', () => {
   test('valid token + comment + screenshot → 202 and dispatch called with inlined image', async () => {
     const res = await post('fb_validtoken', { comment: 'Button is broken', screenshot: TINY_PNG, page_url: 'https://app.example.com/x', console_errors: 'TypeError: x' })
     expect(res.status).toBe(202)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.ok).toBe(true)
     expect(body.status).toBe('accepted')
     expect(mockState.dispatchCalls.length).toBe(1)

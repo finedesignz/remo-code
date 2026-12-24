@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { parseRevanoteOutput, parseRevanoteBatchOutput, stripRevanoteEnvelope, extractDispatchId, envelopeForBatchItem } from '../src/revanote/result-schema'
+import { type ParseFallback, parseRevanoteOutput, parseRevanoteBatchOutput, stripRevanoteEnvelope, extractDispatchId, envelopeForBatchItem } from '../src/revanote/result-schema'
 
 describe('parseRevanoteOutput', () => {
   test('envelope path returns parsed result', () => {
@@ -38,7 +38,7 @@ describe('parseRevanoteOutput', () => {
   test('invalid JSON in envelope → schema fallback', () => {
     const r = parseRevanoteOutput('<<JSON>>\n{not json}\n<<END>>')
     expect(r.ok).toBe(false)
-    expect(['invalid_json', 'schema_invalid']).toContain(r.reason)
+    expect(['invalid_json', 'schema_invalid']).toContain((r as ParseFallback).reason)
   })
 
   test('empty reply → fallback', () => {

@@ -36,7 +36,7 @@ mock.module('../src/scheduler/post-run/propose-notify.ts', () => ({
   },
 }))
 
-const mod = await import('../src/scheduler/post-run/dispatcher.ts?controller-routing')
+const mod = (await import('../src/scheduler/post-run/dispatcher.ts?controller-routing' as string)) as typeof import('../src/scheduler/post-run/dispatcher.ts')
 const { routeControllerDecision } = mod as {
   routeControllerDecision: (args: any, actions: any[]) => Promise<boolean>
 }

@@ -88,7 +88,7 @@ describe('PATCH /api/users/me/prompts', () => {
       codex_config_toml: 'model = "gpt-5"',
     })
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.auto_nudge_idle_sessions).toBe(true)
     expect(body.stripped_secret_lines).toBe(0)
   })
@@ -98,7 +98,7 @@ describe('PATCH /api/users/me/prompts', () => {
       codex_config_toml: 'model = "gpt-5"\napi_key = "sk-bad"\ntoken = "x"\nsecret = "y"\npassword = "z"\nfoo = "ok"',
     })
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.stripped_secret_lines).toBe(4)
     expect(lastPromptsPatch.codex_config_toml).not.toContain('api_key')
     expect(lastPromptsPatch.codex_config_toml).toContain('foo')
@@ -128,7 +128,7 @@ describe('PATCH /api/users/me/profile', () => {
       timezone: 'America/Los_Angeles',
     })
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.display_name).toBe('Mike')
     expect(body.timezone).toBe('America/Los_Angeles')
   })

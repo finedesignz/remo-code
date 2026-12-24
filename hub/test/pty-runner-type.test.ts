@@ -69,7 +69,7 @@ describe('Phase 16 — runner_type opt-in + Telegram-default guard', () => {
   test('a session can opt in to pty-interactive', async () => {
     const res = await patchRunnerType(TEST_SESSION_ID, 'pty-interactive')
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.runner_type).toBe('pty-interactive')
     expect(state.runnerTypes.get(TEST_SESSION_ID)).toBe('pty-interactive')
   })
@@ -77,7 +77,7 @@ describe('Phase 16 — runner_type opt-in + Telegram-default guard', () => {
   test('a session can be set back to stream-json', async () => {
     const res = await patchRunnerType(TEST_SESSION_ID, 'stream-json')
     expect(res.status).toBe(200)
-    expect((await res.json()).runner_type).toBe('stream-json')
+    expect(((await res.json()) as any).runner_type).toBe('stream-json')
   })
 
   test('an invalid runner_type is rejected (400)', async () => {
@@ -88,7 +88,7 @@ describe('Phase 16 — runner_type opt-in + Telegram-default guard', () => {
   test('a Telegram-default session CANNOT be switched to pty-interactive (409)', async () => {
     const res = await patchRunnerType(TG_DEFAULT_SESSION_ID, 'pty-interactive')
     expect(res.status).toBe(409)
-    expect((await res.json()).error).toBe('telegram_default_pty_forbidden')
+    expect(((await res.json()) as any).error).toBe('telegram_default_pty_forbidden')
     expect(state.runnerTypes.has(TG_DEFAULT_SESSION_ID)).toBe(false)
   })
 

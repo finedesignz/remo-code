@@ -269,7 +269,7 @@ function recordingStore(opts: { openReturnsNull?: boolean; shouldFinalize?: (con
   return s
 }
 
-function deps(over: Partial<PipelineDeps> = {}, storeOpts: { openReturnsNull?: boolean } = {}): { deps: PipelineDeps; sends: DispatchRequest[]; replays: DispatchRequest[]; store: RecordingStore } {
+function deps(over: Partial<PipelineDeps> = {}, storeOpts: Parameters<typeof recordingStore>[0] = {}): { deps: PipelineDeps; sends: DispatchRequest[]; replays: DispatchRequest[]; store: RecordingStore } {
   const sends: DispatchRequest[] = []
   const replays: DispatchRequest[] = []
   const store = recordingStore(storeOpts)
