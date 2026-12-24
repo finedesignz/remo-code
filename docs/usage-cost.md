@@ -731,6 +731,9 @@ cannot be read, because engaging is idempotent. An engage or release that change
 `automation_switch_changed` (`{scope}` only, never who or why) to the caller's browsers, or to every
 browser for the global scope; the card then re-reads the GET. It never polls.
 
+**Telegram control (Milestone GOV).** `/halt` engages the caller's user scope, with no license check, so it
+also works in expired-license grace. Engage only: see [telegram-bridge.md](telegram-bridge.md).
+
 Other emergency paths: the API engage; the env break-glass plus restart (the path for
 an owner in expired-license grace); recovery from a stale login is a fresh login.
 
@@ -770,7 +773,7 @@ The door reserves after the governors with `{counterKey, turnToken}` supplied on
   recorded PTY consumption (and so the effective ceiling) is roughly 2.5x too low.
 - The real-Postgres proof of the SQL is CI-only (`hub/test/e2e/automation-controls-checks.ts`,
   called from an existing DB-gated e2e test body; zero new skips).
-- Deferred to Milestone GOV: a Telegram kill-switch trigger; opt-in cancellation of
+- Deferred to Milestone GOV: opt-in cancellation of
   active runs; counter policy for the Phase 7 and Phase 9 QC keys.
 
 ### Counter key family `taskqc:` (PTYCAP Phase 8)

@@ -605,7 +605,7 @@ Cross-cutting prose + all historical phase rollups: [docs/claude-architecture-no
   `POST /api/automation/lifetime/reset` call) or an env-raised cap. The owner gets a one-shot WARNING page at
   80% of the cap and an exhaustion page, each once per counter key and reset epoch. A resolved panel verdict
   (F-5a): indefinite recurrence without reauthorization is exactly what the ROADMAP SC-1 forbids.
-- **Owner emergency paths.** (0) Web: the Automation card at the top of Settings > Usage (same routes and rules as the API). (1) API engage: `POST /api/automation/kill-switch/engage`
+- **Owner emergency paths.** (0) Web: the Automation card at the top of Settings > Usage (same routes and rules as the API); Telegram: `/halt` (own account, engage only, no license check). (1) API engage: `POST /api/automation/kill-switch/engage`
   (`{scope: global|user|session, session_id?, reason?}`), cookie or JWT, NO step-up, but behind the license
   gate, so it needs an ACTIVE license: an owner in an expired-grace state must use path (2). Global scope needs
   the admin role. Engage writes a row only; it never stops a running session or cancels an in-flight turn.

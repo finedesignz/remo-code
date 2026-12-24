@@ -11,7 +11,7 @@
 import { engageKillSwitch, isAutomationHalted } from '../dispatch/automation-controls.ts'
 import type { TelegramUserRow } from '../db/dal.ts'
 
-const RESUME_HINT = 'To resume, sign in to the Remo Code web app. Telegram can only stop it.'
+const RESUME_HINT = 'To resume: web app, Settings > Usage > Automation. Telegram can only stop it.'
 
 export type HaltOutcome = 'cmd_halt_ok' | 'cmd_halt_already' | 'cmd_halt_failed'
 
@@ -43,8 +43,9 @@ export async function handleHalt(opts: {
   await announce(userId)
   return {
     reply: [
-      '⛔ Automation is stopped for your account. Nothing new will start on its own.',
-      'A turn that is already running keeps going; use /stop for that. Messages you send still work.',
+      '⛔ Automation is stopped for your account. No new automated turns will start.',
+      'Turns already running keep going, including any merge or deploy they lead to. /stop cancels only your default session.',
+      'Messages you send still work.',
       RESUME_HINT,
     ].join('\n'),
     outcome: 'cmd_halt_ok',
