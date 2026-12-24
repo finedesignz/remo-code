@@ -81,13 +81,6 @@ maybe('session handle identity (real Postgres, isolated schema)', () => {
     }
   })
 
-  // The older directory/repo indexes stay in schema.sql until every hub uses the
-  // new predicate, so a second row needs them gone here.
-  const dropOldIndexes = async () => {
-    await sql`DROP INDEX IF EXISTS idx_sessions_user_project_unique`
-    await sql`DROP INDEX IF EXISTS idx_sessions_user_repo_key`
-  }
-
   const mkExtra = async (dir = DIR, repoKey: string | null = null) => {
     const handle = randomUUID()
     const id = (await sql`
@@ -111,13 +104,13 @@ maybe('session handle identity (real Postgres, isolated schema)', () => {
   }
   const liveRows = () => sql`SELECT id, session_handle, token_hash, project_dir FROM sessions WHERE deleted_at IS NULL ORDER BY created_at`
 
-  test('expand step: both index generations exist, and an auth with no handle still converges on one row', async () => {
+  test('one primary per directory and repo; an auth with no handle converges on one row', async () => {
     const names = (await sql`SELECT indexname FROM pg_indexes WHERE schemaname = ${SCHEMA} AND tablename = 'sessions'`).map((r: any) => r.indexname)
     for (const n of [
-      'idx_sessions_user_project_unique', 'idx_sessions_user_repo_key',
       'idx_sessions_user_project_primary', 'idx_sessions_user_repo_key_primary',
       'idx_sessions_user_handle_unique', 'idx_sessions_orchestrator_unique',
     ]) expect(names).toContain(n)
+    for (const n of ['idx_sessions_user_project_unique', 'idx_sessions_user_repo_key']) expect(names).not.toContain(n)
 
     const legacy = await Promise.all(Array.from({ length: 5 }, (_, i) => dal.findOrCreateAgentSession(userId, '/plain', `t${i}`)))
     expect(new Set(legacy.map((r) => r.id)).size).toBe(1)
@@ -125,17 +118,44 @@ maybe('session handle identity (real Postgres, isolated schema)', () => {
     expect(new Set(keyed.map((r) => r.id)).size).toBe(1)
   })
 
-  test('a hub from before handles can still run its upsert against the new schema', async () => {
-    const run = () => sql`
-      INSERT INTO sessions (user_id, name, project_dir, token_hash) VALUES (${userId}, 'n', '/old', 't')
-      ON CONFLICT (user_id, project_dir) WHERE deleted_at IS NULL AND is_rootless = false
-      DO UPDATE SET last_activity = now() RETURNING id`
-    expect((await run())[0].id).toBe((await run())[0].id)
+  test('simultaneous first connects to a new repo never fail on the directory index', async () => {
+    for (let round = 0; round < 60; round++) {
+      const git = { ...GIT, git_origin_github: { owner: 'acme', repo: `race${round}` } }
+      const rows = await Promise.all(Array.from({ length: 5 }, (_, i) => dal.findOrCreateAgentSessionV2(userId, `C:/GitHub/race${round}`, `t${i}`, 'claude', git)))
+      expect(new Set(rows.map((r) => r.id)).size).toBe(1)
+    }
   })
 
-  describe('with the older indexes gone', () => {
-    beforeAll(dropOldIndexes)
+  describe('one repo on two hosts', () => {
+    const scan = (dir: string, host: string) => dal.findOrCreateAgentSessionV2(userId, dir, null, 'claude', GIT, host)
+    const legacyAt = async (dir: string) =>
+      (await sql`INSERT INTO sessions (user_id, name, project_dir, token_hash) VALUES (${userId}, 'legacy', ${dir}, 't') RETURNING id`)[0].id
 
+    test('a scan does not move a session that belongs to another host', async () => {
+      const row = await dal.findOrCreateAgentSessionV2(userId, DIR, 't', 'claude', GIT, 'desk')
+      await sql`UPDATE sessions SET hostname = 'desk' WHERE id = ${row.id}`
+      expect((await scan('/data/work/acme/app', 'slot')).project_dir).toBe(DIR)
+      expect((await scan(DIR, 'desk')).id).toBe(row.id)
+    })
+
+    test('a scan leaves the row where it is when another session holds the directory', async () => {
+      const row = await scan('/data/work/acme/app', 'desk')
+      const legacy = await legacyAt(DIR)
+      const again = await scan(DIR, 'desk')
+      expect([again.id, again.project_dir]).toEqual([row.id, '/data/work/acme/app'])
+      expect((await liveRows()).map((r: any) => r.id).sort()).toEqual([row.id, legacy].sort())
+    })
+
+    test('a connecting runner takes the directory over from the legacy row', async () => {
+      const row = await scan('/data/work/acme/app', 'slot')
+      const legacy = await legacyAt(DIR)
+      const bound = await dal.findOrCreateAgentSessionV2(userId, DIR, 'tok', 'claude', GIT, 'desk')
+      expect([bound.id, bound.project_dir]).toEqual([row.id, DIR])
+      expect((await sql`SELECT superseded_by FROM sessions WHERE id = ${legacy}`)[0].superseded_by).toBe(row.id)
+    })
+  })
+
+  describe('additional sessions', () => {
     test('same-directory rows coexist, while the primary stays unique per directory and per repo', async () => {
       const primary = await dal.findOrCreateAgentSessionV2(userId, DIR, 't', 'claude', GIT)
       const a = await mkExtra(DIR, primary.repo_key)
