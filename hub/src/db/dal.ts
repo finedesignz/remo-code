@@ -587,9 +587,36 @@ export async function findOrCreateAgentSessionV2(
       // the worktree path. A primary (non-worktree) connect always wins and
       // refreshes the column.
       const incomingIsWorktree = !!git.is_worktree
-      const nextProjectDir = incomingIsWorktree
+      let nextProjectDir = incomingIsWorktree
         ? (git.worktree_parent_path ?? row.project_dir ?? projectDir)
         : projectDir
+      // A repo scan (no token) only reports what a host has on disk. It must not
+      // move a session that belongs to another host onto its own path: two hosts
+      // with the same repo would trade the row back and forth on every scan.
+      const scanFromOtherHost = tokenHash === null && !!hostname && !!row.hostname && row.hostname !== hostname
+      if (scanFromOtherHost) nextProjectDir = row.project_dir ?? nextProjectDir
+      if (nextProjectDir !== row.project_dir) {
+        // Another live primary may already hold that directory; moving onto it
+        // would violate idx_sessions_user_project_primary.
+        const [holder] = await tx`
+          SELECT id, repo_key FROM sessions
+          WHERE user_id = ${userId}
+            AND project_dir = ${nextProjectDir}
+            AND id <> ${row.id}
+            AND is_rootless = false
+            AND session_handle IS NULL
+            AND deleted_at IS NULL
+          FOR UPDATE
+        `
+        if (holder && tokenHash !== null && holder.repo_key === null) {
+          // A runner is connecting there: collapse the legacy row, as P2 does.
+          await tx`
+            UPDATE sessions SET superseded_by = ${row.id}, deleted_at = now() WHERE id = ${holder.id}
+          `
+        } else if (holder) {
+          nextProjectDir = row.project_dir
+        }
+      }
       // Plan 08-003 T4: when tokenHash is null (supervisor inventory path)
       // preserve the existing token_hash so a previously-attached runner row
       // keeps its binding. Otherwise overwrite.

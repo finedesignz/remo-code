@@ -126,6 +126,35 @@ maybe('session handle identity (real Postgres, isolated schema)', () => {
     }
   })
 
+  describe('one repo on two hosts', () => {
+    const scan = (dir: string, host: string) => dal.findOrCreateAgentSessionV2(userId, dir, null, 'claude', GIT, host)
+    const legacyAt = async (dir: string) =>
+      (await sql`INSERT INTO sessions (user_id, name, project_dir, token_hash) VALUES (${userId}, 'legacy', ${dir}, 't') RETURNING id`)[0].id
+
+    test('a scan does not move a session that belongs to another host', async () => {
+      const row = await dal.findOrCreateAgentSessionV2(userId, DIR, 't', 'claude', GIT, 'desk')
+      await sql`UPDATE sessions SET hostname = 'desk' WHERE id = ${row.id}`
+      expect((await scan('/data/work/acme/app', 'slot')).project_dir).toBe(DIR)
+      expect((await scan(DIR, 'desk')).id).toBe(row.id)
+    })
+
+    test('a scan leaves the row where it is when another session holds the directory', async () => {
+      const row = await scan('/data/work/acme/app', 'desk')
+      const legacy = await legacyAt(DIR)
+      const again = await scan(DIR, 'desk')
+      expect([again.id, again.project_dir]).toEqual([row.id, '/data/work/acme/app'])
+      expect((await liveRows()).map((r: any) => r.id).sort()).toEqual([row.id, legacy].sort())
+    })
+
+    test('a connecting runner takes the directory over from the legacy row', async () => {
+      const row = await scan('/data/work/acme/app', 'slot')
+      const legacy = await legacyAt(DIR)
+      const bound = await dal.findOrCreateAgentSessionV2(userId, DIR, 'tok', 'claude', GIT, 'desk')
+      expect([bound.id, bound.project_dir]).toEqual([row.id, DIR])
+      expect((await sql`SELECT superseded_by FROM sessions WHERE id = ${legacy}`)[0].superseded_by).toBe(row.id)
+    })
+  })
+
   describe('additional sessions', () => {
     test('same-directory rows coexist, while the primary stays unique per directory and per repo', async () => {
       const primary = await dal.findOrCreateAgentSessionV2(userId, DIR, 't', 'claude', GIT)

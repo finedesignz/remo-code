@@ -94,6 +94,14 @@ A row with a non-NULL `session_handle` (a hub-minted UUID) is an **additional** 
 
 **Concurrent connects.** `findOrCreateAgentSessionV2` takes (`lockSessionIdentity`) a per-user advisory lock for its transaction. Its insert can name only one of the two indexes in `ON CONFLICT`, so without the lock simultaneous first connects to one repo could fail with a unique violation or a deadlock.
 
+## One repo on two hosts
+
+A repo has one primary row per user, so two hosts with the same repo share it.
+
+- A repo scan never moves a row that belongs to another host (`hostname` set and different).
+- If another live primary already holds the target directory, a scan leaves the row's `project_dir` alone.
+- A connecting runner takes the directory over. A holder with no `repo_key` is superseded, as in P2; otherwise the row keeps its path.
+
 ## Pending-local-repos flow
 
 Folders that are not git repos, or are git repos with no GitHub origin, never get a `repo_key`. They are tracked in `pending_local_repos(user_id, hostname, project_dir, is_git_repo, first_seen_at, last_seen_at)` so the web UI can prompt the user.
