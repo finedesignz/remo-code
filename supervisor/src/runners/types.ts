@@ -82,6 +82,8 @@ export interface PtyLike {
   kill(): void
   /** Node runner exposes the host pid; the Rust bridge has none. */
   readonly pid?: number
+  /** The CLI process inside the PTY, once the host has reported it (MSESS-06). */
+  readonly cliPid?: number
 }
 
 export interface CliRunner {

@@ -604,6 +604,7 @@ export class SessionBridge {
           emit: (frame) => this.sendToHub(frame),
           onLog: (lvl, m) => this.cb.onLog(lvl, `pty-usage: ${m}`),
           preExistingNames: preExistingTranscripts,
+          cliPid: () => pty.cliPid,
         })
       } catch (err: any) {
         this.cb.onLog('warn', `agent-bridge: pty usage accounting failed to start: ${err?.message ?? err}`)

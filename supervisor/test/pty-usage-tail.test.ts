@@ -22,6 +22,10 @@ import {
   snapshotPreExistingTranscripts,
   type PtyUsageEventFrame,
 } from '../src/usage/pty-usage-emitter'
+import { readClaudeProcess } from '../src/usage/claude-session-registry'
+
+/** No CLI process registry, so these cases exercise the locate-by-new-file path on any machine. */
+const NO_REGISTRY = join(tmpdir(), 'pty-usage-no-registry')
 
 function wait(ms: number) {
   return new Promise((r) => setTimeout(r, ms))
@@ -256,7 +260,7 @@ describe('PtyUsageEmitter — end-to-end mid-turn accounting (SC-1/SC-2/SC-3)', 
       emitter.start({
         sessionId: 'sess-a',
         projectDir,
-        cliKind: 'claude',
+        cliKind: 'claude', registryDir: NO_REGISTRY,
         emit: (f) => captured.push(f),
         projectsBase: () => claudeProjectsBase(),
       })
@@ -298,7 +302,7 @@ describe('PtyUsageEmitter — end-to-end mid-turn accounting (SC-1/SC-2/SC-3)', 
       const projectDir = process.platform === 'win32' ? 'C:/fake/pty-usage-b' : '/fake/pty-usage-b'
       const file = setupSessionFile(projectDir)
       const captured: PtyUsageEventFrame[] = []
-      emitter.start({ sessionId: 'sess-b', projectDir, cliKind: 'claude', emit: (f) => captured.push(f) })
+      emitter.start({ sessionId: 'sess-b', projectDir, cliKind: 'claude', registryDir: NO_REGISTRY, emit: (f) => captured.push(f) })
       await wait(200)
       writeFileSync(file, JSON.stringify({ type: 'user', message: { content: 'hi' } }) + '\n', { flag: 'a' })
       writeFileSync(file, JSON.stringify({ type: 'assistant', message: {} }) + '\n', { flag: 'a' })
@@ -317,7 +321,7 @@ describe('PtyUsageEmitter — end-to-end mid-turn accounting (SC-1/SC-2/SC-3)', 
       const projectDir = process.platform === 'win32' ? 'C:/fake/pty-usage-c' : '/fake/pty-usage-c'
       const file = setupSessionFile(projectDir)
       const captured: PtyUsageEventFrame[] = []
-      emitter.start({ sessionId: 'sess-c', projectDir, cliKind: 'claude', emit: (f) => captured.push(f) })
+      emitter.start({ sessionId: 'sess-c', projectDir, cliKind: 'claude', registryDir: NO_REGISTRY, emit: (f) => captured.push(f) })
       await wait(200)
       writeFileSync(
         file,
@@ -339,7 +343,7 @@ describe('PtyUsageEmitter — end-to-end mid-turn accounting (SC-1/SC-2/SC-3)', 
       const projectDir = process.platform === 'win32' ? 'C:/fake/pty-usage-d' : '/fake/pty-usage-d'
       const file = setupSessionFile(projectDir)
       const captured: PtyUsageEventFrame[] = []
-      emitter.start({ sessionId: 'sess-d', projectDir, cliKind: 'claude', emit: (f) => captured.push(f) })
+      emitter.start({ sessionId: 'sess-d', projectDir, cliKind: 'claude', registryDir: NO_REGISTRY, emit: (f) => captured.push(f) })
       await wait(200)
       writeFileSync(file, 'this is not { valid json at all\n', { flag: 'a' })
       writeFileSync(
@@ -363,7 +367,7 @@ describe('PtyUsageEmitter — end-to-end mid-turn accounting (SC-1/SC-2/SC-3)', 
       const projectDir = process.platform === 'win32' ? 'C:/fake/pty-usage-e' : '/fake/pty-usage-e'
       const file = setupSessionFile(projectDir)
       const captured: PtyUsageEventFrame[] = []
-      emitter.start({ sessionId: 'sess-e', projectDir, cliKind: 'claude', emit: (f) => captured.push(f) })
+      emitter.start({ sessionId: 'sess-e', projectDir, cliKind: 'claude', registryDir: NO_REGISTRY, emit: (f) => captured.push(f) })
       await wait(200)
       const line = JSON.stringify({ type: 'assistant', uuid: 'u-dup', message: { usage: { input_tokens: 3, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } }) + '\n'
       writeFileSync(file, line, { flag: 'a' })
@@ -384,7 +388,7 @@ describe('PtyUsageEmitter — end-to-end mid-turn accounting (SC-1/SC-2/SC-3)', 
       const projectDir = process.platform === 'win32' ? 'C:/fake/pty-usage-f' : '/fake/pty-usage-f'
       const file = setupSessionFile(projectDir)
       const captured: PtyUsageEventFrame[] = []
-      emitter.start({ sessionId: 'sess-f', projectDir, cliKind: 'claude', emit: (f) => captured.push(f) })
+      emitter.start({ sessionId: 'sess-f', projectDir, cliKind: 'claude', registryDir: NO_REGISTRY, emit: (f) => captured.push(f) })
       await wait(200)
       const line = JSON.stringify({ type: 'assistant', uuid: 'u-trunc', message: { usage: { input_tokens: 9, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } }) + '\n'
       writeFileSync(file, line, { flag: 'a' })
@@ -417,7 +421,7 @@ describe('PtyUsageEmitter — end-to-end mid-turn accounting (SC-1/SC-2/SC-3)', 
       emitter.start({
         sessionId: 'sess-h',
         projectDir,
-        cliKind: 'claude',
+        cliKind: 'claude', registryDir: NO_REGISTRY,
         emit: (f) => captured.push(f),
         projectsBase: () => claudeProjectsBase(),
       })
@@ -467,7 +471,7 @@ describe('PtyUsageEmitter — end-to-end mid-turn accounting (SC-1/SC-2/SC-3)', 
       emitter.start({
         sessionId: 'sess-k',
         projectDir,
-        cliKind: 'claude',
+        cliKind: 'claude', registryDir: NO_REGISTRY,
         emit: (f) => captured.push(f),
         projectsBase: () => claudeProjectsBase(),
       })
@@ -512,7 +516,7 @@ describe('PtyUsageEmitter — end-to-end mid-turn accounting (SC-1/SC-2/SC-3)', 
       const projectDir = process.platform === 'win32' ? 'C:/fake/pty-usage-g' : '/fake/pty-usage-g'
       const file = setupSessionFile(projectDir)
       const captured: PtyUsageEventFrame[] = []
-      emitter.start({ sessionId: 'sess-g', projectDir, cliKind: 'claude', emit: (f) => captured.push(f) })
+      emitter.start({ sessionId: 'sess-g', projectDir, cliKind: 'claude', registryDir: NO_REGISTRY, emit: (f) => captured.push(f) })
       await wait(200)
       emitter.stop()
       emitter.stop() // idempotent — must not throw
@@ -553,7 +557,7 @@ describe('PtyUsageEmitter — end-to-end mid-turn accounting (SC-1/SC-2/SC-3)', 
       emitter.start({
         sessionId: 'sess-cross',
         projectDir,
-        cliKind: 'claude',
+        cliKind: 'claude', registryDir: NO_REGISTRY,
         emit: (f) => captured.push(f),
         preExistingNames: preExisting,
       })
@@ -607,7 +611,7 @@ describe('PtyUsageEmitter — end-to-end mid-turn accounting (SC-1/SC-2/SC-3)', 
       emitter.start({
         sessionId: 'sess-i',
         projectDir,
-        cliKind: 'claude',
+        cliKind: 'claude', registryDir: NO_REGISTRY,
         emit: (f) => captured.push(f),
         preExistingNames: preExisting,
       })
@@ -655,7 +659,7 @@ describe('PtyUsageEmitter — end-to-end mid-turn accounting (SC-1/SC-2/SC-3)', 
       emitter.start({
         sessionId: 'sess-j',
         projectDir,
-        cliKind: 'claude',
+        cliKind: 'claude', registryDir: NO_REGISTRY,
         emit: (f) => captured.push(f),
         onLog: (lvl, m) => logs.push([lvl, m]),
         preExistingNames: preExisting,
@@ -734,7 +738,7 @@ describe('PtyUsageEmitter — message.id dedupe with cumulative usage (G-1, D-15
     const projectDir = process.platform === 'win32' ? `C:/fake/pty-usage-g1-${tag}` : `/fake/pty-usage-g1-${tag}`
     const file = setupSessionFile(projectDir)
     const captured: PtyUsageEventFrame[] = []
-    emitter.start({ sessionId: `sess-g1-${tag}`, projectDir, cliKind: 'claude', emit: (f) => captured.push(f) })
+    emitter.start({ sessionId: `sess-g1-${tag}`, projectDir, cliKind: 'claude', registryDir: NO_REGISTRY, emit: (f) => captured.push(f) })
     await wait(200)
     return { file, captured, done: () => { emitter.stop(); h.restore() } }
   }
@@ -844,6 +848,222 @@ describe('PtyUsageEmitter — message.id dedupe with cumulative usage (G-1, D-15
       expect(t.captured.length).toBe(5002)
     } finally {
       t.done()
+    }
+  })
+})
+
+/**
+ * MSESS-06: several sessions in one directory. Each emitter follows its own CLI process through the CLI's registry
+ * (`sessions/<pid>.json`), so what the hub sums per user is exactly what the transcripts say, once.
+ */
+describe('PtyUsageEmitter: sessions sharing one directory (CAP-05)', () => {
+  const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+  let seq = 0
+
+  /** A project folder, a registry, and helpers that act as the CLI would. */
+  function world() {
+    const projectDir = join(tmpdir(), `pty-usage-siblings-${process.pid}-${++seq}`)
+    const registryDir = mkdtempSync(join(tmpdir(), 'pty-usage-registry-'))
+    const r = resolveSessionDir(projectDir)
+    if (!r.ok) throw new Error(r.error)
+    mkdirSync(r.dir, { recursive: true })
+    const emitters: PtyUsageEmitter[] = []
+    const logs: string[] = []
+    let msg = 0
+    return {
+      projectDir,
+      registryDir,
+      logs,
+      open(sessionId: string, o: { cliPid?: number; now?: () => number } = {}) {
+        const frames: PtyUsageEventFrame[] = []
+        const e = new PtyUsageEmitter()
+        emitters.push(e)
+        e.start({
+          sessionId,
+          projectDir,
+          cliKind: 'claude',
+          registryDir,
+          preExistingNames: snapshotPreExistingTranscripts(projectDir),
+          emit: (f) => frames.push(f),
+          onLog: (_l, m) => logs.push(m),
+          now: o.now,
+          cliPid: () => o.cliPid,
+        })
+        return { stop: () => e.stop(), ids: () => new Set(frames.map((f) => f.session_id)), tokens: () => frames.reduce((n, f) => n + f.input_tokens, 0) }
+      },
+      register(pid: number, sessionId: string, extra: Record<string, unknown> = {}) {
+        writeFileSync(
+          join(registryDir, `${pid}.json`),
+          JSON.stringify({ pid, sessionId, cwd: projectDir, startedAt: Date.now(), kind: 'interactive', entrypoint: 'cli', ...extra }),
+        )
+      },
+      turn(sessionId: string, tokens: number, at = Date.now() + 5) {
+        const record = {
+          type: 'assistant',
+          uuid: `u${++msg}`,
+          timestamp: new Date(at).toISOString(),
+          message: { id: `m${msg}`, usage: { input_tokens: tokens, output_tokens: 0 } },
+        }
+        writeFileSync(join(r.dir, `${sessionId}.jsonl`), JSON.stringify(record) + '\n', { flag: 'a' })
+      },
+      done() {
+        for (const e of emitters) e.stop()
+        rmSync(registryDir, { recursive: true, force: true })
+        rmSync(r.dir, { recursive: true, force: true })
+      },
+    }
+  }
+
+  test.concurrent('two terminals opened together: each turn is counted once, for the session that ran it', async () => {
+    const w = world()
+    try {
+      const a = w.open('a', { cliPid: 101 })
+      const b = w.open('b', { cliPid: 102 })
+      w.register(101, uuid(1))
+      w.register(102, uuid(2))
+      w.turn(uuid(2), 200) // the second one prompts first
+      await wait(1500)
+      expect([a.tokens(), b.tokens()]).toEqual([0, 200])
+      w.turn(uuid(1), 100)
+      await wait(1700)
+      expect([a.tokens(), b.tokens()]).toEqual([100, 200])
+      expect([...a.ids(), ...b.ids()]).toEqual(['a', 'b'])
+    } finally {
+      w.done()
+    }
+  }, 15_000)
+
+  test.concurrent('a first prompt sent long after the terminal opened is still counted', async () => {
+    const w = world()
+    let clock = Date.now()
+    try {
+      const a = w.open('a', { cliPid: 101, now: () => clock })
+      w.register(101, uuid(1))
+      clock += 10 * 60_000
+      await wait(1200)
+      w.turn(uuid(1), 100, clock)
+      await wait(1700)
+      expect(a.tokens()).toBe(100)
+      expect(w.logs.some((m) => m.includes('gave up'))).toBe(false)
+    } finally {
+      w.done()
+    }
+  }, 15_000)
+
+  test.concurrent('/clear moves the count to the new conversation; a resumed one does not recount its history', async () => {
+    const w = world()
+    try {
+      w.turn(uuid(3), 5000, Date.now() - 60_000) // an earlier conversation, already counted
+      const a = w.open('a', { cliPid: 101 })
+      w.register(101, uuid(1))
+      w.turn(uuid(1), 100)
+      await wait(1500)
+      w.register(101, uuid(2), { sessionSince: Date.now() })
+      w.turn(uuid(2), 20)
+      await wait(1700)
+      expect(a.tokens()).toBe(120)
+      w.register(101, uuid(3), { sessionSince: Date.now() })
+      w.turn(uuid(3), 7)
+      await wait(1700)
+      expect(a.tokens()).toBe(127)
+    } finally {
+      w.done()
+    }
+  }, 15_000)
+
+  test.concurrent('two terminals in ONE conversation count it once, and the second takes over when the first closes', async () => {
+    const w = world()
+    try {
+      const a = w.open('a', { cliPid: 101 })
+      w.register(101, uuid(1))
+      await wait(50)
+      const b = w.open('b', { cliPid: 102 })
+      w.register(102, uuid(1))
+      w.turn(uuid(1), 100)
+      await wait(1700)
+      expect(a.tokens() + b.tokens()).toBe(100)
+      const [first, second] = a.tokens() ? [a, b] : [b, a]
+      first.stop()
+      await wait(1100)
+      w.turn(uuid(1), 30)
+      await wait(1700)
+      expect([first.tokens(), second.tokens()]).toEqual([100, 30])
+    } finally {
+      w.done()
+    }
+  }, 15_000)
+
+  test.concurrent('a shim pid (Windows claude.cmd) falls back to the directory, in start order, ignoring headless runs', async () => {
+    const w = world()
+    // The fallback opens 5s after the spawn; a clock that jumps past it stands in for the wait.
+    let skew = 0
+    const now = () => Date.now() + skew
+    try {
+      const a = w.open('a', { cliPid: 901, now })
+      const b = w.open('b', { cliPid: 902, now })
+      w.register(11, uuid(1), { startedAt: Date.now() + 10 })
+      w.register(12, uuid(2), { startedAt: Date.now() + 20 })
+      w.register(13, uuid(4), { startedAt: Date.now() + 5, kind: 'headless', entrypoint: 'sdk-cli' })
+      w.register(14, uuid(5), { cwd: tmpdir() })
+      w.turn(uuid(1), 100)
+      w.turn(uuid(2), 200)
+      w.turn(uuid(4), 9999)
+      await wait(1200)
+      expect(a.tokens() + b.tokens()).toBe(0) // still inside the grace
+      skew = 6000
+      await wait(1700)
+      expect([a.tokens(), b.tokens()]).toEqual([100, 200])
+    } finally {
+      w.done()
+    }
+  }, 15_000)
+
+  test.concurrent('more new processes than sessions: refuses to guess, and says so', async () => {
+    const w = world()
+    let skew = 0
+    try {
+      const a = w.open('a', { cliPid: 901, now: () => Date.now() + skew })
+      w.register(11, uuid(1))
+      w.register(12, uuid(2))
+      w.turn(uuid(1), 100)
+      skew = 6000
+      await wait(1700)
+      expect(a.tokens()).toBe(0)
+      expect(w.logs.some((m) => m.includes('not guessing'))).toBe(true)
+    } finally {
+      w.done()
+    }
+  }, 15_000)
+
+  test.concurrent('a CLI without the registry: two sessions never both count one transcript', async () => {
+    const w = world()
+    try {
+      const a = w.open('a')
+      const b = w.open('b')
+      w.turn(uuid(1), 100)
+      await wait(1700)
+      expect(a.tokens() + b.tokens()).toBe(100)
+      w.turn(uuid(2), 40)
+      await wait(1700)
+      expect([a.tokens(), b.tokens()].sort((x, y) => y - x)).toEqual([100, 40])
+    } finally {
+      w.done()
+    }
+  }, 15_000)
+
+  test('a malformed or hostile registry entry is no entry', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pty-usage-registry-'))
+    const ok = { pid: 1, sessionId: uuid(1), cwd: '/x', startedAt: 5 }
+    try {
+      const write = (v: unknown) => writeFileSync(join(dir, '1.json'), typeof v === 'string' ? v : JSON.stringify(v))
+      write(ok)
+      expect(readClaudeProcess(dir, 1)).toEqual(ok)
+      for (const bad of ['{"pid":1,', 'null', { ...ok, pid: 2 }, { ...ok, sessionId: '../../secret' }, { ...ok, cwd: 3 }, { ...ok, startedAt: 'x' }]) {
+        write(bad)
+        expect(readClaudeProcess(dir, 1)).toBeNull()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 })
