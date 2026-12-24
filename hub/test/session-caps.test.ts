@@ -66,6 +66,19 @@ describe('decideSessionCaps', () => {
     expect(decideSessionCaps({ sessionId: 'z', repoPath: '/repo/z' }, sessions, runs, caps).ok).toBe(true)
   })
 
+  test('a session stored without a repo key is charged to the repo the inventory names', () => {
+    const inventory = new Map([1, 2, 3].map((n) => [`/repo/app-wt${n}`, KEY]))
+    const wt = (n: number, over: Partial<Row> = {}) =>
+      row(`wt${n}`, { project_dir: `/repo/app-wt${n}`, repo_key: null, ...over })
+    const full = { ok: false, scope: 'repo', running: 2, cap: 2 } as const
+    // One connected without an open run, one running.
+    const sessions = [wt(1, { connected: true }), wt(2), wt(3)]
+    const runs = [run('wt2', '/repo/app-wt2')]
+    expect(decideSessionCaps({ sessionId: null, repoPath: '/repo/app-wt3' }, sessions, runs, caps, inventory)).toEqual(full)
+    // The started session's own directory names the repo when the caller gives no path.
+    expect(decideSessionCaps({ sessionId: 'wt3', repoPath: null }, sessions, runs, caps, inventory)).toEqual(full)
+  })
+
   test('a folder with no GitHub remote is capped by its path', () => {
     const local = { repo_key: null, project_dir: 'C:\\Work\\Site' }
     const sessions = [row('a', local), row('b', { ...local, session_handle: 'h' })]

@@ -120,6 +120,14 @@ function repoKeyFromPath(p: string | null, inventory: RepoKeyByPath): string | n
   return canonicalGithubRepoIdent(p) ?? repoKeyFromGitRepository(p)
 }
 
+/**
+ * Repo key of a session. A row created without git info has none stored, so the
+ * inventory decides, or its worktrees would each get the repo's whole cap.
+ */
+function sessionRepoKey(s: SessionRow, inventory: RepoKeyByPath): string | null {
+  return s.repo_key?.toLowerCase() ?? inventory.get(normPath(s.project_dir ?? '')) ?? null
+}
+
 /** One entry per live CLI. Exported for unit tests. */
 export function collectLiveSessions(
   sessions: SessionRow[],
@@ -134,7 +142,7 @@ export function collectLiveSessions(
       e = {
         sessionId: s.id,
         paths: new Set(s.project_dir ? [normPath(s.project_dir)] : []),
-        repoKey: s.repo_key?.toLowerCase() ?? null,
+        repoKey: sessionRepoKey(s, inventory),
       }
       live.set(s.id, e)
     }
@@ -191,7 +199,7 @@ export function decideSessionCaps(
     (e) => e.sessionId === null || e.sessionId !== sessionId,
   )
 
-  const repoKey = (row?.repo_key ?? repoKeyFromPath(target.repoPath, inventory))?.toLowerCase() ?? null
+  const repoKey = (row && sessionRepoKey(row, inventory)) ?? repoKeyFromPath(target.repoPath, inventory)
   if (repoKey || targetPath) {
     const sameRepo = others.filter(
       (e) => (!!repoKey && e.repoKey === repoKey) || (!!targetPath && e.paths.has(targetPath)),
