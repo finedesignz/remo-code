@@ -61,7 +61,7 @@ describe('orchestrator-tasks: command set (SPEC §3)', () => {
   });
 
   test('command set is exactly the nine user-configurable rows', () => {
-    expect([...ORCHESTRATOR_COMMANDS].sort()).toEqual(
+    expect([...ORCHESTRATOR_COMMANDS].sort() as string[]).toEqual(
       [
         'gap-scan',
         'gsd-audit-fix',

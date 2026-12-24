@@ -690,7 +690,7 @@ const server = Bun.serve({
     // instead of leaving browsers pinned to old bundle hashes.
     const isHtml = filePath.endsWith('.html') || requestedPath === '/'
     const isHashedAsset = requestedPath.startsWith('/assets/')
-    const cacheHeaders: HeadersInit = isHtml
+    const cacheHeaders: Record<string, string> = isHtml
       ? { 'Cache-Control': 'no-cache, no-store, must-revalidate' }
       : isHashedAsset
         ? { 'Cache-Control': 'public, max-age=31536000, immutable' }
@@ -708,6 +708,8 @@ const server = Bun.serve({
     return new Response('not found', { status: 404 })
   },
   websocket: {
+    // Types ws.data for the handlers below; the value itself is set at server.upgrade().
+    data: {} as { type: 'agent' | 'client'; ip: string },
     maxPayloadLength: 10 * 1024 * 1024, // 10 MB (supports image attachments)
     open(ws) {
       if (ws.data.type === 'agent') handleAgentOpen(ws as any)

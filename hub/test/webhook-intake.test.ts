@@ -121,7 +121,7 @@ describe('runIntake url-token credential', () => {
     const body = JSON.stringify({ hello: 'world' })
     const res = await app.request(`/hook/user-1/${SECRET}`, { method: 'POST', body })
     expect(res.status).toBe(202)
-    const j = await res.json()
+    const j = (await res.json()) as any
     expect(j.accepted).toBe(true)
     expect(j.ownerId).toBe('user-1')
     expect(j.rawBody).toBe(body) // exact bytes handed back
@@ -302,7 +302,7 @@ describe('runIntake global secret (telegram-style)', () => {
     const app = appFor(globalCfg(false, audit))
     const res = await app.request(`/global/${SECRET}`, { method: 'POST', body: '{}' })
     expect(res.status).toBe(202)
-    expect((await res.json()).ownerId).toBeNull()
+    expect(((await res.json()) as any).ownerId).toBeNull()
   })
 
   test('wrong global secret → 401 + NO audit row (IR-6)', async () => {

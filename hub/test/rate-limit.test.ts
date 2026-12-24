@@ -107,7 +107,7 @@ describe('rateLimitMulti', () => {
     expect((await app.request('/r')).status).toBe(200);
     const r = await app.request('/r');
     expect(r.status).toBe(200);
-    const body = await r.json();
+    const body = (await r.json()) as any;
     expect(body.limited).toBe(true);
     expect(fired).toBe(1);
   });

@@ -72,11 +72,11 @@ export async function resolveTargets(
     case 'all_supervisors': {
       const ids = listOnlineSupervisorIdsForUser(userId)
       return ids
-        .map((id) => {
+        .map((id): ResolvedTarget | null => {
           const entry = getSupervisor(id)
           if (!entry) return null
           return {
-            kind: 'all_supervisors' as TargetKind,
+            kind: 'all_supervisors',
             supervisorId: id,
             supervisorSocket: entry.ws,
             online: true,

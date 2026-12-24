@@ -97,7 +97,7 @@ maybe('coolify-webhook-secret endpoints', () => {
   test('GET before any rotate → configured: false', async () => {
     const res = await get('/api/account/coolify-webhook-secret', true)
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.configured).toBe(false)
     expect(typeof body.webhook_url).toBe('string')
     expect(body.webhook_url).toContain(`/api/coolify/webhook/${userId}`)
@@ -107,7 +107,7 @@ maybe('coolify-webhook-secret endpoints', () => {
   test('First POST rotate → returns 36-char UUID secret + webhook_url', async () => {
     const res = await post('/api/account/coolify-webhook-secret/rotate', true)
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(typeof body.secret).toBe('string')
     expect(body.secret.length).toBe(36)
     // UUID v4 shape: 8-4-4-4-12 hex chars
@@ -128,7 +128,7 @@ maybe('coolify-webhook-secret endpoints', () => {
     expect(first).toBeTruthy()
     const res = await post('/api/account/coolify-webhook-secret/rotate', true)
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.secret).not.toBe(first)
     expect(body.secret.length).toBe(36)
   })
@@ -136,7 +136,7 @@ maybe('coolify-webhook-secret endpoints', () => {
   test('GET after rotate → configured: true, no secret field', async () => {
     const res = await get('/api/account/coolify-webhook-secret', true)
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.configured).toBe(true)
     expect(body.secret).toBeUndefined()
   })

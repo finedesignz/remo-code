@@ -469,7 +469,7 @@ beforeEach(() => {
   state.editFails = false;
 });
 
-function post(path: string, body: any): Promise<Response> {
+async function post(path: string, body: any): Promise<Response> {
   return app.request(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
