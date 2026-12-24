@@ -19,8 +19,12 @@ const CURSOR_RE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)~([\w:-]{1,200}
 
 function parseCursor(raw: string): ReceiptCursor | null {
   const m = CURSOR_RE.exec(raw)
-  if (!m || Number.isNaN(Date.parse(m[1]!))) return null
-  return { at: m[1]!, id: m[2]! }
+  if (!m) return null
+  const at = m[1]!
+  // Round trip: Date.parse rolls 02-30 over to 03-02, which Postgres rejects. It also has no year 0.
+  const ms = Date.parse(at)
+  if (Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 19) !== at.slice(0, 19) || at.startsWith('0000')) return null
+  return { at, id: m[2]! }
 }
 
 const Query = z.object({

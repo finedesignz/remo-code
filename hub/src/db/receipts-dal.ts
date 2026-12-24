@@ -3,7 +3,8 @@
  * (Milestone GOV). Nothing is written and nothing new is recorded: every row comes from a
  * ledger that already exists.
  *
- *   turn       automation_inject_ledger 'inject'   every automated turn the hub reserved
+ *   turn       automation_inject_ledger 'inject'   every automated turn the hub allowed. A ledger row is a
+ *                                                  reservation, not proof of a send: 'allowed' or 'not_sent'
  *   auto_dev   routine_run_log                     auto-dev decisions and their pull requests
  *   heal       heal_events                         self-heal attempts and outcomes
  *   site_work  work_runs                           client-site work (no request text or sender)
@@ -53,7 +54,7 @@ function feed(userId: string, days: number) {
            l.created_at AS at,
            CASE WHEN l.kind = 'inject' THEN split_part(l.counter_key, ':', 1) ELSE 'lifetime' END AS subject,
            CASE l.kind
-             WHEN 'inject' THEN CASE WHEN l.released_at IS NULL THEN 'sent' ELSE 'not_sent' END
+             WHEN 'inject' THEN CASE WHEN l.released_at IS NULL THEN 'allowed' ELSE 'not_sent' END
              WHEN 'reset' THEN 'reset'
              ELSE split_part(l.token, ':', 2)
            END AS status,
@@ -70,7 +71,7 @@ function feed(userId: string, days: number) {
       FROM routine_run_log r
       JOIN sessions s ON s.id = r.session_id AND s.user_id = ${userId}::uuid
      WHERE r.created_at >= ${since}
-       -- a sent turn already has its ledger receipt
+       -- a counted turn already has its ledger receipt
        AND NOT EXISTS (
          SELECT 1 FROM automation_inject_ledger l
           WHERE l.session_id = r.session_id AND l.token = r.inject_token AND l.kind = 'inject'
@@ -82,7 +83,11 @@ function feed(userId: string, days: number) {
      WHERE h.user_id = ${userId}::uuid AND h.created_at >= ${since}
     UNION ALL
     SELECT 'work:' || w.id, 'site_work', w.created_at, w.site_key,
-           CASE WHEN w.published THEN 'published' ELSE w.status END, w.summary,
+           -- a finished run is 'completed' whatever happened to the site: deploy_status is the hub's own observation
+           CASE WHEN w.status = 'completed'
+                THEN COALESCE(w.deploy_status, CASE WHEN w.published THEN 'published' ELSE 'not_published' END)
+                ELSE w.status END,
+           COALESCE(w.reason, w.summary), -- the hub's reason for a failure wins over the agent's own account
            w.repo_ident, COALESCE(w.live_url, w.pr_url), w.session_id, NULL::text
       FROM work_runs w
      WHERE w.user_id = ${userId} AND w.created_at >= ${since}

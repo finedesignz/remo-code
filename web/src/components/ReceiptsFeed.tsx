@@ -188,19 +188,25 @@ export function ReceiptsFeed({ token }: { token: string }) {
   const [busy, setBusy] = useState(false)
   const rowsRef = useRef<Receipt[] | null>(null)
   rowsRef.current = rows
-  // Bumped on every filter change, so a slow answer to an old filter is dropped.
+  // Bumped whenever the list starts over, so an answer for the old list is dropped.
   const generation = useRef(0)
+  // First-page requests can answer out of order; only a newer one than the last applied counts.
+  const asked = useRef(0)
+  const applied = useRef(0)
   const end = useRef<HTMLDivElement>(null)
 
   const loadFirst = useCallback(
     async (reset: boolean) => {
       const gen = reset ? ++generation.current : generation.current
+      const seq = ++asked.current
       try {
         const page = await fetchReceipts(token, { kinds, days })
-        if (gen !== generation.current) return
+        if (gen !== generation.current || seq < applied.current) return
+        applied.current = seq
         const loaded = rowsRef.current
         // More than a page of new rows leaves a gap below the fresh page, so start over from it.
         if (reset || !loaded || (page.next_cursor && !overlaps(loaded, page.receipts))) {
+          generation.current++
           setRows(page.receipts)
           setCursor(page.next_cursor)
         } else {

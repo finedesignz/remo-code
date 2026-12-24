@@ -84,6 +84,12 @@ const CHECK: Record<string, string> = {
   OPTIMIZE: 'could run better',
   ENGINE: 'could not be checked',
 }
+const SITE_STATE: Record<string, string> = {
+  not_permitted: 'finished, not published',
+  not_published: 'finished, not published',
+  qc_failed: 'failed the hub\'s checks, not published',
+  live_probe_failed: 'published, but the live site check failed',
+}
 const LIMIT: Record<string, string> = {
   daily_token: 'Daily token limit reached',
   daily_cost: 'Daily cost limit reached',
@@ -123,13 +129,18 @@ export function describeReceipt(r: Receipt): ReceiptText {
   const s = r.status ?? ''
   switch (r.kind) {
     case 'turn':
-      return { title: turnTitle(r), ...(s === 'sent' ? { state: 'sent', tone: 'good' } : { state: 'not sent', tone: 'idle' }) }
+      return {
+        title: turnTitle(r),
+        // The ledger proves the turn was allowed and counted, not that it reached a session.
+        state: s === 'allowed' ? 'allowed' : 'not sent',
+        tone: 'idle',
+      }
     case 'auto_dev':
       return { title: `Auto-dev: ${words(r.subject)}`, state: words(s) || 'logged', tone: outcomeTone(s) }
     case 'heal':
       return { title: `Self-heal for ${HEAL_SOURCE[r.subject ?? ''] ?? words(r.subject)}`, state: s.startsWith('dispatched') ? 'sent to a session' : words(s), tone: outcomeTone(s) }
     case 'site_work':
-      return { title: `Site work on ${r.subject ?? 'a client site'}`, state: words(s), tone: outcomeTone(s) }
+      return { title: `Site work on ${r.subject ?? 'a client site'}`, state: SITE_STATE[s] ?? words(s), tone: outcomeTone(s) }
     case 'task_check':
       return {
         title: `${r.task_name ?? 'A deleted task'} ${CHECK[r.subject ?? ''] ?? words(r.subject)}`,

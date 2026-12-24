@@ -32,8 +32,8 @@ maybeDescribe('receipts e2e', () => {
       (${sessionId}, ${'evil ' + tag}, 'merged', 'javascript:alert(1)', NULL)`
     await sql`INSERT INTO heal_events (user_id, source, repo_ident, dedupe_key, window_bucket, session_id)
       VALUES (${userId}, 'error_capture', 'github://acme/x', ${tag}, 1, ${sessionId})`
-    await sql`INSERT INTO work_runs (user_id, session_id, repo_ident, site_key, request_text, prompt, nonce, published, live_url, source_from)
-      VALUES (${userId}, ${sessionId}, 'github://acme/site', ${'site-' + tag}, 'SECRET-REQUEST', 'SECRET-PROMPT', ${tag}, true, 'https://site.example', 'client@example.com')`
+    await sql`INSERT INTO work_runs (user_id, session_id, repo_ident, site_key, request_text, prompt, nonce, status, published, live_url, source_from)
+      VALUES (${userId}, ${sessionId}, 'github://acme/site', ${'site-' + tag}, 'SECRET-REQUEST', 'SECRET-PROMPT', ${tag}, 'completed', true, 'https://site.example', 'client@example.com')`
     await sql`INSERT INTO task_qc_findings (user_id, task_id, detector, disposition, evidence_sig, day)
       VALUES (${userId}, ${t!.id}, 'FAILING', 'proposed', 'sig', current_date)`
     await sql`INSERT INTO cap_hit_events (user_id, cap, origin, window_bucket, disposition)
@@ -81,7 +81,7 @@ maybeDescribe('receipts e2e', () => {
     const by = (kind: string) => body.receipts.filter((r: any) => r.kind === kind)
     expect(by('turn').map((r: any) => [r.subject, r.status, r.repo, r.task_name]).sort()).toEqual([
       ['heal', 'not_sent', 'github://acme/mine', null],
-      ['task', 'sent', null, 'nightly mine'],
+      ['task', 'allowed', null, 'nightly mine'],
     ])
     // the run-log row of the sent turn is not repeated
     expect(by('auto_dev').map((r: any) => [r.subject, r.url]).sort()).toEqual([
@@ -118,6 +118,22 @@ maybeDescribe('receipts e2e', () => {
     expect(seen).toEqual(all)
   })
 
+  test('site work reports what the hub saw on the site, not that the run finished', async () => {
+    const set = (deploy: string | null, published: boolean) =>
+      h.sql`UPDATE work_runs SET status = 'completed', deploy_status = ${deploy}, published = ${published} WHERE user_id = ${h.userId}`
+    const status = async () => (await get('?kinds=site_work')).body.receipts[0].status
+    for (const [deploy, published, want] of [
+      ['deploy_failed', false, 'deploy_failed'],
+      ['live_probe_failed', true, 'live_probe_failed'],
+      ['not_permitted', false, 'not_permitted'],
+      ['published', true, 'published'],
+      [null, false, 'not_published'],
+    ] as const) {
+      await set(deploy, published)
+      expect(await status()).toBe(want)
+    }
+  })
+
   test('kinds filter and window', async () => {
     const { body } = await get('?kinds=heal,site_work')
     expect(new Set(body.receipts.map((r: any) => r.kind))).toEqual(new Set(['heal', 'site_work']))
@@ -127,7 +143,7 @@ maybeDescribe('receipts e2e', () => {
   })
 
   test('bad input is a 400', async () => {
-    for (const qs of ['?kinds=nope', '?kinds=', '?days=0', '?days=91', '?limit=0', '?limit=201', '?before=x', '?before=2026-13-45T00:00:00.000000Z~a']) {
+    for (const qs of ['?kinds=nope', '?kinds=', '?days=0', '?days=91', '?limit=0', '?limit=201', '?before=x', '?before=2026-13-45T00:00:00.000000Z~a', '?before=2026-02-30T00:00:00.000000Z~a', '?before=0000-01-01T00:00:00.000000Z~a']) {
       expect((await get(qs)).status, qs).toBe(400)
     }
   })

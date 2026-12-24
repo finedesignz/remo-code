@@ -11,10 +11,10 @@ row is read from a ledger another subsystem already writes.
 
 | `kind` | Table | What a row means |
 |---|---|---|
-| `turn` | `automation_inject_ledger` (`inject`) | An automated turn the hub reserved: `sent`, or `not_sent` when the reservation was released |
+| `turn` | `automation_inject_ledger` (`inject`) | An automated turn the hub allowed and counted (`allowed`), or one whose reservation was released (`not_sent`). A ledger row is a reservation, so the feed never says "sent" |
 | `auto_dev` | `routine_run_log` | An auto-dev decision, with its pull request. A turn that already has a ledger row is not repeated |
 | `heal` | `heal_events` | A self-heal attempt and its outcome |
-| `site_work` | `work_runs` | Client-site work. The request text, prompt and sender are never returned |
+| `site_work` | `work_runs` | Client-site work. A finished run shows the hub's own `deploy_status`, not `completed`. The request text, prompt and sender are never returned |
 | `task_check` | `task_qc_findings` | A scheduled-task problem found or fixed |
 | `limit` | ledger `page` and `reset` rows, `cap_hit_events`, `token_cap_alarms` | A limit warned about, reached or reset |
 | `switch` | `automation_kill_switch` | Automation stopped or resumed (one receipt each) |

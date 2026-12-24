@@ -11,9 +11,9 @@ const r = (o: Partial<Receipt>): Receipt => ({
 })
 
 describe('describeReceipt', () => {
-  test('a reserved turn that never went out is not reported as sent', () => {
-    expect(describeReceipt(r({ subject: 'task', task_name: 'nightly', status: 'sent' }))).toEqual({
-      title: 'Automated turn for nightly', state: 'sent', tone: 'good',
+  test('a ledger reservation is never reported as a sent turn', () => {
+    expect(describeReceipt(r({ subject: 'task', task_name: 'nightly', status: 'allowed' }))).toEqual({
+      title: 'Automated turn for nightly', state: 'allowed', tone: 'idle',
     })
     expect(describeReceipt(r({ subject: 'task', status: 'not_sent' }))).toEqual({
       title: 'Automated turn for a deleted task', state: 'not sent', tone: 'idle',
@@ -27,6 +27,12 @@ describe('describeReceipt', () => {
     expect(heal('refused:repo_rate_bound')).toBe('warn')
     expect(heal('failed:heal_route_error')).toBe('bad')
     expect(heal('something_new')).toBe('idle')
+  })
+  test('site work is good only when the site was published and passed its check', () => {
+    const site = (status: string) => describeReceipt(r({ kind: 'site_work', subject: 's', status })).tone
+    expect(site('published')).toBe('good')
+    for (const s of ['deploy_failed', 'merge_failed', 'qc_failed', 'live_probe_failed']) expect(site(s), s).toBe('bad')
+    for (const s of ['not_published', 'not_permitted']) expect(site(s), s).toBe('idle')
   })
   test('limits, checks and the switch read as sentences', () => {
     expect(describeReceipt(r({ kind: 'limit', subject: 'daily_token', status: 'deduped' })).title).toBe('Daily token limit reached')
