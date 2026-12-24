@@ -458,7 +458,9 @@ openapi.openapi(dismissLocalRoute, async (c) => {
             env: z.boolean(),
             global: z.union([KillRow, z.object({ engaged: z.literal(true) })]).nullable(),
             user: KillRow.nullable(),
-            sessions: z.array(KillRow),
+            sessions: z.array(
+              KillRow.extend({ session_name: z.string().nullable(), session_deleted: z.boolean() }),
+            ),
           }),
         ),
       },

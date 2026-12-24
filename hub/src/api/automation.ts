@@ -1,5 +1,6 @@
 // hub/src/api/automation.ts
-// PTYCAP-04-05: owner-facing automation controls (no UI; API plus env break-glass, D-17).
+// PTYCAP-04-05: owner-facing automation controls (API, env break-glass, and the web card in
+// Settings > Usage, web/src/components/AutomationSwitchCard.tsx).
 //
 //   GET  /api/automation/kill-switch          - env flag + the caller's engaged rows (+ global)
 //   POST /api/automation/kill-switch/engage   - {scope, session_id?, reason?}; NO step-up (emergency stop)
@@ -73,6 +74,32 @@ async function resumeDeferredWork(scope: KillScope, userId: string): Promise<voi
   }
 }
 
+/**
+ * Tell open browsers that the switch changed so they re-read GET /kill-switch. The event names the
+ * scope only: who engaged it and why stay behind the GET's role check. A global change reaches every
+ * user. Best-effort: a failed broadcast never changes the response. Late import keeps the router light.
+ */
+async function announceChange(scope: KillScope, userId: string): Promise<void> {
+  try {
+    const m = await import('../ws/registry')
+    const event = { type: 'automation_switch_changed', scope }
+    if (scope === 'global') m.broadcastToAllUsers(event)
+    else m.broadcastToUser(userId, event)
+  } catch (err: any) {
+    console.warn(`[automation-api] change broadcast failed: ${err?.message ?? err}`)
+  }
+}
+
+/** Display names for halted sessions. A deleted session has no entry (its halt can no longer matter). */
+async function sessionNames(userId: string, ids: string[]): Promise<Map<string, string | null>> {
+  if (ids.length === 0) return new Map()
+  const rows = await sql<{ id: string; name: string | null }[]>`
+    SELECT id::text AS id, name FROM sessions
+    WHERE id::text = ANY(${ids}::text[]) AND user_id::text = ${userId} AND deleted_at IS NULL
+  `
+  return new Map(rows.map((r) => [r.id, r.name]))
+}
+
 async function ownsSession(userId: string, sessionId: string): Promise<boolean> {
   const rows = await sql<{ id: string }[]>`
     SELECT id FROM sessions
@@ -114,7 +141,16 @@ async function resolveScope(c: any): Promise<Resolved> {
 
 automationApi.get('/kill-switch', async (c) => {
   const userId = c.get('userId') as string
-  const state = await getKillSwitchState({ userId })
+  const raw = await getKillSwitchState({ userId })
+  const names = await sessionNames(userId, raw.sessions.flatMap((r) => (r.session_id ? [r.session_id] : [])))
+  const state = {
+    ...raw,
+    sessions: raw.sessions.map((r) => ({
+      ...r,
+      session_name: names.get(r.session_id ?? '') ?? null,
+      session_deleted: !names.has(r.session_id ?? ''),
+    })),
+  }
   // QC m1: the global row is an operator record (who engaged it and why). A non-admin
   // learns only THAT automation is globally halted, never engaged_by / reason / ids.
   if ((c.get('userRole') as string | undefined) !== 'admin' && state.global) {
@@ -135,6 +171,7 @@ automationApi.post('/kill-switch/engage', async (c) => {
     engagedBy: userId,
   })
   audit(userId, 'kill_switch_engage', r.scope === 'session' ? `session:${r.sessionId}` : r.scope)
+  if (!out.alreadyEngaged) void announceChange(r.scope, userId)
   return c.json({ engaged: true, alreadyEngaged: out.alreadyEngaged, scope: r.scope })
 })
 
@@ -149,7 +186,10 @@ automationApi.post('/kill-switch/release', async (c) => {
     releasedBy: userId,
   })
   audit(userId, 'kill_switch_release', r.scope === 'session' ? `session:${r.sessionId}` : r.scope)
-  if (out.released) void resumeDeferredWork(r.scope, userId)
+  if (out.released) {
+    void announceChange(r.scope, userId)
+    void resumeDeferredWork(r.scope, userId)
+  }
   return c.json({ released: out.released, scope: r.scope })
 })
 
