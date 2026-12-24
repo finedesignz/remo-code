@@ -5,6 +5,7 @@ import { PermissionBlock } from './PermissionBlock'
 import { QuestionBlock } from './QuestionBlock'
 import Markdown from 'react-markdown'
 import rehypeSanitize from 'rehype-sanitize'
+import { markdownComponents } from '../lib/markdown'
 
 interface Props {
   activity: ActivityState
@@ -48,7 +49,9 @@ export function ActivityFeed({ activity, onPermissionRespond, onQuestionRespond 
 
         {/* Permission request */}
         {activity.pendingPermission && (
+          // Keyed: a new request must never inherit the last one's "Response sent" state.
           <PermissionBlock
+            key={activity.pendingPermission.request_id}
             permission={activity.pendingPermission}
             onRespond={onPermissionRespond}
           />
@@ -57,6 +60,7 @@ export function ActivityFeed({ activity, onPermissionRespond, onQuestionRespond 
         {/* User question */}
         {activity.pendingQuestion && (
           <QuestionBlock
+            key={activity.pendingQuestion.request_id}
             question={activity.pendingQuestion}
             onRespond={onQuestionRespond}
           />
@@ -66,7 +70,7 @@ export function ActivityFeed({ activity, onPermissionRespond, onQuestionRespond 
         {activity.streamingText && (
           <div className="rounded-xl px-4 py-2.5 text-sm bg-[var(--bg-tertiary)]/70 text-[var(--text-primary)]">
             <div className="prose prose-sm max-w-none [&_pre]:bg-[var(--code-bg)] [&_pre]:rounded-lg [&_pre]:p-3 [&_pre]:overflow-x-auto [&_code]:text-emerald-300 [&_a]:text-blue-400 break-words prose-headings:text-[var(--text-primary)] prose-p:text-[var(--text-primary)] prose-strong:text-[var(--text-primary)] prose-li:text-[var(--text-primary)] prose-blockquote:text-[var(--text-secondary)] prose-code:text-emerald-300 prose-th:text-[var(--text-primary)] prose-td:text-[var(--text-primary)]">
-              <Markdown rehypePlugins={[rehypeSanitize]}>
+              <Markdown rehypePlugins={[rehypeSanitize]} components={markdownComponents}>
                 {activity.streamingText}
               </Markdown>
               {activity.status === 'writing' && (
