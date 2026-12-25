@@ -37,13 +37,8 @@ steps:
       - apt-get update && apt-get install -y postgresql-client
       - 'until pg_isready -h postgres -U remo -d remo_ci; do echo waiting-pg; sleep 2; done'
       - bun install --frozen-lockfile
-      # hub/tsconfig.json did not exist until this PR, so `tsc -p` exited 2 instantly and
-      # the `|| echo` swallowed it: this step has NEVER typechecked anything. With the
-      # config in place it now really runs — and surfaces 393 pre-existing errors
-      # (200 hub/src, 192 hub/test, 1 hub/scripts) that accumulated while the check was
-      # dead. The guard therefore STAYS for now; removing it would red every PR.
-      # Follow-up: burn the 393 down, then delete the `|| echo` so this actually gates.
-      - bunx tsc --noEmit -p hub/tsconfig.json || echo 'typecheck informational — 393 known pre-existing errors; see hub/tsconfig.json PR'
+      # Blocking: main has no hub type errors (#584).
+      - bunx tsc --noEmit -p hub/tsconfig.json
       # schema.sql re-runs IN FULL on every hub boot — hard-fail any un-pragma'd
       # UPDATE/INSERT/DELETE/DROP/TRUNCATE before it can re-fire against prod.
       - bun run schema-lint
@@ -70,5 +65,5 @@ steps:
       JWT_SECRET: ci-placeholder-jwt-secret-min-32-chars-please-do-not-use-in-prod
     commands:
       - bun install --frozen-lockfile
-      - bunx tsc --noEmit -p hub/tsconfig.json || echo 'typecheck informational — 393 known pre-existing errors; see hub/tsconfig.json PR'
+      - bunx tsc --noEmit -p hub/tsconfig.json
       - bun run schema-lint
