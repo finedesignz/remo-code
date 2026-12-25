@@ -1,5 +1,6 @@
 import { type Subprocess } from 'bun'
-import { writeFileSync } from 'fs'
+import { existsSync, readdirSync, writeFileSync } from 'fs'
+import { homedir } from 'os'
 import { join } from 'path'
 import type { CliEvent, CliRunner, RunnerEvent } from './types'
 import { sanitizeSpawnEnv } from './env-sanitize'
@@ -91,6 +92,20 @@ function parseAskUserQuestionInput(toolInput: unknown): {
   return { question, options, isMultiSelect }
 }
 
+/**
+ * MSESS-04 - argv that ties a CLI process to ONE conversation: `--resume` once the handle has a transcript, else
+ * `--session-id` to create it. The two are not interchangeable: the CLI exits with "already in use" for a
+ * `--session-id` that has a transcript, and with "No conversation found" for a `--resume` that has none (checked
+ * against 2.1.357). Looks in every project dir rather than deriving the CLI's own slug, which follows symlinks.
+ */
+function conversationArgs(handle: string, env: NodeJS.ProcessEnv): string[] {
+  const base = join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects')
+  let dirs: string[] = []
+  try { dirs = readdirSync(base) } catch { /* no projects yet: a first conversation */ }
+  const exists = dirs.some((d) => existsSync(join(base, d, `${handle}.jsonl`)))
+  return [exists ? '--resume' : '--session-id', handle]
+}
+
 type SpawnFn = (cmd: string[], opts: any) => Subprocess
 
 export class ClaudeRunner implements CliRunner {
@@ -104,6 +119,7 @@ export class ClaudeRunner implements CliRunner {
   private ready = false
   private allowDangerousSkip: boolean
   private orchestrator: OrchestratorRunnerOpts | undefined
+  private sessionHandle: string | undefined
   /** Test hook — replaces Bun.spawn. */
   spawnImpl: SpawnFn | null = null
   /** When stopped intentionally, suppress auto-restart. */
@@ -120,10 +136,11 @@ export class ClaudeRunner implements CliRunner {
   /** Monotonic counter for unique interrupt control_request ids. */
   private interruptCounter = 0
 
-  constructor(projectDir: string, allowDangerousSkip = false, orchestrator?: OrchestratorRunnerOpts) {
+  constructor(projectDir: string, allowDangerousSkip = false, orchestrator?: OrchestratorRunnerOpts, sessionHandle?: string) {
     this.projectDir = projectDir
     this.allowDangerousSkip = allowDangerousSkip
     this.orchestrator = orchestrator
+    this.sessionHandle = sessionHandle
   }
 
   start(onEvent: EventCallback) {
@@ -201,6 +218,9 @@ export class ClaudeRunner implements CliRunner {
         this.listener?.({ type: 'log', message: `orchestrator: failed to write .remo-orchestrator.md: ${err?.message ?? err}` })
       }
     }
+
+    // An extra session on a shared directory resumes its own conversation; the primary one starts as it always has.
+    if (this.sessionHandle) cmd.push(...conversationArgs(this.sessionHandle, env))
 
     const opts = {
       cmd,

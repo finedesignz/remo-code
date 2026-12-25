@@ -9,10 +9,10 @@
  * legitimate path must still work (the guard is selective, not a blanket
  * refusal).
  */
-import { describe, test, expect } from 'bun:test'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs'
+import { afterAll, describe, test, expect } from 'bun:test'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { basename, dirname, join } from 'path'
 import { resolveSessionDir } from '../src/commands/session-read'
 import { PtyUsageEmitter, type PtyUsageEventFrame } from '../src/usage/pty-usage-emitter'
 
@@ -36,9 +36,16 @@ function makeHome(): { home: string; restore: () => void } {
   }
 }
 
+// Bun's homedir() ignores a HOME changed at runtime, so session dirs land under the REAL ~/.claude/projects: remove them.
+const sessionDirs: string[] = []
+afterAll(() => {
+  for (const d of sessionDirs) rmSync(d, { recursive: true, force: true })
+})
+
 function seedSessionFile(projectDir: string): string {
   const r = resolveSessionDir(projectDir)
   if (!r.ok) throw new Error(`test setup: resolveSessionDir failed: ${r.error}`)
+  sessionDirs.push(r.dir)
   mkdirSync(r.dir, { recursive: true })
   const file = join(r.dir, 'sess.jsonl')
   writeFileSync(
@@ -194,4 +201,75 @@ describe('PtyUsageEmitter — transcript path containment (ASVS V4)', () => {
       restore()
     }
   })
+})
+
+/** Creating a symlink needs elevation on Windows; the Linux CI runner always can, so these cases run there. */
+const CAN_SYMLINK = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'pty-symlink-probe-'))
+  try {
+    symlinkSync(join(dir, 'target'), join(dir, 'link'))
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})()
+
+test('the Linux CI runner can create symlinks, so the cases below never skip everywhere', () => {
+  if (process.platform === 'linux') expect(CAN_SYMLINK).toBe(true)
+})
+
+// Issue #396. Unlike the projectsBase() mismatch above, these use the DEFAULT base and a real link, so only the
+// realpath check stands between the emitter and the target.
+describe.skipIf(!CAN_SYMLINK)('PtyUsageEmitter: a real symlink out of the projects base', () => {
+  const RECORD =
+    JSON.stringify({
+      type: 'assistant',
+      uuid: 'u-outside',
+      message: { usage: { input_tokens: 5, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } },
+    }) + '\n'
+
+  async function expectRefused(link: (sessionDir: string, outside: string) => void) {
+    const { restore } = makeHome()
+    const outside = mkdtempSync(join(tmpdir(), 'pty-symlink-outside-'))
+    const projectDir = `/fake/${basename(outside)}` // unique per case
+    const emitter = new PtyUsageEmitter()
+    const logs: string[] = []
+    const captured: PtyUsageEventFrame[] = []
+    try {
+      writeFileSync(join(outside, 'secret.jsonl'), RECORD)
+      const r = resolveSessionDir(projectDir)
+      if (!r.ok) throw new Error(r.error)
+      sessionDirs.push(r.dir)
+      link(r.dir, outside)
+      emitter.start({
+        sessionId: 'sess-symlink',
+        projectDir,
+        cliKind: 'claude',
+        emit: (f) => captured.push(f),
+        onLog: (_lvl, m) => logs.push(m),
+      })
+      await wait(700)
+      expect(logs.some((m) => m.includes('path_escape'))).toBe(true)
+      expect((emitter as any).tail).toBeNull() // the reader was never opened, so no content was touched
+      expect(captured).toEqual([])
+    } finally {
+      emitter.stop()
+      restore()
+      rmSync(outside, { recursive: true, force: true })
+    }
+  }
+
+  test('a symlinked transcript file is refused before it is opened', () =>
+    expectRefused((dir, outside) => {
+      mkdirSync(dir, { recursive: true })
+      symlinkSync(join(outside, 'secret.jsonl'), join(dir, 'sess.jsonl'))
+    }))
+
+  test('a symlinked session directory is refused before its transcript is opened', () =>
+    expectRefused((dir, outside) => {
+      mkdirSync(dirname(dir), { recursive: true })
+      symlinkSync(outside, dir)
+    }))
 })

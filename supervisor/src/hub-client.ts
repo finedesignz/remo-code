@@ -6,7 +6,7 @@ import { dirname, join } from 'path'
 import { scanAll, scanRoots } from './repo-scanner'
 import { cloneRepo, pullRepo, pullLocal, checkoutBranch, listBranches, isDirty } from './git-ops'
 import { assertWithinRoots, assertTargetWithinRoots, SandboxEscapeError, SandboxCheckTimeoutError } from './sandbox'
-import { ProcessManager, type ProcState } from './process-manager'
+import { ProcessManager, dirKey, type ProcState } from './process-manager'
 import { scanAllCommands } from './commands-scanner'
 import { getHandler, nativeSupervisorCommands } from './commands/index'
 import { accountSlot } from './slot'
@@ -17,6 +17,7 @@ import { pollUsage, USAGE_POLL_INTERVAL_MS, type UsagePayload } from './usage/oa
 import { pollSlotQuota, slotQuotaEnabled, slotQuotaIntervalMs, type SlotQuotaReport } from './usage/slot-quota-poll'
 import { writeForceUpdateMarker } from './runners/force-update-marker'
 import { runCloudSend } from './commands/cloud-send'
+import { isSessionHandle, SESSION_HANDLE_CAPABILITY } from './session-handle'
 
 /** Bug A — push the live runner set to the hub every 10s after auth_ok. */
 const SESSION_INVENTORY_INTERVAL_MS = 10_000
@@ -50,7 +51,7 @@ type OutboundMsg =
   // the hub. Optional so an older hub simply ignores it (zod: .optional()).
   // `status_server` (fix/headless-autoupdate) makes a supervisor that failed to
   // bind its loopback status server VISIBLY degraded rather than silently so.
-  | { type: 'session_inventory'; sessions: Array<{ session_id: string; cli_kind: 'claude' | 'codex'; project_dir: string; pid: number | null; started_at: string; last_activity_at: string | null; status: 'spawning' | 'running' | 'idle' | 'stopping' }>; circuit_breakers?: Array<{ repo_path: string; state: 'open' | 'half_open'; opened_at: string; failed_probes: number; exhausted: boolean; last_reason: string | null }>; status_server?: StatusServerHealth }
+  | { type: 'session_inventory'; sessions: Array<{ session_id: string; session_handle?: string; cli_kind: 'claude' | 'codex'; project_dir: string; pid: number | null; started_at: string; last_activity_at: string | null; status: 'spawning' | 'running' | 'idle' | 'stopping' }>; circuit_breakers?: Array<{ repo_path: string; session_handle?: string; state: 'open' | 'half_open'; opened_at: string; failed_probes: number; exhausted: boolean; last_reason: string | null }>; status_server?: StatusServerHealth }
   | { type: 'run_started'; run_id: string }
   | { type: 'run_output'; run_id: string; chunk: string }
   | { type: 'run_finished'; run_id: string; exit_code?: number | null; duration_ms?: number; snippet?: string; error?: string }
@@ -87,6 +88,8 @@ export class SupervisorClient {
   private reconnectAttempts = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private pm: ProcessManager
+  /** Tail of the start queue per directory. See {@link startInDirectory}. */
+  private startQueues = new Map<string, Promise<void>>()
 
   /** Phase 08 §15 — fs.watch handle on supervisor.json so Tauri "Rescan now"
    * (which nulls `last_scan_at`) triggers a fresh inventory emission. */
@@ -307,7 +310,7 @@ export class SupervisorClient {
         os: `${platform()} ${release()}`,
         hostname: hostname(),
         roots: this.cfg.roots,
-        capabilities: ['supervisor', 'agent'],
+        capabilities: ['supervisor', 'agent', SESSION_HANDLE_CAPABILITY],
         allow_dangerous_skip_permissions: this.cfg.allowDangerousSkipPermissions,
         restrict_to_git: this.cfg.requireGitRepo,
         max_concurrent: this.cfg.maxConcurrent,
@@ -711,6 +714,7 @@ export class SupervisorClient {
       .filter((r) => r.sessionId !== null)
       .map((r) => ({
         session_id: r.sessionId as string,
+        ...(r.sessionHandle ? { session_handle: r.sessionHandle } : {}),
         cli_kind: r.cliKind,
         project_dir: r.projectDir,
         pid: r.pid,
@@ -827,7 +831,7 @@ export class SupervisorClient {
     }
   }
 
-  private async onSessionStart(msg: { run_id: string; repo_path: string; branch?: string; pull?: boolean; initial_prompt?: string; api_key: string; hub_url: string; dangerously_skip_permissions?: boolean; orchestrator?: { session_id: string; name: string; cwd: string; system_prompt: string; hub_api_key: string; hub_url: string } }) {
+  private async onSessionStart(msg: { run_id: string; repo_path: string; branch?: string; pull?: boolean; initial_prompt?: string; api_key: string; hub_url: string; dangerously_skip_permissions?: boolean; session_handle?: string | null; orchestrator?: { session_id: string; name: string; cwd: string; system_prompt: string; hub_api_key: string; hub_url: string } }) {
     // Orchestrator-session path: skip git pre-flight (cwd is a repos parent
     // folder, not a repo), use the supplied cwd verbatim, and plumb the
     // orchestrator-specific env + system prompt through ProcessManager.
@@ -851,11 +855,43 @@ export class SupervisorClient {
       return
     }
 
+    // MSESS-03: a handle we can't use must refuse the start. Dropping it would silently run the repo's primary session.
+    const sessionHandle = msg.session_handle ?? undefined
+    if (sessionHandle !== undefined && !isSessionHandle(sessionHandle)) {
+      this.log('error', 'session.start refused: malformed session_handle', msg.run_id)
+      // 'idle', not 'stopped': the hub reads an unlisted 'stopped' reason as the whole supervisor going down.
+      this.send({ type: 'supervisor.state', state: 'idle', run_id: msg.run_id, repo_path: msg.repo_path, last_exit: { code: null, reason: 'invalid_session_handle' } })
+      return
+    }
+
+    await this.startInDirectory(msg.repo_path, () => this.preflightAndStart(msg, sessionHandle))
+  }
+
+  /**
+   * Run starts for one directory one at a time. A run is only visible to `hasLiveSession` once its pre-flight is done,
+   * and frames are handled concurrently, so without this a second session could spawn mid-checkout and have HEAD move
+   * under it.
+   */
+  private async startInDirectory(repoPath: string, start: () => Promise<void>): Promise<void> {
+    const key = dirKey(repoPath)
+    const run = (this.startQueues.get(key) ?? Promise.resolve()).then(start)
+    const tail = run.catch(() => {}) // a failed start must not block the next one
+    this.startQueues.set(key, tail)
+    try {
+      await run
+    } finally {
+      if (this.startQueues.get(key) === tail) this.startQueues.delete(key)
+    }
+  }
+
+  private async preflightAndStart(msg: { run_id: string; repo_path: string; branch?: string; pull?: boolean; initial_prompt?: string; dangerously_skip_permissions?: boolean }, sessionHandle: string | undefined) {
     // Pre-flight: bring the worktree to the latest committed state on the requested branch.
     // pull=true → checkout + git pull --ff-only against existing remote (no token needed).
     // pull=false but branch set → just checkout. Both gates refuse if dirty.
     // Failures log but don't block start — the user already opted in via the UI.
-    if (msg.pull) {
+    if ((msg.pull || msg.branch) && this.pm.hasLiveSession(msg.repo_path)) {
+      this.log('warn', `pre-flight skipped: a session is live in this directory; leaving HEAD where it is`, msg.run_id)
+    } else if (msg.pull) {
       const dirtyNow = await isDirty(msg.repo_path)
       if (dirtyNow) {
         this.log('warn', `pull skipped: worktree has uncommitted changes; starting on current HEAD`, msg.run_id)
@@ -873,6 +909,7 @@ export class SupervisorClient {
     await this.pm.start({
       runId: msg.run_id,
       repoPath: msg.repo_path,
+      sessionHandle,
       branch: msg.branch ?? null,
       initialPrompt: msg.initial_prompt ?? null,
       apiKey: this.cfg.apiKey,
