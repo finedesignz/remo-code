@@ -115,8 +115,33 @@ export interface UserInventory {
 }
 const inventoryByUser = new Map<string, UserInventory>()
 
+const repoScansByUser = new Map<string, Map<string, InventoryRepoEntry[]>>()
+
 export function setUserInventory(userId: string, inv: UserInventory) {
   inventoryByUser.set(userId, inv)
+  let scans = repoScansByUser.get(userId)
+  if (!scans) repoScansByUser.set(userId, (scans = new Map()))
+  scans.set(inv.supervisor_id, inv.repos)
+}
+/**
+ * The latest repo scan of every host, not only the one that reported last. `preferSupervisorId`
+ * goes last, so its answer wins where two hosts use one path for different repos.
+ */
+export function getUserRepoEntries(userId: string, preferSupervisorId?: string): InventoryRepoEntry[] {
+  const scans = [...(repoScansByUser.get(userId) ?? [])]
+  scans.sort(([a], [b]) => Number(a === preferSupervisorId) - Number(b === preferSupervisorId))
+  return scans.flatMap(([, repos]) => repos)
+}
+/** Every CLI the user's connected supervisors report as running, one row per session and directory. */
+export function getUserRunningClis(userId: string): Array<{ session_id: string; repo_path: string; supervisor_id: string }> {
+  const out: Array<{ session_id: string; repo_path: string; supervisor_id: string }> = []
+  for (const [supervisor_id, e] of supervisors) {
+    if (e.userId !== userId) continue
+    for (const s of e.sessionInventory ?? []) {
+      if (s.status !== 'stopping') out.push({ session_id: s.session_id, repo_path: s.project_dir, supervisor_id })
+    }
+  }
+  return out
 }
 export function getUserInventory(userId: string): UserInventory | undefined {
   return inventoryByUser.get(userId)

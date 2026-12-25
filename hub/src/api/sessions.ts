@@ -18,6 +18,7 @@ import {
   findSupervisorForSession,
 } from '../ws/supervisor-registry.ts'
 import { releaseSessionSlot, reserveSessionSlot } from '../sessions/budget.ts'
+import { checkSessionCaps } from '../db/session-caps-dal.ts'
 import { disconnectSession } from '../sessions/disconnect.ts'
 import { listSessionsForUserEnriched } from '../sessions/enrich.ts'
 import { probeGithubAppScope } from '../lib/github-scope.ts'
@@ -149,6 +150,17 @@ sessions.post('/', async (c) => {
   const parsed = CreateSessionBody.safeParse(await c.req.json())
   if (!parsed.success) {
     return c.json({ error: 'invalid input' }, 400)
+  }
+
+  // MSESS-05: refuse a new session the caps could never let start. The binding check is
+  // the locked one in reserveSessionSlot; this one only answers earlier.
+  const caps = await checkSessionCaps(userId, {
+    sessionId: null,
+    repoPath: parsed.data.project_dir || null,
+    additional: true,
+  })
+  if (!caps.ok) {
+    return c.json({ error: 'at_capacity', scope: caps.scope, running: caps.running, cap: caps.cap }, 429)
   }
 
   const rawToken = generateToken('remo_')
@@ -691,7 +703,12 @@ sessions.post('/:id/launch', async (c) => {
   }
   if (!reservation.ok) {
     if (reservation.reason === 'at_capacity') {
-      return c.json({ error: 'at_capacity', running: reservation.running, cap: reservation.cap }, 429)
+      return c.json({
+        error: 'at_capacity',
+        scope: reservation.scope,
+        running: reservation.running,
+        cap: reservation.cap,
+      }, 429)
     }
     return c.json({ error: 'supervisor_offline' }, 409)
   }

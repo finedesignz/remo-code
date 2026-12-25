@@ -80,6 +80,40 @@ maybe('PTYCAP-06 e2e - PTY pre-flight door on real Postgres', () => {
     }
   }, 30_000)
 
+  // MSESS CAP-05: the ceiling belongs to the USER, so a repo's second session buys no extra budget.
+  test('two sessions of one repo share one ceiling: spend split between them refuses BOTH, including one that spent nothing', async () => {
+    const { recordTokenUsage, usageBySession } = await import('../../src/db/token-usage-dal.ts')
+    const handles = [crypto.randomUUID(), crypto.randomUUID()]
+    // Separate worktree folders, as an extra session gets by default.
+    const [second, idle] = await Promise.all(handles.map(async (handle, i) => {
+      const [row] = await h.sql<{ id: string }[]>`
+        INSERT INTO sessions (user_id, name, project_dir, token_hash, session_handle)
+        VALUES (${h.userId}, ${`msess06-${i}`}, ${`/tmp/msess06-${handle}`}, ${handle}, ${handle}) RETURNING id`
+      return row.id
+    }))
+    const spend = (sessionId: string, tokens: number) => recordTokenUsage({
+      userId: h.userId, sessionId, model: 'claude-test', runnerType: 'pty-interactive', costUsd: 0, costSource: 'estimated',
+      inputTokens: 0, outputTokens: 0, cacheCreationInputTokens: 0, cacheReadInputTokens: tokens,
+    })
+    const submit = (sessionId: string) => preflight.checkPtyTurnPreflight({ userId: h.userId, sessionId, actor: 'human' })
+    process.env.REMO_ORCHESTRATOR_DAILY_TOKEN_CAP = '1000'
+    try {
+      await h.sql`DELETE FROM token_usage WHERE user_id = ${h.userId}`
+      await spend(h.sessionId, 600)
+      expect(await submit(second)).toEqual({ ok: true })
+      await spend(second, 600) // neither session is over 1000 on its own
+      for (const id of [h.sessionId, second, idle]) {
+        expect(await submit(id)).toEqual({ ok: false, reason: 'over_daily_token_cap:1200>=1000' })
+      }
+      const bySession = new Map((await usageBySession(h.userId)).map((r) => [r.session_id, r.cache_read_input_tokens]))
+      expect([bySession.get(h.sessionId), bySession.get(second), bySession.get(idle)]).toEqual([600, 600, undefined])
+    } finally {
+      delete process.env.REMO_ORCHESTRATOR_DAILY_TOKEN_CAP
+      await h.sql`DELETE FROM token_usage WHERE user_id = ${h.userId}`
+      await h.sql`DELETE FROM sessions WHERE id IN ${h.sql([second, idle])}`
+    }
+  }, 30_000)
+
   test('automation, flag OFF: refused automation_blocked_on_pty, no ledger row', async () => {
     delete process.env.REMO_GOVERNED_AUTOMATION_PTY
     const r = await preflight.checkPtyTurnPreflight({

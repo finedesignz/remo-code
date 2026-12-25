@@ -73,6 +73,8 @@ interface OrphanRow {
   restart_count: number | null
   started_at: Date
   is_orchestrator: boolean | null
+  /** Set for an additional session of a directory; the replay must name it. */
+  session_handle?: string | null
 }
 
 /**
@@ -129,7 +131,7 @@ async function resumeOrphansInner(args: {
   const orphans: OrphanRow[] = await sql`
     SELECT r.id, r.session_id, r.supervisor_id, r.repo_path, r.branch,
            r.restart_count, r.started_at,
-           s.is_orchestrator AS is_orchestrator
+           s.is_orchestrator AS is_orchestrator, s.session_handle AS session_handle
     FROM session_runs r
     LEFT JOIN sessions s ON s.id = r.session_id
     WHERE r.supervisor_id = ${supervisorId}
@@ -180,6 +182,13 @@ async function resumeOrphansInner(args: {
         result.skipped_halted.push(o.id)
         continue
       }
+    }
+
+    // (b.2) Without the handle a replay would start the directory's primary session
+    //       instead, so a host that cannot take one is left alone.
+    if (o.session_handle && !getSupervisor(supervisorId)?.capabilities?.includes('session_handle')) {
+      result.skipped_no_supervisor.push(o.id)
+      continue
     }
 
     // (c) End the orphan FIRST so it doesn't count against the cap when we
@@ -246,7 +255,7 @@ async function resumeOrphansInner(args: {
     // (d) Reserve a slot AND create the new run row atomically inside the
     // FOR-UPDATE tx (closes the over-admission race — see budget.ts).
     const reservation = await reserveSessionSlot(userId, supervisorId, {
-      sessionId: null,
+      sessionId: o.session_id,
       repoPath: o.repo_path,
       branch: o.branch,
       pulled: false,
@@ -279,6 +288,7 @@ async function resumeOrphansInner(args: {
         repo_path: o.repo_path,
         branch: o.branch ?? undefined,
         pull: false,
+        ...(o.session_handle ? { session_handle: o.session_handle } : {}),
         api_key: '__use_local__',
         hub_url: '__same__',
         dangerously_skip_permissions: skipPerms,

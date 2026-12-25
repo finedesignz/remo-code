@@ -88,6 +88,15 @@ machine. Connects to `/ws/agent` with an API key; hosts one CLI subprocess per a
 (spawned lazily on first user message), kept alive between messages for full conversation memory.
 
 - **Session resume** by matching `project_dir` — restart reconnects with full history.
+- **Several sessions per directory** (MSESS-03/04, `supervisor/src/session-handle.ts`): `session.start` may carry a
+  hub-minted UUID `session_handle`; absent = the repo's primary session, unchanged. The supervisor keys its runner,
+  duplicate check and spawn circuit breaker on the handle, echoes it in the `/ws/agent` auth and `session_inventory`,
+  and advertises the `session_handle` capability. A handled stream-json CLI runs with `--session-id <handle>`, then
+  `--resume <handle>` once that transcript exists. A refused handle (close 4002, or `auth_error`
+  `unknown_session_handle` / `session_disconnected` / `session_handle_dir_mismatch`) is final: never retried, and never
+  retried without the handle. `branch`/`pull` pre-flight is skipped while any session is live in the directory.
+  PTY sessions do NOT resume their own CLI conversation after a full app restart (the PTY argv allowlist has no
+  resume flag). **New signed MSI required.**
 - **Primary vs additional sessions** (MSESS): `sessions.session_handle IS NULL` = the one primary session of a
   directory/repo; non-NULL = an additional session, bound only by that handle (`hub/src/db/session-handle-dal.ts`).
   Any lookup by `project_dir`/`repo_key` that picks a session for automation must filter `session_handle IS NULL`.
@@ -334,6 +343,14 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   transcript-tail reads on-disk CLI transcripts that don't exist in the hub container; with it OFF,
   Telegram outbound uses the host-agnostic stream-json event-bus. ChatSurface is **kept** as fallback
   (deletion still gated on the device attestation in [docs/cutover-gate-june15.md](docs/cutover-gate-june15.md)).
+- **Live-session caps** (`hub/src/db/session-caps-dal.ts`, MSESS-05): **`REMO_SESSION_CAP_PER_REPO`**
+  (default **4**; all worktrees of one GitHub repo share it) and **`REMO_SESSION_CAP_PER_USER`** (default
+  **24**, across every host). Unset, below 1 or not a number means the default; the caps cannot be turned
+  off. Enforced in `reserveSessionSlot` under its per-user advisory lock, on top of the host's
+  concurrency budget, and refused as `at_capacity` with `scope: 'host' | 'repo' | 'user'` (429 on the
+  routes). Counts one unit per session with an open run on a recently seen supervisor OR connected;
+  the orchestrator and cloud sessions never count, and restarting a live session is always allowed. A start that
+  names only a path gets its run bound to that directory's primary session (never NULL when one exists).
 - **Session-run leak backstop** (`hub/src/sessions/stale-run-reaper.ts`, fix/stop-the-bleed):
   boot-started sweep that closes OPEN `session_runs` rows **that nothing live backs** —
   `exit_reason='no_live_backing'`. `hub/src/sessions/budget.ts` derives the supervisor concurrency cap

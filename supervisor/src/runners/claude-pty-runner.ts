@@ -110,6 +110,8 @@ export class ClaudePtyRunner {
   private acc: Buffer = Buffer.alloc(0)
   private opts: PtyRunnerOpts | null = null
   private killed = false
+  /** The CLI process inside the PTY, as opposed to `pid`, which is the Node host's. */
+  cliPid: number | undefined
 
   /** Spawn the Node PTY host, then ask it to spawn interactive `claude`. */
   start(opts: PtyRunnerOpts): void {
@@ -169,6 +171,7 @@ export class ClaudePtyRunner {
       }
       this.acc = this.acc.subarray(4 + len)
       if (frame.t === 'data') this.opts?.onData(frame.d)
+      else if (frame.t === 'spawned') this.cliPid = frame.pid ?? undefined
       else if (frame.t === 'exit') this.opts?.onExit?.(frame.code ?? null)
     }
   }
