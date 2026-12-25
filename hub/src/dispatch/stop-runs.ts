@@ -69,6 +69,7 @@ export async function sessionInUse(run: ArmedRun, now: number = Date.now()): Pro
     latest_reply AS (
       SELECT m.id FROM messages m, start
        WHERE m.session_id = ${run.sessionId} AND m.role = 'assistant' AND m.created_at < start.at
+         AND (m.turn_id IS NULL OR m.turn_id NOT LIKE 'report:%')
        ORDER BY m.created_at DESC, m.seq DESC LIMIT 1
     )
     SELECT m.role, m.status,
@@ -76,6 +77,8 @@ export async function sessionInUse(run: ArmedRun, now: number = Date.now()): Pro
            m.created_at > start.at - make_interval(secs => ${UNANSWERED_WINDOW_S}) AS recent
       FROM messages m, start, stopped
      WHERE m.session_id = ${run.sessionId}
+       -- A hub-written report answers no prompt.
+       AND (m.turn_id IS NULL OR m.turn_id NOT LIKE 'report:%')
        AND (m.created_at >= start.at
             OR (m.created_at > stopped.at
                 AND (m.created_at > start.at - make_interval(secs => ${UNANSWERED_WINDOW_S})
@@ -85,7 +88,9 @@ export async function sessionInUse(run: ArmedRun, now: number = Date.now()): Pro
   let during = 0
   let unanswered = 0
   for (const m of rows) {
-    if (m.during) {
+    // A reply landing just before the run's own prompt answers the run ahead of it, even when the
+    // clock slack files it under this one.
+    if (m.during && !(m.role === 'assistant' && during === 0)) {
       if (m.role === 'user') during += 1
     } else if (m.role === 'assistant' && m.status === 'streaming') {
       // A reply older than the window only reaches here when it is the latest one.

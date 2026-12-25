@@ -795,6 +795,8 @@ receipt. The session stays open and work already done stays.
 - A source records the stop as the owner's, not as a failed send: no send-failure alert, and a
   Revanote comment gets `action_taken: stopped_by_owner`. If the run row can't be written, the route
   answers `recorded: false` for it and the card says so.
+- A stopped scheduled run fires only its `notify_*` follow-up actions. Deploy verify, chain, GitHub
+  issue and webhook actions are skipped.
 
 ### Counter key family `taskqc:` (PTYCAP Phase 8)
 

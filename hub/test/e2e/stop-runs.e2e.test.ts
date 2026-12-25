@@ -170,6 +170,22 @@ maybeDescribe('stop runs in progress e2e', () => {
     expect((await stop.stopRunningRuns(h.userId, fake)).stopped).toHaveLength(1)
   })
 
+  test('a run promoted right after the previous reply can still be stopped', async () => {
+    await say('user', '3 minutes')
+    await say('assistant', '1 second') // the run ahead answered just before this run's prompt
+    await run('t1')
+    await engage()
+    expect((await stop.stopRunningRuns(h.userId, fake)).stopped).toHaveLength(1)
+  })
+
+  test("a report the hub writes does not hide a person's unanswered turn", async () => {
+    await say('user', '2 minutes')
+    await h.sql`
+      INSERT INTO messages (session_id, role, content, turn_id, created_at)
+      VALUES (${h.sessionId}, 'assistant', 'report', 'report:deploy-verify:r1', now() - interval '1 minute')`
+    await expectLeftInUse()
+  })
+
   test('the slot waits for the reply that idle overtook, and only then frees', async () => {
     await run('t1')
     await pipeline.stopArmedRun({ sessionId: h.sessionId, token: 't1' }, 'stopped_by_owner', () => true)

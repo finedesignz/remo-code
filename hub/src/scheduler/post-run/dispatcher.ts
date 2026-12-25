@@ -12,6 +12,7 @@
  * actions per child finalize, route through the aggregator (T8.7) which
  * collects all child results and fires actions ONCE with an aggregate.
  */
+import { STOP_REASON } from '../../dispatch/stop-runs.ts'
 import type { ScheduledTask, RunStatus } from '../../db/scheduled-tasks-dal.ts'
 import { log } from '../../observability/logger'
 import { listActionsForTask } from '../../db/scheduled-tasks-dal.ts'
@@ -577,7 +578,9 @@ async function recordQcVerifiedFindings(args: FireCtxArgs): Promise<void> {
   }
 }
 
-function conditionMatches(action: PostRunAction, args: FireCtxArgs): boolean {
+export function conditionMatches(action: PostRunAction, args: { status: RunStatus; error?: string | null }): boolean {
+  // A run the owner stopped starts no further work; only the notifications still go out.
+  if (args.error === STOP_REASON && !action.type.startsWith('notify_')) return false
   switch (action.on) {
     case 'always': return true
     case 'success': return args.status === 'success'

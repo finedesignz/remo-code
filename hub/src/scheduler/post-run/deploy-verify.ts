@@ -56,7 +56,7 @@ async function resolveReportSession(
 /** Post the verify report into a session (persisted + broadcast to web). */
 async function reportToChat(sessionId: string, runId: string, body: string): Promise<void> {
   try {
-    const msg = await insertMessage(sessionId, 'assistant', body)
+    const msg = await insertMessage(sessionId, 'assistant', body, `report:deploy-verify:${runId}`)
     broadcastToSubscribers(sessionId, {
       type: 'message',
       session_id: sessionId,
