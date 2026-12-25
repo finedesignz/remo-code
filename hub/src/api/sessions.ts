@@ -197,9 +197,9 @@ sessions.post('/cloud', async (c) => {
 sessions.delete('/:id', async (c) => {
   const userId = c.get('userId') as string
   const sessionId = c.req.param('id')
+  // Ownership first: everything below acts on the live channel, which is not user-scoped.
+  if (!(await getSession(sessionId, userId).catch(() => null))) return c.json({ error: 'not found' }, 404)
   try {
-    // Ownership first: everything below acts on the live channel, which is not user-scoped.
-    if (!(await getSession(sessionId, userId))) return c.json({ error: 'not found' }, 404)
     const channel = getChannel(sessionId)
     if (channel) {
       try { channel.ws.send(JSON.stringify({ type: 'shutdown', reason: 'user_disconnect' })) } catch {}
