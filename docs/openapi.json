@@ -4546,6 +4546,202 @@
         }
       }
     },
+    "/api/receipts": {
+      "get": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "What automation did for the caller, newest first",
+        "description": "Read-only feed over the existing automation ledgers: automated turns, auto-dev runs, self-heal attempts, client-site work, scheduled-task checks, limits reached, and automation stops and resumes. A global stop never says who engaged it or why.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma list of: turn, auto_dev, heal, site_work, task_check, limit, switch (default all)"
+            },
+            "required": false,
+            "name": "kinds",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90,
+              "description": "Window in days (default 30)"
+            },
+            "required": false,
+            "name": "days",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "`next_cursor` of the previous page"
+            },
+            "required": false,
+            "name": "before",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "Page size (default 50)"
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page. `counts` (receipts per kind in the window) is on the first page only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "receipts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "turn",
+                              "auto_dev",
+                              "heal",
+                              "site_work",
+                              "task_check",
+                              "limit",
+                              "switch"
+                            ]
+                          },
+                          "at": {
+                            "type": "string"
+                          },
+                          "subject": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "status": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "detail": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "repo": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "url": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "session_id": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "session_name": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "task_name": {
+                            "type": "string",
+                            "nullable": true
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "at",
+                          "subject",
+                          "status",
+                          "detail",
+                          "repo",
+                          "url",
+                          "session_id",
+                          "session_name",
+                          "task_id",
+                          "task_name"
+                        ]
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "counts": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "number"
+                      }
+                    }
+                  },
+                  "required": [
+                    "receipts",
+                    "next_cursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/orchestrator/run-log": {
       "get": {
         "tags": [

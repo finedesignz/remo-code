@@ -1924,6 +1924,142 @@ To perform this operation, you must be authenticated by means of one of the foll
 bearerAuth
 </aside>
 
+## What automation did for the caller, newest first
+
+> Code samples
+
+```shell
+# You can also use wget
+curl -X GET https://app.remo-code.com/api/receipts \
+  -H 'Accept: application/json' \
+  -H 'Authorization: Bearer {access-token}'
+
+```
+
+```javascript
+
+const headers = {
+  'Accept':'application/json',
+  'Authorization':'Bearer {access-token}'
+};
+
+fetch('https://app.remo-code.com/api/receipts',
+{
+  method: 'GET',
+
+  headers: headers
+})
+.then(function(res) {
+    return res.json();
+}).then(function(body) {
+    console.log(body);
+});
+
+```
+
+`GET /api/receipts`
+
+Read-only feed over the existing automation ledgers: automated turns, auto-dev runs, self-heal attempts, client-site work, scheduled-task checks, limits reached, and automation stops and resumes. A global stop never says who engaged it or why.
+
+<h3 id="what-automation-did-for-the-caller,-newest-first-parameters">Parameters</h3>
+
+|Name|In|Type|Required|Description|
+|---|---|---|---|---|
+|kinds|query|string|false|none|
+|days|query|integer|false|none|
+|before|query|string|false|none|
+|limit|query|integer|false|none|
+
+> Example responses
+
+> 200 Response
+
+```json
+{
+  "receipts": [
+    {
+      "id": "string",
+      "kind": "turn",
+      "at": "string",
+      "subject": "string",
+      "status": "string",
+      "detail": "string",
+      "repo": "string",
+      "url": "string",
+      "session_id": "string",
+      "session_name": "string",
+      "task_id": "string",
+      "task_name": "string"
+    }
+  ],
+  "next_cursor": "string",
+  "counts": {
+    "property1": 0,
+    "property2": 0
+  }
+}
+```
+
+<h3 id="what-automation-did-for-the-caller,-newest-first-responses">Responses</h3>
+
+|Status|Meaning|Description|Schema|
+|---|---|---|---|
+|200|[OK](https://tools.ietf.org/html/rfc7231#section-6.3.1)|One page. `counts` (receipts per kind in the window) is on the first page only.|Inline|
+|400|[Bad Request](https://tools.ietf.org/html/rfc7231#section-6.5.1)|Invalid query parameters|Inline|
+|401|[Unauthorized](https://tools.ietf.org/html/rfc7235#section-3.1)|Missing or invalid session|Inline|
+
+<h3 id="what-automation-did-for-the-caller,-newest-first-responseschema">Response Schema</h3>
+
+Status Code **200**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» receipts|[object]|true|none|none|
+|»» id|string|true|none|none|
+|»» kind|string|true|none|none|
+|»» at|string|true|none|none|
+|»» subject|string¦null|true|none|none|
+|»» status|string¦null|true|none|none|
+|»» detail|string¦null|true|none|none|
+|»» repo|string¦null|true|none|none|
+|»» url|string¦null|true|none|none|
+|»» session_id|string¦null|true|none|none|
+|»» session_name|string¦null|true|none|none|
+|»» task_id|string¦null|true|none|none|
+|»» task_name|string¦null|true|none|none|
+|» next_cursor|string¦null|true|none|none|
+|» counts|object|false|none|none|
+|»» **additionalProperties**|number|false|none|none|
+
+#### Enumerated Values
+
+|Property|Value|
+|---|---|
+|kind|turn|
+|kind|auto_dev|
+|kind|heal|
+|kind|site_work|
+|kind|task_check|
+|kind|limit|
+|kind|switch|
+
+Status Code **400**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+Status Code **401**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+<aside class="warning">
+To perform this operation, you must be authenticated by means of one of the following methods:
+bearerAuth
+</aside>
+
 <h1 id="remo-code-hub-orchestrator">orchestrator</h1>
 
 ## Read the caller's throwaway-repo proof run (latest plus up to 5 earlier runs)
