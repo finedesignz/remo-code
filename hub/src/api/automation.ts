@@ -142,13 +142,17 @@ async function resolveScope(c: any): Promise<Resolved> {
 automationApi.get('/kill-switch', async (c) => {
   const userId = c.get('userId') as string
   const raw = await getKillSwitchState({ userId })
-  const names = await sessionNames(userId, raw.sessions.flatMap((r) => (r.session_id ? [r.session_id] : [])))
+  // Names are cosmetic: a failed lookup must not hide whether automation is stopped.
+  const names = await sessionNames(userId, raw.sessions.flatMap((r) => (r.session_id ? [r.session_id] : []))).catch((err: any) => {
+    console.warn(`[automation-api] session name lookup failed: ${err?.message ?? err}`)
+    return null
+  })
   const state = {
     ...raw,
     sessions: raw.sessions.map((r) => ({
       ...r,
-      session_name: names.get(r.session_id ?? '') ?? null,
-      session_deleted: !names.has(r.session_id ?? ''),
+      session_name: names?.get(r.session_id ?? '') ?? null,
+      session_deleted: names ? !names.has(r.session_id ?? '') : false,
     })),
   }
   // QC m1: the global row is an operator record (who engaged it and why). A non-admin

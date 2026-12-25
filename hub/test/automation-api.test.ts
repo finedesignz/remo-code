@@ -13,11 +13,13 @@ let ownedSessions = new Set<string>()
 let resetResult: any = { ok: true }
 let engageAlready = false
 let releaseResult = true
+let namesThrow = false
 
 mock.module('../src/db/postgres.ts', () => ({
   // Session ownership: values [sessionId, userId].
   sql: async (_s: TemplateStringsArray, ...vals: any[]) => {
     if (Array.isArray(vals[0])) {
+      if (namesThrow) throw new Error('names boom')
       // Session display names: values [ids, userId].
       calls.push({ fn: 'names', args: vals })
       return vals[0].filter((id: string) => ownedSessions.has(`${vals[1]}:${id}`)).map((id: string) => ({ id, name: `name of ${id}` }))
@@ -373,4 +375,14 @@ describe('D-07 static pin', () => {
     expect(src).toContain('resumeOrphansForSupervisor')
     expect(src).not.toContain('resumeOrphanSessionsForUser')
   })
+})
+
+test('a failed session-name lookup still reports the switch, and never calls the session deleted', async () => {
+  stateOverride = { env: false, global: null, user: null, sessions: [{ id: 'k', scope: 'session', session_id: 's1', user_id: 'u1', engaged: true }] }
+  namesThrow = true
+  const res = await appAs('u1', 'user').request('/api/automation/kill-switch')
+  namesThrow = false
+  stateOverride = null
+  expect(res.status).toBe(200)
+  expect(((await res.json()) as any).sessions[0]).toMatchObject({ engaged: true, session_name: null, session_deleted: false })
 })
