@@ -32,8 +32,8 @@ import {
   type PostRunAction,
 } from '../scheduler/post-run/schema.ts'
 import { buildTaskName, type TaskType, type TargetKind } from '../scheduler/auto-name.ts'
-import { listSessions } from '../db/dal.ts'
-import { listSupervisorsForUser } from '../db/supervisor-dal.ts'
+import { listSessions, getSession } from '../db/dal.ts'
+import { listSupervisorsForUser, getSupervisor } from '../db/supervisor-dal.ts'
 import { validateTaskQcCadence } from '../task-qc/flags.ts'
 
 export const scheduledTasks = new Hono()
@@ -249,6 +249,22 @@ async function detectCyclesForUser(
   return detectChainCycles(graph)
 }
 
+/** A `target_id` must name something this account owns. Returns the error code, or null. */
+async function unownedTarget(
+  userId: string,
+  kind: string | undefined,
+  targetId: string | null | undefined,
+): Promise<string | null> {
+  if (!targetId) return null
+  if (kind === 'session') {
+    return (await getSession(targetId, userId)) ? null : 'session_not_found'
+  }
+  if (kind === 'supervisor') {
+    return (await getSupervisor(targetId, userId)) ? null : 'supervisor_not_found'
+  }
+  return null
+}
+
 /**
  * Resolve the user's sessions + supervisors and compose the locked prefix
  * + final name. The server's prefix is authoritative on persist — the
@@ -337,6 +353,9 @@ scheduledTasks.post('/', async (c) => {
   if (data.task_type === 'task_qc') {
     return c.json({ error: 'task_qc_machine_seeded' }, 400)
   }
+
+  const badTarget = await unownedTarget(userId, data.target_kind, data.target_id)
+  if (badTarget) return c.json({ error: badTarget }, 404)
 
   // ── Milestone once: one-time task branch ───────────────────────────────────
   // A 'once' task carries no cron; it needs a valid `run_at` and reuses the
@@ -576,6 +595,13 @@ scheduledTasks.patch('/:id', async (c) => {
   // with target_kind='session' / target_id=null routed at dispatch time).
   const touchesTargeting =
     data.target_kind !== undefined || data.target_id !== undefined
+
+  // Only a CHANGED target is checked, so re-saving a task whose session was since
+  // removed still works (dispatch refuses foreign ids on its own).
+  if (effective.target_kind !== existing.target_kind || effective.target_id !== existing.target_id) {
+    const badTarget = await unownedTarget(userId, effective.target_kind, effective.target_id)
+    if (badTarget) return c.json({ error: badTarget }, 404)
+  }
 
   const v = validateInputs({
     // Validate the (possibly derived) effective cron when rules changed too.

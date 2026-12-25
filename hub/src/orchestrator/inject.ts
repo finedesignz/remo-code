@@ -247,6 +247,11 @@ export async function injectOrchestratorPrompt(
 ): Promise<InjectOutcome> {
   const { userId, sessionId, token, prompt } = input
 
+  // The task row carries the session id it was created with: a live channel owned
+  // by another account is never a target.
+  const owner = getChannel(sessionId)?.userId
+  if (owner && owner !== userId) return { kind: 'no_session' }
+
   // OFFLINE-or-GHOST target. Legacy behaviour is `no_session`. BSA-02 converts
   // this into a GATED opt-in autospawn; ANY gate not satisfied falls back to
   // `no_session`. fix/ghost-session-reaper: a ghost (online + hostname=NULL) has

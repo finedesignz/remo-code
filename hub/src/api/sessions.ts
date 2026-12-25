@@ -27,6 +27,7 @@ import { randomUUID } from 'node:crypto'
 import { isAutomationHalted, haltBeforeMachineSend, reserveInject, releaseInject } from '../dispatch/automation-controls.ts'
 import { linkCloudSession, normalizeCloudSessionId } from '../db/cloud-sessions-dal.ts'
 import path from 'node:path'
+import { isHubOperator } from '../auth/ownership.ts'
 
 const CreateSessionBody = z.object({
   name: z.string().min(1).max(100).trim(),
@@ -197,6 +198,8 @@ sessions.delete('/:id', async (c) => {
   const userId = c.get('userId') as string
   const sessionId = c.req.param('id')
   try {
+    // Ownership first: everything below acts on the live channel, which is not user-scoped.
+    if (!(await getSession(sessionId, userId))) return c.json({ error: 'not found' }, 404)
     const channel = getChannel(sessionId)
     if (channel) {
       try { channel.ws.send(JSON.stringify({ type: 'shutdown', reason: 'user_disconnect' })) } catch {}
@@ -822,6 +825,8 @@ sessions.post('/:id/create-github-repo', async (c) => {
   const sessionId = c.req.param('id')
   const session = await getSession(sessionId, userId)
   if (!session) return c.json({ error: 'not_found' }, 404)
+  // The repo is created with the hub's own GitHub credential, in whatever `org` is asked for.
+  if (!(await isHubOperator(userId))) return c.json({ error: 'forbidden', reason: 'operator_only' }, 403)
 
   const body = await c.req.json().catch(() => ({}))
   const parsed = CreateGithubRepoBody.safeParse(body)
