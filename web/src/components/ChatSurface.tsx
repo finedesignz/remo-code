@@ -638,7 +638,7 @@ export function ChatSurface(props: ChatSurfaceProps) {
     onSend(content, images.length > 0 ? images : undefined)
     // Reading files takes time: leave alone a session switched to, or text typed, meanwhile.
     if (sessionIdRef.current !== target) {
-      try { if (localStorage.getItem(draftKey(target)) === input) localStorage.removeItem(draftKey(target)) } catch {}
+      try { if (localStorage.getItem(draftKey(target)) === input.slice(0, MAX_DRAFT_SIZE)) localStorage.removeItem(draftKey(target)) } catch {}
       return
     }
     setAttachedFiles(prev => prev.filter(f => !attachedFiles.includes(f)))

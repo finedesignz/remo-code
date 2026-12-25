@@ -65,7 +65,8 @@ export function useChatSurface({
 
   const onHistoryErrorRef = useRef(onHistoryError)
   const fetchSeqRef = useRef(0)
-  const hasHistoryRef = useRef(false)
+  // Oldest message of the seed. Fetches never add anything older (the hub ignores `limit`).
+  const seedStartRef = useRef(-Infinity)
 
   useEffect(() => { sessionIdRef.current = sessionId }, [sessionId])
   useEffect(() => { onHistoryErrorRef.current = onHistoryError })
@@ -88,14 +89,8 @@ export function useChatSurface({
       .then((data: ChatMessage[]) => {
         // Guard against a late response for a stale session or an older request
         if (!current()) return
-        const refetch = hasHistoryRef.current
-        hasHistoryRef.current = true
-        setMessages(prev => {
-          // A refetch fills gaps. It must not prepend older history to a cell that was
-          // seeded with recent messages only (the hub ignores `limit`).
-          const from = refetch && prev.length > 0 ? Date.parse(prev[0].created_at) : -Infinity
-          return mergeHistory(prev, data.filter(m => !(Date.parse(m.created_at) < from)), sessionId)
-        })
+        const wanted = data.filter(m => !(Date.parse(m.created_at) < seedStartRef.current))
+        setMessages(prev => mergeHistory(prev, wanted, sessionId))
         setLoading(false)
       })
       .catch((err: unknown) => {
@@ -113,7 +108,7 @@ export function useChatSurface({
     if (shownSessionRef.current !== sessionId) setMessages([])
     shownSessionRef.current = sessionId
     setHistoryError(false)
-    hasHistoryRef.current = false
+    seedStartRef.current = seedMessages?.length ? Date.parse(seedMessages[0].created_at) : -Infinity
     fetchSeqRef.current++ // whatever is in flight is for the previous session or token
     if (!sessionId) {
       setMessages([])
@@ -121,7 +116,6 @@ export function useChatSurface({
       return
     }
     if (seedMessages) {
-      hasHistoryRef.current = true
       setMessages(seedMessages)
       setLoading(false)
       return

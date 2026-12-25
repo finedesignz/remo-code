@@ -151,7 +151,7 @@ The per-session data engine for **self-owned** surfaces. Wire-compatible with th
 **Returns:** `{ messages, loading, historyError, reloadHistory, activity, sendMessage, respondPermission, respondQuestion }`.
 
 **Responsibilities:**
-- Fetch initial history (`GET …?limit=historyLimit`) unless `seedMessages` given, and again after a reconnect, when only messages from the first one on screen onward are added. The hub currently ignores `limit` and returns the whole history.
+- Fetch initial history (`GET …?limit=historyLimit`) unless `seedMessages` given, and again after a reconnect. A seeded cell never gains messages older than its seed. The hub currently ignores `limit` and returns the whole history.
 - Merge a fetched history with live messages through `mergeHistory` (`web/src/lib/merge-history.ts`, shared with `useChat`), so a message that arrives during the fetch is kept. A failed fetch leaves the list alone and sets `historyError`.
 - On subscribe: `send({ type:'subscribe', session_ids:[sessionId] })` (`:97`).
 - **`text_delta` RAF-coalescing** (`:99-118`): deltas accumulate in a `createRafBatcher`, flushed **once per animation frame** as a single `setMessages` (grouped by `message_id`, appended to the matching placeholder). Hub-side throttling is **forbidden** — it would break the scheduled-tasks event-ordering contract (`:19-21`).

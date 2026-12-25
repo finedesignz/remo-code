@@ -230,3 +230,13 @@ test('cell: a reconnect fills gaps but does not prepend history older than the s
   expect(out.messages.map((m: any) => m.id).join()).toBe('m3,m4,m5')
   await v.unmount()
 })
+
+test('cell: a message missed while down is recovered even if a newer one arrives first', async () => {
+  const h = await mountHook('cell')
+  await requests[0].ok([])
+  await h.set({ sessionId: 's1', connectionId: 2 })
+  await live(msg(2))
+  await requests[1].ok([msg(1)])
+  expect(h.ids()).toBe('m1,m2')
+  await h.unmount()
+})
