@@ -78,7 +78,7 @@ export function UsageTab({ token, profile, onUpdateProfile, subscribe }: Props) 
     <div className="px-4 md:px-6 lg:px-8 py-5 w-full max-w-7xl mx-auto space-y-5">
       {alert && <LeakAlertBanner alert={alert} onDismiss={dismiss} />}
       <AutomationSwitchCard token={token} isAdmin={profile.role === "admin"} />
-      <AutomationCountersCard token={token} />
+      <AutomationCountersCard token={token} subscribe={subscribe} />
       <CostCards summary={summary} error={error} />
       <LimitsCard summary={summary} />
       <ProgrammaticCreditCard summary={summary} />

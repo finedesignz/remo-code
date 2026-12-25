@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { AutomationCountersView, counterLabel, counterStatus, VISIBLE_COUNTERS } from '../src/components/AutomationCountersCard'
-import { counterErrorMessage, type LifetimeCounter, type LifetimeCounters } from '../src/hooks/useAutomationCounters'
+import { counterErrorMessage, movesCounters, type LifetimeCounter, type LifetimeCounters } from '../src/hooks/useAutomationCounters'
 import { HubFetchError } from '../src/lib/api'
 
 const counter = (over: Partial<LifetimeCounter> = {}): LifetimeCounter => ({
@@ -70,5 +70,24 @@ describe('counterErrorMessage', () => {
     const e = new HubFetchError('unauthorized', 401, { error: 're_auth_required' })
     expect(counterErrorMessage(e)).toContain('sign-in from the last 15 minutes')
     expect(counterErrorMessage(new Error('nope'))).toBe('nope')
+  })
+})
+
+describe('keeping the counts current', () => {
+  test('re-reads when a turn finishes or the switch changes, not on other events', () => {
+    expect(movesCounters({ type: 'session_status', status: 'online' })).toBe(true)
+    expect(movesCounters({ type: 'automation_switch_changed' })).toBe(true)
+    expect(movesCounters({ type: 'session_status', status: 'thinking' })).toBe(false)
+    expect(movesCounters({ type: 'message' })).toBe(false)
+  })
+
+  test('says a reset happened even when it emptied the list', () => {
+    const out = renderToStaticMarkup(
+      createElement(AutomationCountersView, {
+        data: list([]), loadError: null, actionError: null, note: 'Count reset.', busy: false,
+        expanded: false, onToggle: () => {}, onReset: () => {},
+      }),
+    )
+    expect(out).toContain('Count reset.')
   })
 })

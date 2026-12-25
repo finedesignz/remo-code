@@ -58,16 +58,18 @@ export interface AutomationCountersViewProps {
   data: LifetimeCounters | null
   loadError: string | null
   actionError: string | null
+  note?: string | null
   busy: boolean
   expanded: boolean
   onToggle: () => void
   onReset: (counter: LifetimeCounter) => void
 }
 
-export function AutomationCountersView({ data, loadError, actionError, busy, expanded, onToggle, onReset }: AutomationCountersViewProps) {
+export function AutomationCountersView({ data, loadError, actionError, note, busy, expanded, onToggle, onReset }: AutomationCountersViewProps) {
   const counters = data?.counters ?? []
   const error = actionError ?? (loadError ? `Couldn't read the run limits: ${loadError}` : null)
-  if (counters.length === 0 && !error) return null
+  // A reset of the only counter empties the list; the card stays to say it happened.
+  if (counters.length === 0 && !error && !note) return null
   const shown = expanded ? counters : counters.slice(0, VISIBLE_COUNTERS)
   const toggle = expanded ? 'Show fewer' : `Show all ${counters.length}`
   const unlisted = data ? data.total - counters.length : 0
@@ -120,14 +122,15 @@ export function AutomationCountersView({ data, loadError, actionError, busy, exp
       {expanded && unlisted > 0 && (
         <p className="text-xs text-[var(--text-muted)]">{unlisted} lower counts are not listed.</p>
       )}
+      {note && !error && <p role="status" className="text-xs text-[var(--text-muted)]">{note}</p>}
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
     </Card>
   )
 }
 
-export function AutomationCountersCard({ token }: { token: string }) {
+export function AutomationCountersCard({ token, subscribe }: { token: string; subscribe: (handler: (msg: any) => void) => () => void }) {
   const { connectionId } = useWebSocketContext()
-  const { data, loadError, actionError, busy, reset } = useAutomationCounters(token, connectionId)
+  const { data, loadError, actionError, note, busy, reset } = useAutomationCounters(token, connectionId, subscribe)
   const [expanded, setExpanded] = useState(false)
   const [confirm, setConfirm] = useState<LifetimeCounter | null>(null)
 
@@ -137,6 +140,7 @@ export function AutomationCountersCard({ token }: { token: string }) {
         data={data}
         loadError={loadError}
         actionError={actionError}
+        note={note}
         busy={busy}
         expanded={expanded}
         onToggle={() => setExpanded((v) => !v)}
