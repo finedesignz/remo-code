@@ -72,7 +72,6 @@ mock.module('../src/ws/supervisor-registry.ts', () => ({
 // not wait on a real query and land inside the next test.
 mock.module('../src/auth/ownership.ts', () => ({
   isForeignSession: async () => false,
-  isForeignSupervisor: async () => false,
   isHubOperator: async () => true,
 }))
 
