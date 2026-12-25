@@ -100,9 +100,11 @@ export type RepoKeyByPath = ReadonlyMap<string, string>
 async function inventoryRepoKeys(userId: string): Promise<RepoKeyByPath> {
   // Loaded on use: a static import would tie every module that only reserves a slot to
   // the WebSocket layer.
-  const { getUserInventory } = await import('../ws/supervisor-registry.ts')
+  const registry = await import('../ws/supervisor-registry.ts')
   const keys = new Map<string, string>()
-  for (const r of getUserInventory(userId)?.repos ?? []) {
+  // Every host's scan: the last one to report must not erase another host's worktrees.
+  const repos = registry.getUserRepoEntries?.(userId) ?? registry.getUserInventory(userId)?.repos ?? []
+  for (const r of repos) {
     if (r.git_origin_github) keys.set(normPath(r.local_path), buildRepoKey(r.git_origin_github))
   }
   return keys
@@ -128,7 +130,10 @@ function sessionRepoKey(s: SessionRow, inventory: RepoKeyByPath): string | null 
   return s.repo_key?.toLowerCase() ?? inventory.get(normPath(s.project_dir ?? '')) ?? null
 }
 
-/** One entry per live CLI. Exported for unit tests. */
+/**
+ * One entry per live CLI: per session and directory, since worktrees started without a
+ * handle all connect to their repo's primary session. Exported for unit tests.
+ */
 export function collectLiveSessions(
   sessions: SessionRow[],
   runs: OpenRunRow[],
@@ -136,15 +141,13 @@ export function collectLiveSessions(
 ): LiveEntry[] {
   const byId = new Map(sessions.map((s) => [s.id, s]))
   const live = new Map<string, LiveEntry>()
-  const entryFor = (s: SessionRow): LiveEntry => {
-    let e = live.get(s.id)
+  const backed = new Set<string>()
+  const entryFor = (s: SessionRow, dir: string): LiveEntry => {
+    const key = `${s.id}\n${dir}`
+    let e = live.get(key)
     if (!e) {
-      e = {
-        sessionId: s.id,
-        paths: new Set(s.project_dir ? [normPath(s.project_dir)] : []),
-        repoKey: sessionRepoKey(s, inventory),
-      }
-      live.set(s.id, e)
+      e = { sessionId: s.id, paths: new Set(dir ? [dir] : []), repoKey: sessionRepoKey(s, inventory) }
+      live.set(key, e)
     }
     return e
   }
@@ -154,15 +157,17 @@ export function collectLiveSessions(
     const s = r.session_id ? byId.get(r.session_id) : undefined
     if (s?.is_orchestrator) continue
     const p = normPath(r.repo_path)
-    if (s) entryFor(s).paths.add(p)
+    if (s) {
+      entryFor(s, p)
+      backed.add(s.id)
+    }
     // No session row: not connected yet, or the row was deleted under a live run.
     else unbound.push({ sessionId: null, paths: new Set([p]), repoKey: repoKeyFromPath(r.repo_path, inventory) })
   }
 
-  const backed = new Set(live.keys())
   for (const s of sessions) {
     if (!s.connected || s.is_orchestrator || backed.has(s.id)) continue
-    const e = entryFor(s)
+    const e = entryFor(s, s.project_dir ? normPath(s.project_dir) : '')
     // The run that started this session may still be unbound: same CLI, count it once.
     const i = unbound.findIndex((u) => [...u.paths].some((p) => e.paths.has(p)))
     if (i >= 0) unbound.splice(i, 1)
@@ -195,9 +200,20 @@ export function decideSessionCaps(
       : undefined
   const sessionId = target.additional ? null : (target.sessionId ?? row?.id ?? null)
 
-  const others = collectLiveSessions(sessions, runs, inventory).filter(
-    (e) => e.sessionId === null || e.sessionId !== sessionId,
-  )
+  const units = collectLiveSessions(sessions, runs, inventory)
+  const primaries = new Set(sessions.filter((s) => s.session_handle === null).map((s) => s.id))
+  const sharedDirs = units.filter((u) => u.sessionId === sessionId).length > 1
+  /** The CLI this start replaces, which therefore does not count against it. */
+  const replaced = (e: LiveEntry): boolean => {
+    if (target.additional || e.sessionId === null) return false
+    const inTargetDir = !!targetPath && e.paths.has(targetPath)
+    if (sessionId !== null) {
+      return e.sessionId === sessionId && (!sharedDirs || !targetPath || inTargetDir)
+    }
+    // A worktree folder with no row of its own runs under its repo's primary session.
+    return !target.sessionId && inTargetDir && primaries.has(e.sessionId)
+  }
+  const others = units.filter((e) => !replaced(e))
 
   const repoKey = (row && sessionRepoKey(row, inventory)) ?? repoKeyFromPath(target.repoPath, inventory)
   if (repoKey || targetPath) {

@@ -134,6 +134,20 @@ describe('collectLiveSessions', () => {
   })
 })
 
+describe('worktrees sharing their repo’s primary session', () => {
+  const sessions = [row('a', { connected: true })]
+  const runs = [run('a'), run('a', '/repo/app-wt1')]
+  const inventory = new Map([1, 2].map((n) => [`/repo/app-wt${n}`, KEY]))
+
+  test('each directory is its own CLI, and restarting one of them is still allowed', () => {
+    expect(collectLiveSessions(sessions, runs, inventory)).toHaveLength(2)
+    expect(decideSessionCaps({ sessionId: null, repoPath: '/repo/app-wt2' }, sessions, runs, caps, inventory))
+      .toEqual({ ok: false, scope: 'repo', running: 2, cap: 2 })
+    expect(decideSessionCaps({ sessionId: null, repoPath: '/repo/app-wt1' }, sessions, runs, caps, inventory).ok).toBe(true)
+    expect(decideSessionCaps({ sessionId: 'a', repoPath: '/repo/app' }, sessions, runs, caps, inventory).ok).toBe(true)
+  })
+})
+
 const maybe = HAS_TEST_DB ? describe : describe.skip
 
 maybe('session caps on real Postgres', () => {

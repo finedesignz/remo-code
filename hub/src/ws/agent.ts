@@ -1,6 +1,7 @@
 import type { ServerWebSocket } from 'bun'
 import { AgentInbound } from './agent-protocol'
 import { TermFrame, isTermFrameType, isAgentToHubTermType } from './term-protocol'
+import { bindOpenRunToSession } from '../db/session-caps-dal'
 import { verifyApiKeyWithScope, verifyApiKey, findOrCreateAgentSession, findOrCreateAgentSessionV2, findOrCreateRootlessSession, updateSessionStatus as setSessionStatus, insertMessage, insertAssistantPlaceholder, appendToMessage, finalizeMessage, getUserSystemPrompt, getUserInstructions, recentlyDisconnectedForProjectDir, updateSessionAgentInfo, getSessionHostname, getSupervisorHostnameForApiKey, backfillSessionHostname } from '../db/dal'
 import { bindAgentSessionByHandle } from '../db/session-handle-dal'
 import type { SupervisorSessionInventoryT } from './supervisor-protocol'
@@ -492,6 +493,18 @@ export async function handleAgentMessage(ws: ServerWebSocket<AgentWsData>, raw: 
     try { await backfillSessionHostname(session.id, effectiveHostname || null) } catch {}
 
     await setSessionStatus(session.id, 'online')
+
+    // MSESS-05: a run for a directory with no session yet was reserved without a
+    // session id. Now that the primary session exists, tie the two together so
+    // the session caps and Stop see them as one. An extra session's run carries
+    // its id from the start. Best effort: a failure must not fail the auth.
+    if (!sessionHandle && projectDir) {
+      try {
+        await bindOpenRunToSession(userId, session.id, projectDir)
+      } catch (e: any) {
+        log.warn('agent.bind_run_failed', { session_id: session.id, error: e?.message })
+      }
+    }
 
     // Phase 05: handle rootless ambient-session advertisement.
     // The agent sends `rootless_sessions: ['claude','codex'?]` to opt-in to

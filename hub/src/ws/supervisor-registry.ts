@@ -115,8 +115,17 @@ export interface UserInventory {
 }
 const inventoryByUser = new Map<string, UserInventory>()
 
+const repoScansByUser = new Map<string, Map<string, InventoryRepoEntry[]>>()
+
 export function setUserInventory(userId: string, inv: UserInventory) {
   inventoryByUser.set(userId, inv)
+  let scans = repoScansByUser.get(userId)
+  if (!scans) repoScansByUser.set(userId, (scans = new Map()))
+  scans.set(inv.supervisor_id, inv.repos)
+}
+/** The latest repo scan of every host, not only the one that reported last. */
+export function getUserRepoEntries(userId: string): InventoryRepoEntry[] {
+  return [...(repoScansByUser.get(userId)?.values() ?? [])].flat()
 }
 export function getUserInventory(userId: string): UserInventory | undefined {
   return inventoryByUser.get(userId)

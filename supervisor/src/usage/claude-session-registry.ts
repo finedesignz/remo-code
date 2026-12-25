@@ -70,6 +70,29 @@ export function listClaudeProcesses(registryDir: string): ClaudeProcessEntry[] {
     .sort((a, b) => a.startedAt - b.startedAt)
 }
 
+/**
+ * The conversations any registered process other than `ownPid` is in, including entries
+ * rejected above (headless runs report their own usage). Their transcripts are not ours.
+ */
+export function listOtherConversationIds(registryDir: string, ownPid?: number): Set<string> {
+  const ids = new Set<string>()
+  try {
+    for (const n of readdirSync(registryDir)) {
+      const m = /^(\d+)\.json$/.exec(n)
+      if (!m || Number(m[1]) === ownPid) continue
+      try {
+        const id = JSON.parse(readFileSync(join(registryDir, n), 'utf8'))?.sessionId
+        if (typeof id === 'string') ids.add(id)
+      } catch {
+        /* caught mid-write or unreadable: nothing to exclude */
+      }
+    }
+  } catch {
+    /* no registry */
+  }
+  return ids
+}
+
 /** True when some CLI on this host writes the registry, so a missing entry means "not yet" rather than "never". */
 export function hasClaudeRegistry(registryDir: string): boolean {
   try {
