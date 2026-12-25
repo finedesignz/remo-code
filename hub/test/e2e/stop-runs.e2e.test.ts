@@ -178,6 +178,13 @@ maybeDescribe('stop runs in progress e2e', () => {
     expect((await stop.stopRunningRuns(h.userId, fake)).stopped).toHaveLength(1)
   })
 
+  test("a long run's late reply does not count as the answer to a person waiting behind it", async () => {
+    await say('user', '2 hours') // the long run's own prompt
+    await say('user', '10 minutes') // a person, queued behind it
+    await say('assistant', '1 second')
+    await expectLeftInUse()
+  })
+
   test("a report the hub writes does not hide a person's unanswered turn", async () => {
     await say('user', '2 minutes')
     await h.sql`
