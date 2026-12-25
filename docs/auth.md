@@ -136,4 +136,4 @@ oldest account):
 | Create GitHub repo from a session | gateway GitHub token | 403 `operator_only` |
 | Adopt installations from the GitHub App's list | App private key | 403 `operator_only` (`/sync`), no auto-sync |
 
-A GitHub installation linked to one account is never moved to another unless it was revoked.
+A GitHub installation linked to one account is not moved to another unless it was revoked. The one exception: the operator connecting that single installation through `/api/github/callback` takes it back from a non-operator. Only the operator can link through the callback or `/sync`.
