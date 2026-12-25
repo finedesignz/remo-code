@@ -156,7 +156,9 @@ function sessionKey(spec: Pick<RunSpec, 'repoPath' | 'sessionHandle'>): string {
 
 /** One key per directory, whatever the spelling: the hub may send one host path with either slash. */
 export function dirKey(path: string): string {
-  const s = path.replace(/\\/g, '/').replace(/\/+$/, '')
+  const slashed = path.replace(/\\/g, '/')
+  // A filesystem root is all slashes: keep one, so it is not the same key as no path at all.
+  const s = slashed.replace(/\/+$/, '') || slashed.slice(0, 1)
   return process.platform === 'win32' ? s.toLowerCase() : s
 }
 
