@@ -187,7 +187,7 @@ function ReceiptExport({ token, kinds, days }: { token: string; kinds: ReceiptKi
     setNote(null)
     try {
       const { truncated } = await downloadReceipts(token, { kinds, days })
-      if (truncated) setNote({ text: 'The file holds only the newest rows. Pick a shorter period to get the rest.', bad: false })
+      if (truncated) setNote({ text: 'The file holds only the newest 10,000 rows. Export one type at a time to reach further back.', bad: false })
     } catch (e: any) {
       setNote({ text: `Couldn't export: ${e?.message ?? 'request failed'}`, bad: true })
     } finally {
