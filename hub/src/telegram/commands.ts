@@ -46,7 +46,8 @@ export type ParsedCommand =
 const CMD_RE = /^\s*\/([a-zA-Z][a-zA-Z0-9_]*)(?:@\w+)?(?:\s+([\s\S]*))?$/;
 // The emergency stop is matched loosely ("/halt!", "/ halt", "//halt", "@bot /halt"): a near miss must never
 // reach a session as a prompt. Invisible characters are dropped and a full-width slash counts as "/".
-const HALT_RE = /^\s*(?:@\w+\s+)?\/[\s/]*halt\b/i;
+// With a space or a second slash it counts only when nothing follows: "// halt on error" is a code comment.
+const HALT_RE = /^\s*(?:@\w+\s+)?\/(?:halt\b|[\s/]+halt\b(?:@\w+)?[\s!.]*$)/i;
 const looksLikeHalt = (text: string): boolean =>
   HALT_RE.test(text.replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/\uFF0F/g, "/"));
 

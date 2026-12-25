@@ -678,6 +678,13 @@ describe("/halt - account automation kill switch", () => {
     expect(haltState.broadcasts).toHaveLength(0);
   });
 
+  test("a code comment or a question about halting is not the stop command", async () => {
+    const { parseCommand } = await import("../src/telegram/commands.ts");
+    for (const t of ["// halt the polling loop when the tab is hidden", "// Halt on first error\nfor (;;) {}", "/ halt endpoint returns 500, can you fix it", "please halt"]) {
+      expect(parseCommand(t).kind).not.toBe("halt");
+    }
+  });
+
   test("an unlinked chat cannot halt anything", async () => {
     expect((await send(844, "/halt", UNLINKED_CHAT)).outcome).toBe("silent_drop_unlinked");
     expect(haltState.rows).toHaveLength(0);
