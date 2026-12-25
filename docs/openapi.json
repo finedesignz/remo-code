@@ -1746,6 +1746,13 @@
                           },
                           "engaged_at": {
                             "type": "string"
+                          },
+                          "session_name": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "session_deleted": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -1756,7 +1763,9 @@
                           "engaged",
                           "reason",
                           "engaged_by",
-                          "engaged_at"
+                          "engaged_at",
+                          "session_name",
+                          "session_deleted"
                         ]
                       }
                     }

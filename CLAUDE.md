@@ -142,7 +142,7 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   (step-up / recent-auth gated; `re_auth_required` surfaces the fresh-magic-link hint inline),
   then the supervisor rescans. The first-run wizard still seeds the initial root (hub URL + API
   key + ≥1 root).
-- **Usage** — single "Claude Usage and Cost Controls" card (thresholds + daily cost cap merged);
+- **Usage** — the automation stop switch (`AutomationSwitchCard`), then a single "Claude Usage and Cost Controls" card (thresholds + daily cost cap merged);
   token counts under the `$` figures; autosave.
 - **Profile** — display name + timezone (autosave); no Telegram card (the hub `/api/telegram/*`
   bridge still runs — see telegram-bridge.md). Default session falls back to the orchestrator
@@ -614,7 +614,7 @@ Cross-cutting prose + all historical phase rollups: [docs/claude-architecture-no
   `POST /api/automation/lifetime/reset` call) or an env-raised cap. The owner gets a one-shot WARNING page at
   80% of the cap and an exhaustion page, each once per counter key and reset epoch. A resolved panel verdict
   (F-5a): indefinite recurrence without reauthorization is exactly what the ROADMAP SC-1 forbids.
-- **Owner emergency paths (no UI).** (1) API engage: `POST /api/automation/kill-switch/engage`
+- **Owner emergency paths.** (0) Web: the Automation card at the top of Settings > Usage (same routes and rules as the API). (1) API engage: `POST /api/automation/kill-switch/engage`
   (`{scope: global|user|session, session_id?, reason?}`), cookie or JWT, NO step-up, but behind the license
   gate, so it needs an ACTIVE license: an owner in an expired-grace state must use path (2). Global scope needs
   the admin role. Engage writes a row only; it never stops a running session or cancels an in-flight turn.

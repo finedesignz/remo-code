@@ -1432,7 +1432,9 @@ fetch('https://app.remo-code.com/api/automation/kill-switch',
       "engaged": true,
       "reason": "string",
       "engaged_by": "string",
-      "engaged_at": "string"
+      "engaged_at": "string",
+      "session_name": "string",
+      "session_deleted": true
     }
   ]
 }
@@ -1503,6 +1505,8 @@ Status Code **200**
 |»» reason|string¦null|true|none|none|
 |»» engaged_by|string|true|none|none|
 |»» engaged_at|string|true|none|none|
+|»» session_name|string¦null|true|none|none|
+|»» session_deleted|boolean|true|none|none|
 
 #### Enumerated Values
 
