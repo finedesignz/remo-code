@@ -157,19 +157,32 @@ function samePath(a: string | null | undefined, b: string | null | undefined): b
   return !!a && !!b && norm(a) === norm(b)
 }
 
+type RepoRef = { ident: string | null; path: string | null; hostname: string | null }
+
+/** Every session of one repo on one machine. */
+function sessionsOfRepo(sessions: CodeSession[], repo: RepoRef): CodeSession[] {
+  const here = sessions.filter((s) => isRepoSession(s)
+    && (!s.hostname || !repo.hostname || s.hostname.toLowerCase() === repo.hostname.toLowerCase()))
+  // A folder whose GitHub repo the hub cannot see is matched by path; its worktrees by that session's repo.
+  const repoKeys = new Set([repo.ident, ...here.filter((s) => samePath(s.project_dir, repo.path)).map((s) => s.repo_key)])
+  return here.filter((s) => samePath(s.project_dir, repo.path) || (!!s.repo_key && repoKeys.has(s.repo_key)))
+}
+
+/** The session another one is created from: the repo's primary on this machine, if it has one. */
+export function repoBaseSession(sessions: CodeSession[], repo: RepoRef): CodeSession | null {
+  const own = sessionsOfRepo(sessions, repo).filter((s) => !s.session_handle)
+  return own.find((s) => samePath(s.project_dir, repo.path)) ?? own[0] ?? null
+}
+
 /**
  * The sessions to nest under a repo row of the Connections table: every session of that
  * repo on this machine, or none while the repo only has its primary session.
  */
 export function repoRowSessions(
   sessions: CodeSession[],
-  repo: { ident: string | null; path: string | null; hostname: string | null },
+  repo: RepoRef,
 ): CodeSession[] {
-  const here = sessions.filter((s) => isRepoSession(s)
-    && (!s.hostname || !repo.hostname || s.hostname.toLowerCase() === repo.hostname.toLowerCase()))
-  // A folder whose GitHub repo the hub cannot see is matched by path; its worktrees by that session's repo.
-  const repoKeys = new Set([repo.ident, ...here.filter((s) => samePath(s.project_dir, repo.path)).map((s) => s.repo_key)])
-  const own = here.filter((s) => samePath(s.project_dir, repo.path) || (!!s.repo_key && repoKeys.has(s.repo_key)))
+  const own = sessionsOfRepo(sessions, repo)
   return own.some((s) => s.session_handle) ? collapseWorktrees(own).sort(compareSiblings) : []
 }
 

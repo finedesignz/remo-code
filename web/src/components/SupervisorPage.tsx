@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
-import { useSessions, type CodeSession } from '../hooks/useSessions'
+import { useSessions, type CodeSession, type NewSessionInput } from '../hooks/useSessions'
 import { useSupervisors } from '../hooks/useSupervisors'
 import { useWebSocketContext } from '../hooks/useWebSocket'
 import { Modal, Button, Tooltip } from './ui'
 import { SharedTreeBadge } from './SharedTreeBadge'
 import { SessionActionButton } from './SessionActionButton'
 import { RepoSessionList } from './RepoSessionList'
-import { isSessionOnline, isWorktreeOrNonCanonicalRepo, repoRowSessions, treeSharersByPath } from '../lib/session-list'
+import { NewSessionModal, newSessionError } from './NewSessionModal'
+import { useClientConfig } from '../hooks/useClientConfig'
+import { isSessionOnline, isWorktreeOrNonCanonicalRepo, repoBaseSession, repoRowSessions, treeSharersByPath } from '../lib/session-list'
 import { repoIdent as computeRepoIdent } from '../lib/repo-ident'
 import { useRepoGroups } from '../hooks/useRepoGroups'
 import { partitionIntoGroups } from '../lib/group-partition'
@@ -98,6 +100,7 @@ interface Row {
   status: 'running' | 'idle' | 'starting' | 'error'
   lastSeen: number     // ms since epoch (run started_at or local last_commit) — for sort
   sessions: CodeSession[]   // every session of the repo once it has more than its primary one
+  baseSessionId?: string    // the session a new one is created from; unset = no "+"
   repoIdent: string | null  // github://owner/repo or path://<abs>; null = ungroupable
 }
 
@@ -276,7 +279,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
   }, [searchOpen])
   const [sortKey, setSortKey] = useState<SortKey>('repo')
   const [sortDir, setSortDir] = useState<SortDir>('asc')
-  const { sessions, launchSession, disconnectSession } = useSessions(token, subscribe, connectionId)
+  const { sessions, launchSession, disconnectSession, createRepoSession } = useSessions(token, subscribe, connectionId)
   const lastActivityByPath = useMemo(() => {
     const m = new Map<string, number>()
     // Guard: `sessions` is set from a fetch body in useSessions; a non-array
@@ -519,6 +522,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
         status,
         lastSeen,
         sessions: repoRowSessions(sessions, { ident: repoIdent, path: l.path, hostname: activeSupervisor?.hostname ?? null }),
+        baseSessionId: repoBaseSession(sessions, { ident: repoIdent, path: l.path, hostname: activeSupervisor?.hostname ?? null })?.id,
         repoIdent,
       })
     }
@@ -617,6 +621,18 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
       r.error === 'supervisor_offline' ? 'The machine this session runs on is offline.' :
       `Could not start ${s.name}.`,
     )
+  }
+  const { multi_session_ui: multiSession } = useClientConfig()
+  const [newSessionRow, setNewSessionRow] = useState<Row | null>(null)
+  const createSession = async (input: NewSessionInput): Promise<string | null> => {
+    const row = newSessionRow
+    if (!row?.baseSessionId) return null
+    const made = await createRepoSession(row.baseSessionId, input)
+    if (!made.ok) return newSessionError(made.error, made)
+    setNewSessionRow(null)
+    const started = await launchSession(made.id)
+    if (!started.ok) showError(`Session created, but not started. ${newSessionError(started.error ?? 'unknown')}`)
+    return null
   }
   const disconnectAdditional = async (s: CodeSession) => {
     const r = await disconnectSession(s.id)
@@ -1005,7 +1021,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
           <button onClick={() => toggleSort('seen')} className="hidden md:flex items-center gap-1 hover:text-[var(--text-secondary)] text-left w-24 shrink-0">
             Last seen <Icon.ChevronUpDown />
           </button>
-          <span className="w-20 shrink-0 text-right pr-1">Actions</span>
+          <span className="w-24 shrink-0 text-right pr-1">Actions</span>
         </div>
 
         {/* Rows — single renderer for every width. Pinned orchestrator row first. */}
@@ -1045,6 +1061,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
                       onStop={() => row.run && stopRun(row.run.id)}
                       onLaunchSession={launchAdditional}
                       onDisconnectSession={disconnectAdditional}
+                      onNewSession={multiSession && row.baseSessionId ? () => setNewSessionRow(row) : undefined}
                       groups={groupsApi.groups}
                       memberGroupIds={row.repoIdent ? (groupsApi.identToGroupIds.get(row.repoIdent) ?? []) : []}
                       onToggleMembership={groupsApi.toggleMembership}
@@ -1068,6 +1085,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
                 onStop={() => row.run && stopRun(row.run.id)}
                 onLaunchSession={launchAdditional}
                 onDisconnectSession={disconnectAdditional}
+                onNewSession={multiSession && row.baseSessionId ? () => setNewSessionRow(row) : undefined}
                 groups={groupsApi.groups}
                 memberGroupIds={row.repoIdent ? (groupsApi.identToGroupIds.get(row.repoIdent) ?? []) : []}
                 onToggleMembership={groupsApi.toggleMembership}
@@ -1083,6 +1101,10 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
         groupsApi={groupsApi}
         repoChoices={repoChoices}
       />
+
+      {newSessionRow && (
+        <NewSessionModal repoName={newSessionRow.name} onClose={() => setNewSessionRow(null)} onCreate={createSession} />
+      )}
 
       {startTarget && activeSupervisor && (
         <StartDialog
@@ -1163,7 +1185,7 @@ function RowActions({ row, online, onStart, onStop }: { row: Row; online: boolea
 
 /* ─────────────────────────── Repo row (single responsive renderer) ─────────────────────────── */
 
-function RepoRow({ row, sharesTreeWith, online, selectable, selected, onToggleSelect, onRowClick, onStart, onStop, onLaunchSession, onDisconnectSession, groups, memberGroupIds, onToggleMembership }: {
+function RepoRow({ row, sharesTreeWith, online, selectable, selected, onToggleSelect, onRowClick, onStart, onStop, onLaunchSession, onDisconnectSession, onNewSession, groups, memberGroupIds, onToggleMembership }: {
   row: Row
   sharesTreeWith?: number
   online: boolean
@@ -1175,6 +1197,8 @@ function RepoRow({ row, sharesTreeWith, online, selectable, selected, onToggleSe
   onStop: () => void
   onLaunchSession: (session: CodeSession) => void
   onDisconnectSession: (session: CodeSession) => void
+  /** Unset when the "+" is off or the repo has no session to copy. */
+  onNewSession?: () => void
   groups: import('../lib/repo-groups').RepoGroup[]
   memberGroupIds: string[]
   onToggleMembership: (groupId: string, repoIdent: string, member: boolean) => void | Promise<void>
@@ -1228,7 +1252,8 @@ function RepoRow({ row, sharesTreeWith, online, selectable, selected, onToggleSe
         <span className="hidden md:block w-24 shrink-0 text-xs text-[var(--text-muted)] truncate">
           {row.lastSeen > 0 ? timeAgo(row.lastSeen) : <span className="opacity-60">—</span>}
         </span>
-        <span className="w-20 shrink-0 flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
+        <span className="w-24 shrink-0 flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
+          {onNewSession && <SessionActionButton kind="add" label={`New session in ${row.name}`} disabled={!online} onClick={onNewSession} />}
           <RowActions row={row} online={online} onStart={onStart} onStop={onStop} />
         </span>
       </div>
@@ -1332,7 +1357,7 @@ function OrchestratorRow({ orch, online, rootPath, hasSupervisor, token }: {
         </div>
       </div>
       <span className="hidden md:block w-24 shrink-0" />
-      <span className="w-20 shrink-0 flex items-center justify-end gap-0.5">
+      <span className="w-24 shrink-0 flex items-center justify-end gap-0.5">
         {!snap ? null : snap.enabled ? (
           <>
             {status === 'running'

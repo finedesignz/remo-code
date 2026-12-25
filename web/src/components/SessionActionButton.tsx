@@ -17,7 +17,7 @@
  */
 import type { ReactNode } from 'react'
 
-export type SessionActionKind = 'play' | 'stop' | 'disconnect'
+export type SessionActionKind = 'play' | 'stop' | 'disconnect' | 'add'
 
 interface Props {
   kind: SessionActionKind
@@ -61,6 +61,14 @@ function DisconnectIcon() {
   )
 }
 
+function AddIcon() {
+  return (
+    <svg width={GLYPH} height={GLYPH} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+  )
+}
+
 function Spinner() {
   return (
     <svg width={GLYPH} height={GLYPH} viewBox="0 0 24 24" fill="none" className="animate-spin motion-reduce:animate-none" aria-hidden="true">
@@ -74,6 +82,7 @@ const KIND_DEFAULTS: Record<SessionActionKind, { label: string; icon: ReactNode;
   play: { label: 'Start session', icon: <PlayIcon />, tone: 'accent' },
   stop: { label: 'Stop session', icon: <StopIcon />, tone: 'danger' },
   disconnect: { label: 'Disconnect session', icon: <DisconnectIcon />, tone: 'danger' },
+  add: { label: 'New session', icon: <AddIcon />, tone: 'accent' },
 }
 
 export function SessionActionButton({ kind, onClick, disabled, loading, label, size = 'sm', className = '' }: Props) {

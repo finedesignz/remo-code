@@ -75,6 +75,13 @@ export function githubOwnerRepo(s: CodeSession): string | null {
 
 type Subscribe = (handler: (msg: any) => void) => () => void
 
+export interface NewSessionInput {
+  mode: 'worktree' | 'same_dir'
+  branch?: string
+  name?: string
+  acknowledge_shared_tree?: boolean
+}
+
 export function useSessions(
   token: string | null,
   subscribe?: Subscribe,
@@ -174,6 +181,20 @@ export function useSessions(
   // (supervisor dispatch, GH API call, job enqueue) and progress arrives via
   // websocket. These helpers swallow HubFetchError into a small typed result
   // so callers can branch on `error` strings without try/catch noise.
+
+  // MSESS-09 — creates another session on the repo of `baseId`; launchSession starts it.
+  const createRepoSession = useCallback(async (
+    baseId: string,
+    body: NewSessionInput,
+  ): Promise<{ ok: true; id: string } | { ok: false; error: string; cap?: number; scope?: string }> => {
+    if (!token) return { ok: false, error: 'unauthorized' }
+    try {
+      const r = await hubFetch<{ session_id: string }>(token, `/api/sessions/${baseId}/additional`, { method: 'POST', json: body })
+      return { ok: true, id: r.session_id }
+    } catch (err: any) {
+      return { ok: false, error: (err?.body?.error as string) ?? 'unknown', cap: err?.body?.cap, scope: err?.body?.scope }
+    }
+  }, [token])
 
   const launchSession = useCallback(async (
     id: string,
@@ -325,6 +346,7 @@ export function useSessions(
     sessions, setSessions, loading,
     createSession, deleteSession, disconnectSession, rotateToken, updateSessionStatus,
     refetch: fetchSessions,
+    createRepoSession,
     launchSession, cloneHere, createGithubRepo, setSessionAutoNudge, setSessionSkipPermissions, renameSession,
     linkCloudSession,
   }
