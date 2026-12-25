@@ -68,6 +68,14 @@ mock.module('../src/ws/supervisor-registry.ts', () => ({
   listOnlineSupervisorIdsForUser: () => [],
 }))
 
+// The log read checks who the operator is. Stubbed so the fire-and-forget dispatch does
+// not wait on a real query and land inside the next test.
+mock.module('../src/auth/ownership.ts', () => ({
+  isForeignSession: async () => false,
+  isForeignSupervisor: async () => false,
+  isHubOperator: async () => true,
+}))
+
 mock.module('../src/heal/sources/coolify.ts', () => ({
   buildCoolifyHealEvent: async (userId: string, runId: string) => ({
     source: 'coolify',
