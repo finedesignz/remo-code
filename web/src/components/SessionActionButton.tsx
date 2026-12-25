@@ -61,10 +61,12 @@ function DisconnectIcon() {
   )
 }
 
+// Lucide "square-plus": a bare plus is already the repo-group button on the same row.
 function AddIcon() {
   return (
     <svg width={GLYPH} height={GLYPH} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-      <path d="M12 5v14M5 12h14" />
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M8 12h8M12 8v8" />
     </svg>
   )
 }

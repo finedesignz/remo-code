@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { NewSessionInput } from '../hooks/useSessions'
 import { Modal, Button } from './ui'
 
-const FIELD = 'w-full min-h-[44px] rounded-lg bg-[var(--bg-tertiary)] border border-[var(--border-color)] px-3 text-sm text-[var(--text-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500'
+const FIELD = 'w-full min-h-[44px] rounded-lg bg-[var(--bg-tertiary)] border border-[var(--border-color)] px-3 text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500'
 
 /** Plain words for the refusals of `POST /api/sessions/:id/additional` and its launch. */
 export function newSessionError(code: string, info: { cap?: number; scope?: string } = {}): string {
@@ -81,7 +81,7 @@ export function NewSessionModal({ repoName, onClose, onCreate }: {
           ))}
         </fieldset>
         {sameDir ? (
-          <label className="flex items-start gap-2 cursor-pointer">
+          <label className="flex items-start gap-2 min-h-[44px] cursor-pointer">
             <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-1 accent-blue-600" />
             <span>Two sessions writing in one folder can overwrite each other's work. Share it anyway.</span>
           </label>
