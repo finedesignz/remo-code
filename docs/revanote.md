@@ -416,6 +416,8 @@ A dispatched comment whose send fails, or whose session dies mid-run and is rele
 dead-session reaper, also gets a `resolved: false` callback with `action_taken: agent_send_failed`
 (the adapter's `markFailed`), so Revanote moves it back to todo instead of leaving it in progress.
 
+A run the owner stopped from Settings (STOP-01) instead gets `action_taken: stopped_by_owner`.
+
 ## Cost cap, thresholds, concurrency
 
 **Round-2 migration:** revanote dispatch now runs on the **shared session-dispatch pipeline** (`hub/src/dispatch/`) — the same deep module the error-capture pilot uses. `hub/src/revanote/dispatcher.ts` is a thin adapter that builds a `RunStore` + a `gates[]` array and calls `dispatch(req, deps)`. The hand-rolled threshold/budget/queue/grace/finalize machinery is gone.

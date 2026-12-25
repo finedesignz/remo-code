@@ -542,6 +542,20 @@ export function createCorchDispatcher(deps: CorchDeps) {
       // dropped_busy. It is a dispatch failure (attempt + backoff, LD-8), not a no-deadline refusal.
       markSkipped: async (_token, reason) =>
         reason === 'session_busy' ? endFailure(c, 'dropped_busy', true) : endRefusal(c, reason, true),
+      // STOP-01: the owner's stop is not the item's failure: back to the queue, no attempt used.
+      markStopped: async (_token, reason) => {
+        sendable.delete(c.runId)
+        const r = await deps.store.endRunAndRequeue(c.runId, {
+          endReason: reason,
+          consumeAttempt: false,
+          waitReason: reason,
+          notBefore: null,
+        })
+        if (!r.changed) return
+        deps.publishQueue?.(c.userId)
+        await releaseIfClaimed(c.runId, c.userId, c.itemId)
+        await afterRunEnd(c)
+      },
       markFailed: async (_token, error) => {
         const death = classifyQuotaDeath(error)
         return death ? endQuotaDeath(c, death) : endFailure(c, 'dispatch_failed', false)

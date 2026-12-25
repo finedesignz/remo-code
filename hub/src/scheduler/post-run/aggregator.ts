@@ -16,6 +16,7 @@
  * have. Buckets are in-memory only — restart drops pending aggregates
  * (documented limitation).
  */
+import { STOP_REASON } from '../../dispatch/stop-reason.ts'
 import type { ScheduledTask, RunStatus } from '../../db/scheduled-tasks-dal.ts'
 
 interface ChildResult { status: RunStatus; error: string | null }
@@ -71,13 +72,15 @@ async function fireAggregate(
   const status = aggregateStatus(b.results)
   const successes = b.results.filter((r) => r.status === 'success').length
   const failures = b.results.filter((r) => r.status === 'failed').length
+  // A stop is the reason even among failures: it starts no follow-up work.
+  const stopped = b.results.some((r) => r.error === STOP_REASON)
   try {
     const { fireWithContext } = await import('./dispatcher.ts')
     await fireWithContext({
       task,
       runId: parentFireId,
       status,
-      error: failures > 0 ? `aggregate: ${failures}/${b.results.length} children failed` : null,
+      error: stopped ? STOP_REASON : failures > 0 ? `aggregate: ${failures}/${b.results.length} children failed` : null,
       cost_usd: extra.cost_usd,
       duration_ms: extra.duration_ms,
       output_snippet: extra.output_snippet,

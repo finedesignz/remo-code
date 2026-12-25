@@ -758,7 +758,8 @@ The door reserves after the governors with `{counterKey, turnToken}` supplied on
 
 ### Residuals
 
-- In-flight turns are not cancelled by an engage; only the next send is refused.
+- In-flight turns are not cancelled by an engage; only the next send is refused. Stopping them is a
+  separate action (below).
 - Deleting and recreating a task or session re-mints its counter key (a fresh budget).
 - Per-key 1000 lifetime: a 15 minute cron needs an owner reset about every ten days.
 - A halt detected after a once-task claim RE-ARMS the task (no burned client work); the
@@ -773,8 +774,29 @@ The door reserves after the governors with `{counterKey, turnToken}` supplied on
   recorded PTY consumption (and so the effective ceiling) is roughly 2.5x too low.
 - The real-Postgres proof of the SQL is CI-only (`hub/test/e2e/automation-controls-checks.ts`,
   called from an existing DB-gated e2e test body; zero new skips).
-- Deferred to Milestone GOV: opt-in cancellation of
-  active runs; counter policy for the Phase 7 and Phase 9 QC keys.
+- Deferred to Milestone GOV: counter policy for the Phase 7 and Phase 9 QC keys.
+
+**Stopping runs already in progress (STOP-01).** Once the switch is on, the Automation card offers a
+second, confirmed step (`GET /api/automation/running`, `POST /api/automation/running/stop`;
+`hub/src/dispatch/stop-runs.ts`). It sends the chat's `cancel` frame to interrupt the current turn,
+records the run as stopped (a scheduled run finalizes `cancelled`/`stopped_by_owner`) and adds a
+receipt. The session stays open and work already done stays.
+
+- Candidates: the caller's own runs that the hub dispatched from a machine gate list, has sent and is
+  still waiting on, and that the switch now covers. Another account's runs are never touched.
+- Left running: a terminal session; a session that got a second message since the run started; a
+  session whose latest reply was still streaming, or that had more prompts than finished replies in
+  the hour before the run started (the interrupt could hit a person's turn, so every doubt counts as
+  in use); a session with no open agent socket.
+- Not covered: TEAB builds, anything a supervisor runs outside a session, and runs sent before the
+  last hub restart (the hub no longer tracks them).
+- The stopped run keeps its slot until the interrupted turn's last reply arrives, or 5 seconds after
+  the session reports idle (10 minutes at the latest), so that reply can never finish the next run.
+- A source records the stop as the owner's, not as a failed send: no send-failure alert, and a
+  Revanote comment gets `action_taken: stopped_by_owner`. If the run row can't be written, the route
+  answers `recorded: false` for it and the card says so.
+- A stopped scheduled run fires only its `notify_*` follow-up actions. Deploy verify, chain, GitHub
+  issue and webhook actions are skipped.
 
 ### Counter key family `taskqc:` (PTYCAP Phase 8)
 

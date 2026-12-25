@@ -98,6 +98,10 @@ export async function buildErrorCaptureSink(
       });
     },
     onFinalize: legacy.onFinalize,
+    async markStopped(runId, reason) {
+      settled = true;
+      await legacy.markStopped!(runId, reason);
+    },
     async markFailed(runId, errMsg) {
       settled = true;
       await legacy.markFailed(runId, errMsg);

@@ -140,6 +140,9 @@ export function buildCoolifySink(event: HealEvent, _ctx: SinkContext, deps: Cool
         });
       }
     },
+    async markStopped(_token, reason) {
+      await finish('skipped', reason);
+    },
     async markFailed(_token, errMsg) {
       await finish('failed', `agent_send_failed: ${errMsg}`);
     },

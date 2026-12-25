@@ -121,6 +121,9 @@ export async function dispatchAsk(input: {
         reason: parsed.ok ? null : `parse_fallback:${parsed.reason}`,
       })
     },
+    async markStopped(_token, reason) {
+      await finalizeAsk(askId, 'failed', { reason })
+    },
     async markFailed(_token, error) {
       await finalizeAsk(askId, 'failed', { reason: `agent_send_failed: ${error}` })
     },

@@ -140,6 +140,10 @@ export function buildErrorCaptureRunStore(args: {
         finished_at: new Date().toISOString(),
       })
     },
+    async markStopped(runId, reason) {
+      await updateErrorDispatchStatus(errorId, 'failed', reason)
+      await updateErrorRunStatus(runId, { status: 'failed', error: reason, finished_at: new Date() })
+    },
     async markFailed(runId, errMsg) {
       await updateErrorDispatchStatus(errorId, 'failed', `agent_send: ${errMsg}`)
       await updateErrorRunStatus(runId, {

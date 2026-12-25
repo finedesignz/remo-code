@@ -356,6 +356,11 @@ export async function dispatchAnnotationRow(
         content: replyContent,
       })
     },
+    async markStopped(runId, reason) {
+      const failedNow = await failAnnotationIfDispatched(ann.id, reason)
+      await updateAnnotationRun(runId, { status: 'cancelled', error: reason, finished_at: new Date() })
+      if (failedNow) await enqueueRejectionCallback(ann, reason, 'The owner stopped this run before it finished.')
+    },
     async markFailed(runId, errMsg) {
       if (errMsg === 'session_offline') {
         // Offline detected BEFORE the claim: the row is still 'pending' and the

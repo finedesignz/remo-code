@@ -416,6 +416,19 @@ async function dispatchBatch(
     async onFinalize(token, content) {
       await finalizeBatchReply(token, content)
     },
+    async markStopped(token, reason) {
+      const batch = mineRef
+      for (const id of batch?.claimedIds ?? []) {
+        if (!(await failAnnotationIfDispatched(id, reason))) continue
+        const member = batch?.members.find((m) => m.annotationId === id)
+        if (member) {
+          await updateAnnotationRun(member.runId, { status: 'cancelled', error: reason, finished_at: new Date() })
+        }
+        const ann = group.find((g) => g.ann.id === id)?.ann
+        if (ann) await enqueueRejectionCallback(ann, reason, 'The owner stopped this run before it finished.')
+      }
+      if (batch && inFlightBatches.get(token) === batch) inFlightBatches.delete(token)
+    },
     async markFailed(token, errMsg) {
       if (errMsg === 'session_offline') {
         // Offline detected BEFORE the claim: nothing was claimed, rows are
