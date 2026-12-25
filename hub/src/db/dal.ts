@@ -597,7 +597,13 @@ export async function findOrCreateAgentSessionV2(
       if (scanFromOtherHost) nextProjectDir = row.project_dir ?? nextProjectDir
       if (nextProjectDir !== row.project_dir) {
         // Another live primary may already hold that directory; moving onto it
-        // would violate idx_sessions_user_project_primary.
+        // would violate idx_sessions_user_project_primary. As in P2, free the
+        // destination before moving the keeper — a holder with no repo_key is
+        // a legacy row and is superseded, exactly as P2 supersedes siblings.
+        // Only a primary (session_handle IS NULL) can collide on this index,
+        // so only a primary needs to be considered or superseded here; an
+        // additional session (session_handle IS NOT NULL) sharing the same
+        // project_dir is untouched and is not a holder of this index.
         const [holder] = await tx`
           SELECT id, repo_key FROM sessions
           WHERE user_id = ${userId}
@@ -608,8 +614,12 @@ export async function findOrCreateAgentSessionV2(
             AND deleted_at IS NULL
           FOR UPDATE
         `
-        if (holder && tokenHash !== null && holder.repo_key === null) {
-          // A runner is connecting there: collapse the legacy row, as P2 does.
+        if (holder && holder.repo_key === null) {
+          // A legacy row is occupying the destination: collapse it onto the
+          // keeper, as P2 does with its siblings. This applies regardless of
+          // tokenHash — the supervisor inventory path (tokenHash === null)
+          // hits this exact case when moving a repo-keyed primary onto a
+          // directory an untouched legacy row still holds.
           await tx`
             UPDATE sessions SET superseded_by = ${row.id}, deleted_at = now() WHERE id = ${holder.id}
           `
@@ -707,13 +717,21 @@ export async function findOrCreateAgentSessionV2(
       return { ...updated[0], created: false, repo_keyed: true, migrated: true }
     }
 
-    // Priority 2.5: an active non-rootless row already occupies (user_id, project_dir)
-    // but with a different (or null) repo_key — e.g. the remote was changed, or a
-    // row was previously upserted by the legacy path before repo_key was known.
-    // The partial unique index idx_sessions_user_project_primary(user_id, project_dir)
-    // WHERE deleted_at IS NULL AND is_rootless=false AND session_handle IS NULL will reject the P3 INSERT in
-    // that case. Adopt the existing row instead: stamp it with the new repo_key
-    // (and github_owner/repo) so subsequent P1 lookups hit it directly.
+    // Priority 2.5: an active non-rootless PRIMARY row already occupies
+    // (user_id, project_dir) but with a different (or null) repo_key — e.g.
+    // the remote was changed, or a row was previously upserted by the legacy
+    // path before repo_key was known. The partial unique index
+    // idx_sessions_user_project_primary(user_id, project_dir) WHERE
+    // deleted_at IS NULL AND is_rootless=false AND session_handle IS NULL
+    // will reject the P3 INSERT in that case. Adopt the existing row instead:
+    // stamp it with the new repo_key (and github_owner/repo) so subsequent P1
+    // lookups hit it directly.
+    //
+    // Deliberately `session_handle IS NULL` only: an additional session
+    // (session_handle IS NOT NULL) at the same project_dir is never a
+    // primary, never holds idx_sessions_user_project_primary, and must be
+    // left untouched — it is not a holder this lookup needs to adopt or
+    // supersede.
     const projectDirRows = await tx`
       SELECT * FROM sessions
       WHERE user_id = ${userId}
