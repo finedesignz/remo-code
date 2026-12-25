@@ -652,14 +652,15 @@ describe("/halt - account automation kill switch", () => {
 
   test("near misses still halt and never reach the session", async () => {
     const before = state.dispatchCalls.length;
-    for (const [i, t] of ["/halt!", "/halt.", "/HALT", "/halt@remo_bot", "/halt@remo_bot now"].entries()) {
+    const near = ["/halt!", "/halt.", "/HALT", "/halt@remo_bot", "/halt@remo_bot now", "/ halt", "//halt", "\u200b/halt", "/\u200bhalt", "\uff0fhalt", "@remo_bot /halt"];
+    for (const [i, t] of near.entries()) {
       expect((await send(850 + i, t)).outcome).toBe("cmd_halt_ok");
     }
-    const u = mkUpdate({ update_id: 859, chatId: LINKED_CHAT, text: "" }) as any;
+    const u = mkUpdate({ update_id: 880, chatId: LINKED_CHAT, text: "" }) as any;
     delete u.message.text;
     Object.assign(u.message, { caption: "/halt", photo: [{ file_id: "f", file_unique_id: "f", width: 1, height: 1 }] });
     expect(((await (await post(app, `/api/telegram/webhook/${TEST_SECRET}`, u)).json()) as any).outcome).toBe("cmd_halt_ok");
-    expect(haltState.rows).toHaveLength(6);
+    expect(haltState.rows).toHaveLength(near.length + 1);
     expect(state.dispatchCalls.length).toBe(before);
   });
 

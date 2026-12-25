@@ -137,9 +137,8 @@ export function AutomationSwitchView({ state, loadError, actionError, busy, isAd
         })}
       </ul>
       {children}
-      {(actionError ?? loadError) && (
-        <p role="alert" className="text-xs text-red-400">{actionError ?? `Couldn't read the current state: ${loadError}`}</p>
-      )}
+      {actionError && <p role="alert" className="break-words text-xs text-red-400">{actionError}</p>}
+      {loadError && <p role="alert" className="break-words text-xs text-red-400">Couldn't read the current state: {loadError}</p>}
     </Card>
   )
 }
