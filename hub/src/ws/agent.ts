@@ -887,7 +887,9 @@ export async function handleAgentMessage(ws: ServerWebSocket<AgentWsData>, raw: 
       try {
         const { markUsageAttributionLost } = await import('../usage/attribution-loss.ts')
         markUsageAttributionLost(ws.data.sessionId)
-        markUsageAttributionLost((msg as { session_id?: string }).session_id)
+        // The frame's id is the sender's claim: never mark another account's session.
+        const claimed = (msg as { session_id?: string }).session_id
+        if (claimed && !(await isForeignSession(ws.data.userId, claimed))) markUsageAttributionLost(claimed)
       } catch {
         /* the mark is in-process memory; nothing here can fail meaningfully */
       }

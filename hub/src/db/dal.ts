@@ -2348,6 +2348,8 @@ export async function getUsersWithTelegramDefaultSession(
       FROM users
      WHERE telegram_default_session_id = ${sessionId}
        AND telegram_chat_id IS NOT NULL
+       -- Replies carry transcript text: never to anyone but the session's owner.
+       AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = ${sessionId} AND s.user_id = users.id)
   `;
   return rows;
 }
