@@ -13,6 +13,7 @@ import type { ScheduledTask } from '../../db/scheduled-tasks-dal.ts'
 import { getSession, getCoolifyAppByRepoKey } from '../../db/dal.ts'
 import { finalizeRun } from '../dispatcher.ts'
 import { classifyLogs } from '../log-classifier.ts'
+import { isHubOperator } from '../../auth/ownership.ts'
 
 interface RunCtxLike { runId: string; taskId: string; userId: string }
 
@@ -54,6 +55,9 @@ export async function sendLogCheck(task: ScheduledTask, ctx: RunCtxLike): Promis
   const token = process.env.COOLIFY_TOKEN
   const baseUrl = process.env.COOLIFY_BASE_URL || DEFAULT_BASE
   if (!token) { await finalizeRun(ctx.runId, 'failed', 'coolify_unconfigured'); return }
+
+  // The logs are read with the hub's deploy token, for whatever app id the task names.
+  if (!(await isHubOperator(ctx.userId))) { await finalizeRun(ctx.runId, 'failed', 'operator_only'); return }
 
   const appUuid = await resolveAppUuid(task, ctx.userId)
   // Nothing to check is NOT a failure — it's the same "no work" outcome as
