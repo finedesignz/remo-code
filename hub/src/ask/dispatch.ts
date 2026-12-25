@@ -34,6 +34,7 @@ import {
 } from '../dispatch/gates.ts'
 import { governedAutomationPtyGate } from '../dispatch/governed-pty.ts'
 import { automationKillSwitchGate } from '../dispatch/automation-controls.ts'
+import { sharedTreeGate } from '../sessions/shared-tree.ts'
 import { EXT_ACTOR } from '../auth/ext-api-key-middleware.ts'
 import { finalizeAsk, markAskDispatched } from '../db/ask-dal.ts'
 import { parseAskOutput } from './result-schema.ts'
@@ -136,6 +137,7 @@ export async function dispatchAsk(input: {
       // PTYCAP-04 D-08: the kill switch is FIRST (halts before any spend gate runs).
       // Key-less adapter: no lifetime counter (exempt in kill-switch-coverage.test.ts).
       automationKillSwitchGate,
+      sharedTreeGate,
       thresholdGate,
       dailyCostCapGate,
       dailyTokenCapGate,

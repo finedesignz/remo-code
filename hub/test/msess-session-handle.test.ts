@@ -84,8 +84,8 @@ maybe('session handle identity (real Postgres, isolated schema)', () => {
   const mkExtra = async (dir = DIR, repoKey: string | null = null) => {
     const handle = randomUUID()
     const id = (await sql`
-      INSERT INTO sessions (user_id, name, project_dir, token_hash, repo_key, session_handle)
-      VALUES (${userId}, 'extra', ${dir}, 'pending', ${repoKey}, ${handle}) RETURNING id`)[0].id as string
+      INSERT INTO sessions (user_id, name, project_dir, token_hash, repo_key, session_handle, concurrent_writes_acknowledged)
+      VALUES (${userId}, 'extra', ${dir}, 'pending', ${repoKey}, ${handle}, true) RETURNING id`)[0].id as string
     return { id, handle }
   }
 
@@ -164,7 +164,7 @@ maybe('session handle identity (real Postgres, isolated schema)', () => {
       const again = await Promise.all(Array.from({ length: 5 }, (_, i) => dal.findOrCreateAgentSessionV2(userId, DIR, `r${i}`, 'claude', GIT)))
       expect(again.every((r) => r.id === primary.id)).toBe(true)
       await expect((async () => await sql`INSERT INTO sessions (user_id, name, project_dir, token_hash) VALUES (${userId}, 'x', ${DIR}, 't')`)()).rejects.toThrow(/idx_sessions_user_project_primary/)
-      await expect((async () => await sql`INSERT INTO sessions (user_id, name, project_dir, token_hash, session_handle) VALUES (${userId}, 'x', ${DIR}, 't', ${a.handle})`)()).rejects.toThrow(/idx_sessions_user_handle_unique/)
+      await expect((async () => await sql`INSERT INTO sessions (user_id, name, project_dir, token_hash, session_handle, concurrent_writes_acknowledged) VALUES (${userId}, 'x', ${DIR}, 't', ${a.handle}, true)`)()).rejects.toThrow(/idx_sessions_user_handle_unique/)
       expect(b.id).not.toBe(a.id)
     })
 
@@ -196,7 +196,7 @@ maybe('session handle identity (real Postgres, isolated schema)', () => {
       const elsewhere = await mkExtra('C:/GitHub/other')
       const other = (await sql`INSERT INTO users (email, password_hash) VALUES ('o@example.com', 'x') RETURNING id`)[0].id
       const foreign = randomUUID()
-      await sql`INSERT INTO sessions (user_id, name, project_dir, token_hash, session_handle) VALUES (${other}, 'f', ${DIR}, 't', ${foreign})`
+      await sql`INSERT INTO sessions (user_id, name, project_dir, token_hash, session_handle, concurrent_writes_acknowledged) VALUES (${other}, 'f', ${DIR}, 't', ${foreign}, true)`
 
       for (const [handle, reason] of [
         [randomUUID(), 'unknown_session_handle'],

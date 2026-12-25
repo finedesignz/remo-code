@@ -130,3 +130,23 @@ export function repoSessionList(sessions: CodeSession[]): CodeSession[] {
   const orch = sorted[orchIdx]
   return [orch, ...sorted.filter((_, i) => i !== orchIdx)]
 }
+
+/**
+ * The shared-tree count for each directory on one machine. A row in Connections stands for the
+ * directory's primary session, so that session's count wins; without one, the highest is used.
+ */
+export function treeSharersByPath(
+  sessions: Pick<CodeSession, 'project_dir' | 'hostname' | 'session_handle' | 'shares_tree_with'>[],
+  hostname: string | undefined,
+): Map<string, number> {
+  const primary = new Map<string, number>()
+  const highest = new Map<string, number>()
+  for (const s of sessions) {
+    if (!s.project_dir) continue
+    if (hostname && s.hostname && s.hostname.toLowerCase() !== hostname.toLowerCase()) continue
+    const count = s.shares_tree_with ?? 0
+    if (!s.session_handle) primary.set(s.project_dir, Math.max(count, primary.get(s.project_dir) ?? 0))
+    highest.set(s.project_dir, Math.max(count, highest.get(s.project_dir) ?? 0))
+  }
+  return new Map([...highest, ...primary])
+}

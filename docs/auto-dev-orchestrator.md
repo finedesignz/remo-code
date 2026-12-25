@@ -242,7 +242,9 @@ which torched the owner's Claude subscription. Nothing stopped it:
 
 Both gates sit in the orchestrator inject gate list ALONGSIDE (never replacing) the threshold
 and dollar cost-cap gates: `[thresholdGate, dailyCostCapGate, dailyTokenCapGate,
-sessionInjectRateGate]` (`hub/src/orchestrator/inject.ts`, both the online and autospawn paths).
+sessionInjectRateGate]` (`hub/src/orchestrator/inject.ts`, both the online and autospawn paths). `sharedTreeGate`
+(MSESS-08) also rides both paths: a session that shares its working tree is refused with
+`shared_tree` / `shared_tree_check_failed`.
 
 **Repo allowlist.** `orchestrator_autospawn_allowlist` (per-user `repo_ident` =
 `github://owner/repo` or `path://<abs>`; idempotent additive DDL, **default EMPTY** so
