@@ -44,12 +44,15 @@ export type ParsedCommand =
 
 // Telegram appends `@botname` when a command is picked in some clients.
 const CMD_RE = /^\s*\/([a-zA-Z][a-zA-Z0-9_]*)(?:@\w+)?(?:\s+([\s\S]*))?$/;
-// The emergency stop is matched loosely ("/halt!", "/halt."): a near miss must never reach a session as a prompt.
-const HALT_RE = /^\s*\/halt\b/i;
+// The emergency stop is matched loosely ("/halt!", "/ halt", "//halt", "@bot /halt"): a near miss must never
+// reach a session as a prompt. Invisible characters are dropped and a full-width slash counts as "/".
+const HALT_RE = /^\s*(?:@\w+\s+)?\/[\s/]*halt\b/i;
+const looksLikeHalt = (text: string): boolean =>
+  HALT_RE.test(text.replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/\uFF0F/g, "/"));
 
 export function parseCommand(text: string | undefined | null): ParsedCommand {
   if (!text) return { kind: "none" };
-  if (HALT_RE.test(text)) return { kind: "halt" };
+  if (looksLikeHalt(text)) return { kind: "halt" };
   const m = CMD_RE.exec(text);
   if (!m) return { kind: "none" };
   const name = m[1]!.toLowerCase();
