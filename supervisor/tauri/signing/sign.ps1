@@ -8,7 +8,7 @@
   to this script as the first positional argument ($args[0]).
 
   signtool is located from the Windows SDK; the Trusted Signing dlib (Azure.CodeSigning.Dlib.dll
-  from the Microsoft.Trusted.Signing.Client NuGet) is resolved from the env var
+  from the Microsoft.ArtifactSigning.Client NuGet) is resolved from the env var
   TRUSTED_SIGNING_DLIB. If that env var is unset, this script fails loudly (non-zero exit) so a
   misconfigured signing build never ships an unsigned artifact.
 
@@ -42,7 +42,7 @@ $Dlib = $env:TRUSTED_SIGNING_DLIB
 if ([string]::IsNullOrWhiteSpace($Dlib)) {
     Write-Error @"
 sign.ps1: env var TRUSTED_SIGNING_DLIB is not set.
-It must point to Azure.CodeSigning.Dlib.dll from the 'Microsoft.Trusted.Signing.Client' NuGet package,
+It must point to Azure.CodeSigning.Dlib.dll from the 'Microsoft.ArtifactSigning.Client' NuGet package,
 e.g. C:\tools\trusted-signing\bin\x64\Azure.CodeSigning.Dlib.dll
 Refusing to sign so the build fails loudly instead of shipping an unsigned artifact.
 See supervisor/tauri/signing/README.md.

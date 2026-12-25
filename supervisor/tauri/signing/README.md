@@ -27,6 +27,14 @@ Signing is controlled by the repo **variable** `ENABLE_MSI_SIGNING`:
 The committed `tauri.conf.json` intentionally never carries a `signCommand` — it is injected
 only in-CI when the gate is on.
 
+## The dlib package
+
+The workflow installs a pinned version of `Microsoft.ArtifactSigning.Client` from NuGet.
+Microsoft renamed Trusted Signing to Artifact Signing and unlisted the older
+`Microsoft.Trusted.Signing.Client`, so don't go back to it. From 1.0.147 the dlib needs an
+**x64 .NET 10 runtime** on the signing machine. The `windows-latest` image includes one; a local
+signing host needs it installed. The env var keeps its old name, `TRUSTED_SIGNING_DLIB`.
+
 ## Required GitHub secrets
 
 Already set on the repo (service principal with the "Artifact Signing Certificate Profile
