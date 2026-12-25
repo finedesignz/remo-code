@@ -66,6 +66,19 @@ describe('decideSessionCaps', () => {
     expect(decideSessionCaps({ sessionId: 'z', repoPath: '/repo/z' }, sessions, runs, caps).ok).toBe(true)
   })
 
+  test('a session stored without a repo key is charged to the repo the inventory names', () => {
+    const inventory = new Map([1, 2, 3].map((n) => [`/repo/app-wt${n}`, KEY]))
+    const wt = (n: number, over: Partial<Row> = {}) =>
+      row(`wt${n}`, { project_dir: `/repo/app-wt${n}`, repo_key: null, ...over })
+    const full = { ok: false, scope: 'repo', running: 2, cap: 2 } as const
+    // One connected without an open run, one running.
+    const sessions = [wt(1, { connected: true }), wt(2), wt(3)]
+    const runs = [run('wt2', '/repo/app-wt2')]
+    expect(decideSessionCaps({ sessionId: null, repoPath: '/repo/app-wt3' }, sessions, runs, caps, inventory)).toEqual(full)
+    // The started session's own directory names the repo when the caller gives no path.
+    expect(decideSessionCaps({ sessionId: 'wt3', repoPath: null }, sessions, runs, caps, inventory)).toEqual(full)
+  })
+
   test('a folder with no GitHub remote is capped by its path', () => {
     const local = { repo_key: null, project_dir: 'C:\\Work\\Site' }
     const sessions = [row('a', local), row('b', { ...local, session_handle: 'h' })]
@@ -135,10 +148,10 @@ maybe('session caps on real Postgres', () => {
     sessionId: null, repoPath: '/repo/app', branch: null, pulled: false, initialPrompt: null, ...over,
   })
   const addSession = async (over: Record<string, any> = {}): Promise<string> => {
-    const s = { project_dir: '/repo/app', repo_key: null, status: 'offline', ...over }
+    const s = { project_dir: '/repo/app', repo_key: null, status: 'offline', session_handle: null, ...over }
     const [r] = await sql`
-      INSERT INTO sessions (user_id, name, token_hash, project_dir, repo_key, status)
-      VALUES (${userId}, 't', ${randomUUID()}, ${s.project_dir}, ${s.repo_key}, ${s.status})
+      INSERT INTO sessions (user_id, name, token_hash, project_dir, repo_key, status, session_handle)
+      VALUES (${userId}, 't', ${randomUUID()}, ${s.project_dir}, ${s.repo_key}, ${s.status}, ${s.session_handle})
       RETURNING id`
     return r.id
   }
@@ -184,8 +197,18 @@ maybe('session caps on real Postgres', () => {
     expect(n).toBe(3)
   })
 
-  // The extra-session (session_handle) cases are covered pure above: until the MSESS
-  // contract step drops the strict directory index, no second row can exist here.
+  test('parallel starts of extra sessions in one directory admit exactly the repo cap', async () => {
+    const ids = [await addSession({ repo_key: KEY })]
+    for (let i = 0; i < 3; i++) ids.push(await addSession({ repo_key: KEY, session_handle: randomUUID() }))
+    const start = (id: string, i: number) => reserve(userId, i % 2 ? h1 : h2, fields({ sessionId: id }))
+    const results = await Promise.all(ids.map(start))
+    expect(results.filter((r: any) => r.ok).length).toBe(2)
+    expect(results.filter((r: any) => !r.ok).every((r: any) => r.scope === 'repo' && r.running === 2)).toBe(true)
+    // A live one can restart at the cap.
+    const live = results.findIndex((r: any) => r.ok)
+    expect((await start(ids[live]!, live)).ok).toBe(true)
+  })
+
   test('parallel starts on one repo admit exactly the repo cap, and a closed run frees a slot', async () => {
     const start = (i: number) => reserve(userId, i % 2 ? h1 : h2, fields())
     const results = await Promise.all([0, 1, 2, 3, 4].map(start))

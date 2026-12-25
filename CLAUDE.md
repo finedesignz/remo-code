@@ -342,8 +342,8 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   (deletion still gated on the device attestation in [docs/cutover-gate-june15.md](docs/cutover-gate-june15.md)).
 - **Live-session caps** (`hub/src/db/session-caps-dal.ts`, MSESS-05): **`REMO_SESSION_CAP_PER_REPO`**
   (default **4**; all worktrees of one GitHub repo share it) and **`REMO_SESSION_CAP_PER_USER`** (default
-  **24**, across every host). A value below 1 or not a number falls back to the default; no value turns a
-  cap off. Enforced in `reserveSessionSlot` under its per-user advisory lock, on top of the host's
+  **24**, across every host). Unset, below 1 or not a number means the default; the caps cannot be turned
+  off. Enforced in `reserveSessionSlot` under its per-user advisory lock, on top of the host's
   concurrency budget, and refused as `at_capacity` with `scope: 'host' | 'repo' | 'user'` (429 on the
   routes). Counts one unit per session with an open run on a recently seen supervisor OR connected;
   the orchestrator and cloud sessions never count, and restarting a live session is always allowed. A start that
