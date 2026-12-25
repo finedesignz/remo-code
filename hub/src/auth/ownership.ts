@@ -20,19 +20,6 @@ export async function isForeignSession(userId: string, sessionId: string): Promi
 }
 
 /**
- * True when `supervisorId` belongs to someone other than `userId`, online or not.
- * Offline matters: work parked for a supervisor id is replayed when it reconnects.
- * An id that is not a supervisor row (or not a UUID) is not "foreign".
- */
-export async function isForeignSupervisor(userId: string, supervisorId: string): Promise<boolean> {
-  const rows = await sql<{ user_id: string }[]>`
-    SELECT user_id FROM supervisors WHERE id::text = ${supervisorId} LIMIT 1
-  `
-  const owner = rows[0]?.user_id
-  return !!owner && owner !== userId
-}
-
-/**
  * The account that runs this hub. Hub-wide credentials (the deploy token, the
  * GitHub gateway token, the GitHub App's full installation list) act on things
  * no per-account row can vouch for, so only this account may use them.
