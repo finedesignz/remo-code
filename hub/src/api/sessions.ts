@@ -185,6 +185,13 @@ sessions.delete('/:id', async (c) => {
   const userId = c.get('userId') as string
   const sessionId = c.req.param('id')
   try {
+    // TENANT-01: ownership FIRST. The channel lookup below is by session id alone, so without this
+    // another account that knew the id could shut down a running session. A row that is already
+    // soft-deleted still counts as owned, which keeps a repeated delete a 200.
+    const { sql: ownership } = await import('../db/postgres')
+    const owned = await ownership`SELECT 1 FROM sessions WHERE id = ${sessionId} AND user_id = ${userId} LIMIT 1`
+    if (owned.length === 0) return c.json({ error: 'not found' }, 404)
+
     const channel = getChannel(sessionId)
     if (channel) {
       try { channel.ws.send(JSON.stringify({ type: 'shutdown', reason: 'user_disconnect' })) } catch {}
