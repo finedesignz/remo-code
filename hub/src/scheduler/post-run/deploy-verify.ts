@@ -23,6 +23,7 @@ import { findOpenOrchestratorSession } from '../../db/orchestrator-dal.ts'
 import { insertMessage } from '../../db/dal.ts'
 import { getRun } from '../../db/scheduled-tasks-dal.ts'
 import { broadcastToSubscribers } from '../../ws/registry.ts'
+import { isForeignSession, isHubOperator } from '../../auth/ownership.ts'
 
 interface DeployVerifyCtx {
   userId: string
@@ -37,7 +38,8 @@ async function resolveReportSession(
   explicitSessionId: string | undefined,
   gitRepository: string | null | undefined,
 ): Promise<string | null> {
-  if (explicitSessionId) return explicitSessionId
+  // The action config is user input: post only into a session this account owns.
+  if (explicitSessionId && !(await isForeignSession(userId, explicitSessionId))) return explicitSessionId
   try {
     const repoKeyed = await resolveRepoKeyedAgentSession(userId, gitRepository)
     if (repoKeyed) return repoKeyed.agent_session_id
@@ -89,8 +91,11 @@ export async function executeDeployVerify(action: PostRunAction, ctx: DeployVeri
   }
   const appLabel = gitRepository || application_uuid
 
-  // (1) Forced redeploy.
-  const redeploy = await triggerRedeploy(cfgEnv, application_uuid)
+  // (1) Forced redeploy. It uses the hub's deploy token on whatever app id the action
+  // names, so only the operator's tasks may trigger it. The probe below still runs.
+  const redeploy = (await isHubOperator(ctx.userId))
+    ? await triggerRedeploy(cfgEnv, application_uuid)
+    : { ok: false as const, status: 403, detail: 'operator_only' }
   if (!redeploy.ok) {
     console.warn(
       `[post-run.deploy-verify] redeploy failed app=${application_uuid} status=${redeploy.status} ${redeploy.detail ?? ''}`,
