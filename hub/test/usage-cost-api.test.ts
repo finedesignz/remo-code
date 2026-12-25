@@ -33,6 +33,7 @@ mock.module('../src/db/token-usage-dal.ts', () => ({
   usageBySession: mock(async () => [
     { session_id: 's1', session_name: 'sess', project_dir: '/p', input_tokens: 1000, output_tokens: 500, cache_creation_input_tokens: 100, cache_read_input_tokens: 2000, cost_usd: 5 },
   ]),
+  usageByDay: mock(async () => []),
   usageByRepo: mock(async () => [
     { repo: 'owner/repo', input_tokens: 1000, output_tokens: 500, cache_creation_input_tokens: 100, cache_read_input_tokens: 2000, cost_usd: 5 },
   ]),

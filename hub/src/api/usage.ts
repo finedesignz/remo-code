@@ -17,6 +17,7 @@ import { getUserById, sumUserCostWindows } from '../db/dal'
 import { getUsage } from '../usage/store'
 import {
   sumUserTokenWindows,
+  usageByDay,
   usageBySession,
   usageByRepo,
 } from '../db/token-usage-dal'
@@ -114,6 +115,17 @@ usage.get('/cost', async (c) => {
     by_session: bySession,
     by_repo: byRepo,
   })
+})
+
+/** GOV-03: the spend ledger over time, one row per local day with usage. */
+usage.get('/history', async (c) => {
+  const userId = c.get('userId') as string
+  const days = Number(c.req.query('days') ?? 30)
+  if (!Number.isInteger(days) || days < 1 || days > 366) return c.json({ error: 'invalid_query' }, 400)
+  const user: any = await getUserById(userId)
+  if (!user) return c.json({ error: 'not_found' }, 404)
+  const tz = user.timezone || 'UTC'
+  return c.json({ timezone: tz, cost_is_estimate: true, days: await usageByDay(userId, tz, days) })
 })
 
 /** Test-only — wipe cache. */

@@ -33,7 +33,7 @@ export interface ReceiptPage {
   counts?: Record<ReceiptKind, number>
 }
 
-export const RECEIPT_WINDOWS = [7, 30, 90] as const
+export const RECEIPT_WINDOWS = [7, 30, 90, 365] as const
 
 export function fetchReceipts(
   token: string | null,

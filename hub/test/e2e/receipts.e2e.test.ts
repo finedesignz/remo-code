@@ -88,7 +88,7 @@ maybeDescribe('receipts e2e', () => {
     expect(text).not.toMatch(/theirs|SECRET|GLOBAL-WHY|client@example/)
     const onlyHeal = await app.request('/api/receipts/export?kinds=heal', { headers: { 'x-user': h.userId } })
     expect((await onlyHeal.text()).trimEnd().split('\r\n')).toHaveLength(2)
-    expect((await app.request('/api/receipts/export?days=367', { headers: { 'x-user': h.userId } })).status).toBe(400)
+    expect((await app.request('/api/receipts/export?days=3651', { headers: { 'x-user': h.userId } })).status).toBe(400)
   })
 
   test('one receipt per event, with names, and nothing from another account', async () => {
@@ -159,7 +159,7 @@ maybeDescribe('receipts e2e', () => {
   })
 
   test('bad input is a 400', async () => {
-    for (const qs of ['?kinds=nope', '?kinds=', '?days=0', '?days=91', '?limit=0', '?limit=201', '?before=x', '?before=2026-13-45T00:00:00.000000Z~a', '?before=2026-02-30T00:00:00.000000Z~a', '?before=0000-01-01T00:00:00.000000Z~a']) {
+    for (const qs of ['?kinds=nope', '?kinds=', '?days=0', '?days=3651', '?limit=0', '?limit=201', '?before=x', '?before=2026-13-45T00:00:00.000000Z~a', '?before=2026-02-30T00:00:00.000000Z~a', '?before=0000-01-01T00:00:00.000000Z~a']) {
       expect((await get(qs)).status, qs).toBe(400)
     }
   })

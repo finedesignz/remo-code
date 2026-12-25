@@ -2139,6 +2139,105 @@ To perform this operation, you must be authenticated by means of one of the foll
 bearerAuth
 </aside>
 
+## The caller's tokens and estimated cost per day
+
+> Code samples
+
+```shell
+# You can also use wget
+curl -X GET https://app.remo-code.com/api/usage/history \
+  -H 'Accept: application/json' \
+  -H 'Authorization: Bearer {access-token}'
+
+```
+
+```javascript
+
+const headers = {
+  'Accept':'application/json',
+  'Authorization':'Bearer {access-token}'
+};
+
+fetch('https://app.remo-code.com/api/usage/history',
+{
+  method: 'GET',
+
+  headers: headers
+})
+.then(function(res) {
+    return res.json();
+}).then(function(body) {
+    console.log(body);
+});
+
+```
+
+`GET /api/usage/history`
+
+The spend ledger over time, newest first, bucketed in the account's time zone. Days with no usage are absent. cost_usd is a list-price estimate, not billed dollars.
+
+<h3 id="the-caller's-tokens-and-estimated-cost-per-day-parameters">Parameters</h3>
+
+|Name|In|Type|Required|Description|
+|---|---|---|---|---|
+|days|query|integer|false|none|
+
+> Example responses
+
+> 200 Response
+
+```json
+{
+  "timezone": "string",
+  "cost_is_estimate": true,
+  "days": [
+    {
+      "day": "string",
+      "tokens": 0,
+      "cost_usd": 0
+    }
+  ]
+}
+```
+
+<h3 id="the-caller's-tokens-and-estimated-cost-per-day-responses">Responses</h3>
+
+|Status|Meaning|Description|Schema|
+|---|---|---|---|
+|200|[OK](https://tools.ietf.org/html/rfc7231#section-6.3.1)|Days with usage|Inline|
+|400|[Bad Request](https://tools.ietf.org/html/rfc7231#section-6.5.1)|Invalid query parameters|Inline|
+|401|[Unauthorized](https://tools.ietf.org/html/rfc7235#section-3.1)|Missing or invalid session|Inline|
+
+<h3 id="the-caller's-tokens-and-estimated-cost-per-day-responseschema">Response Schema</h3>
+
+Status Code **200**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» timezone|string|true|none|none|
+|» cost_is_estimate|boolean|true|none|none|
+|» days|[object]|true|none|none|
+|»» day|string|true|none|none|
+|»» tokens|number|true|none|none|
+|»» cost_usd|number|true|none|none|
+
+Status Code **400**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+Status Code **401**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+<aside class="warning">
+To perform this operation, you must be authenticated by means of one of the following methods:
+bearerAuth
+</aside>
+
 <h1 id="remo-code-hub-orchestrator">orchestrator</h1>
 
 ## Read the caller's throwaway-repo proof run (latest plus up to 5 earlier runs)

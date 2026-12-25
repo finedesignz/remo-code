@@ -15,7 +15,7 @@ import { authMiddleware } from "../auth/middleware.ts";
 import { getTodayTokenCostUsd } from "../db/token-usage-dal.ts";
 import { sql } from "../db/postgres.ts";
 import { RECEIPT_KINDS, RECEIPTS_MAX_DAYS } from "../db/receipts-dal.ts";
-import { RECEIPTS_EXPORT_MAX_DAYS, RECEIPTS_EXPORT_MAX_ROWS } from "./receipts.ts";
+import { RECEIPTS_EXPORT_MAX_ROWS } from "./receipts.ts";
 import { getUserLicenseFields, getPendingPrompts, dismissLocalSession } from "../db/dal.ts";
 import { TASK_TEMPLATES } from "../scheduler/task-templates.ts";
 
@@ -899,7 +899,7 @@ openapi.openapi(taskTemplatesRoute, (c) => {
     request: {
       query: z.object({
         kinds: z.string().optional().openapi({ description: `Comma list of: ${RECEIPT_KINDS.join(", ")} (default all)` }),
-        days: z.coerce.number().int().min(1).max(RECEIPTS_MAX_DAYS).optional().openapi({ description: "Window in days (default 30)" }),
+        days: z.coerce.number().int().min(1).max(RECEIPTS_MAX_DAYS).optional().openapi({ description: "Window in days (default 30), cut to the audit retention (365)" }),
         before: z.string().optional().openapi({ description: "`next_cursor` of the previous page" }),
         limit: z.coerce.number().int().min(1).max(200).optional().openapi({ description: "Page size (default 50)" }),
       }),
@@ -950,11 +950,43 @@ openapi.openAPIRegistry.registerPath({
   request: {
     query: z.object({
       kinds: z.string().optional().openapi({ description: `Comma list of: ${RECEIPT_KINDS.join(", ")} (default all)` }),
-      days: z.coerce.number().int().min(1).max(RECEIPTS_EXPORT_MAX_DAYS).optional().openapi({ description: "Window in days (default 90)" }),
+      days: z.coerce.number().int().min(1).max(RECEIPTS_MAX_DAYS).optional().openapi({ description: "Window in days (default 90), cut to the audit retention (365)" }),
     }),
   },
   responses: {
     200: { description: "CSV file", content: { "text/csv": { schema: z.string() } } },
+    400: { description: "Invalid query parameters", content: { "application/json": { schema: z.object({ error: z.string() }) } } },
+    401: { description: "Missing or invalid session", content: { "application/json": { schema: z.object({ error: z.string() }) } } },
+  },
+});
+
+openapi.openAPIRegistry.registerPath({
+  method: "get",
+  path: "/api/usage/history",
+  tags: ["automation"],
+  summary: "The caller's tokens and estimated cost per day",
+  description:
+    "The spend ledger over time, newest first, bucketed in the account's time zone. Days with no usage are absent. " +
+    "cost_usd is a list-price estimate, not billed dollars.",
+  security: [{ bearerAuth: [] }],
+  request: {
+    query: z.object({
+      days: z.coerce.number().int().min(1).max(366).optional().openapi({ description: "Window in days (default 30)" }),
+    }),
+  },
+  responses: {
+    200: {
+      description: "Days with usage",
+      content: {
+        "application/json": {
+          schema: z.object({
+            timezone: z.string(),
+            cost_is_estimate: z.boolean(),
+            days: z.array(z.object({ day: z.string(), tokens: z.number(), cost_usd: z.number() })),
+          }),
+        },
+      },
+    },
     400: { description: "Invalid query parameters", content: { "application/json": { schema: z.object({ error: z.string() }) } } },
     401: { description: "Missing or invalid session", content: { "application/json": { schema: z.object({ error: z.string() }) } } },
   },
