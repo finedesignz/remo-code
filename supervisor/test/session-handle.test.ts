@@ -89,6 +89,15 @@ describe('ProcessManager keys runners on the session, not the directory', () => 
     expect(stubs.length).toBe(3)
   })
 
+  test('the primary session is the same one however its directory is spelled', async () => {
+    const { pm, stubs } = makePM()
+    expect(await pm.start(spec('p'))).toBeNull()
+    const r = await pm.start({ ...spec('p2'), repoPath: `${REPO}/` })
+    expect(r?.reason).toBe('duplicate_run')
+    expect(r?.detail?.active_run_id).toBe('p')
+    expect(stubs.length).toBe(1)
+  })
+
   test('a session waiting to restart blocks only its own repeat', async () => {
     const { pm, stubs } = makePM()
     await pm.start(spec('a', H1))
