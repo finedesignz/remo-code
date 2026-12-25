@@ -189,7 +189,8 @@ describe('POST /api/corch-events/aaf receiver', () => {
   test('timestamp skew over 5 minutes (past or future) => 401 even with a valid signature', async () => {
     const b = bodyOf()
     const now = Math.floor(Date.now() / 1000)
-    for (const ts of [now - 301, now + 301]) {
+    // Well past the limit: at 301 the hub's clock ticking one second made the future case valid.
+    for (const ts of [now - 310, now + 310]) {
       const res = await post(b, { ts })
       expect(res.status).toBe(401)
       expect(await res.json()).toEqual({ error: 'unauthorized' })
