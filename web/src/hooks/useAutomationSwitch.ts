@@ -29,6 +29,11 @@ export interface SwitchTarget {
 
 type Subscribe = (handler: (msg: any) => void) => () => void
 
+/** A failed stop must say so: a bare "Failed to fetch" reads like a display problem. */
+export function actionFailedMessage(action: 'engage' | 'release', e: unknown): string {
+  return action === 'engage' ? `Automation was not stopped: ${switchErrorMessage(e)}` : switchErrorMessage(e)
+}
+
 export function switchErrorMessage(e: unknown): string {
   if (e instanceof HubFetchError && e.status === 401 && e.body?.error === 're_auth_required') {
     return 'Resuming needs a sign-in from the last 15 minutes. Sign out, sign back in, then resume.'
@@ -65,7 +70,9 @@ export function useAutomationSwitch(token: string, subscribe: Subscribe, connect
   useEffect(
     () =>
       subscribe((msg) => {
-        if (msg?.type === 'automation_switch_changed') void load()
+        if (msg?.type !== 'automation_switch_changed') return
+        setActionError(null) // the switch moved, so an earlier refusal no longer describes it
+        void load()
       }),
     [subscribe, load],
   )
@@ -80,7 +87,7 @@ export function useAutomationSwitch(token: string, subscribe: Subscribe, connect
           json: { scope: target.scope, ...(target.sessionId ? { session_id: target.sessionId } : {}) },
         })
       } catch (e) {
-        setActionError(switchErrorMessage(e))
+        setActionError(actionFailedMessage(action, e))
       }
       // Read back rather than trust the socket: the result must show even while it is reconnecting.
       await load()
