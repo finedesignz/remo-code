@@ -163,9 +163,11 @@ type RepoRef = { ident: string | null; path: string | null; hostname: string | n
 function sessionsOfRepo(sessions: CodeSession[], repo: RepoRef): CodeSession[] {
   const here = sessions.filter((s) => isRepoSession(s)
     && (!s.hostname || !repo.hostname || s.hostname.toLowerCase() === repo.hostname.toLowerCase()))
-  // A folder whose GitHub repo the hub cannot see is matched by path; its worktrees by that session's repo.
-  const repoKeys = new Set([repo.ident, ...here.filter((s) => samePath(s.project_dir, repo.path)).map((s) => s.repo_key)])
-  return here.filter((s) => samePath(s.project_dir, repo.path) || (!!s.repo_key && repoKeys.has(s.repo_key)))
+  // A folder whose GitHub repo the hub cannot see is matched by path; its worktrees by that session's repo,
+  // or by the folder they were made from when there is no repo to name.
+  const inFolder = (s: CodeSession) => samePath(s.project_dir, repo.path) || samePath(s.tree_base_dir, repo.path)
+  const repoKeys = new Set([repo.ident, ...here.filter(inFolder).map((s) => s.repo_key)])
+  return here.filter((s) => inFolder(s) || (!!s.repo_key && repoKeys.has(s.repo_key)))
 }
 
 /**

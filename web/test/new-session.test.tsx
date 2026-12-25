@@ -9,7 +9,7 @@ const React = await import('react')
 const { act } = React
 const { createRoot } = await import('react-dom/client')
 const { NewSessionModal, newSessionError } = await import('../src/components/NewSessionModal')
-const { repoBaseSession, remoteIsRepo } = await import('../src/lib/session-list')
+const { repoBaseSession, repoRowSessions, remoteIsRepo } = await import('../src/lib/session-list')
 
 const REPO = { repo_key: 'github://acme/app', status: 'offline', last_activity: null, created_at: '', hostname: 'box' }
 const primary: any = { id: 'p', name: 'app', session_handle: null, project_dir: 'C:/gh/app', ...REPO }
@@ -58,6 +58,20 @@ describe('NewSessionModal', () => {
   test('refusals read as plain words', () => {
     expect(newSessionError('at_capacity', { scope: 'repo', cap: 4 })).toContain('limit of 4')
     expect(newSessionError('something_new')).toBe('Could not create the session.')
+  })
+})
+
+describe('a folder with no GitHub repo', () => {
+  const local = { repo_key: null, status: 'offline', last_activity: null, created_at: '', hostname: 'box' }
+  const main: any = { id: 'p', name: 'tool', session_handle: null, project_dir: 'C:/x/tool', ...local }
+  const tree: any = { id: 'w', name: 'tool #2', session_handle: 'h', project_dir: 'C:/x/tool-2', tree_base_dir: 'C:/x/tool', ...local }
+  const row = { ident: 'path://C:\\x\\tool', path: 'C:\\x\\tool', hostname: 'box' }
+  test('its row lists the worktree session made from it', () => {
+    expect(repoRowSessions([tree, main], row).map((s) => s.id).sort()).toEqual(['p', 'w'])
+    expect(repoBaseSession([tree, main], row)?.id).toBe('p')
+  })
+  test('another folder does not take that worktree', () => {
+    expect(repoRowSessions([tree, main], { ...row, path: 'C:\\x\\other' })).toEqual([])
   })
 })
 

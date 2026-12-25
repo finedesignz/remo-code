@@ -1,8 +1,8 @@
 /** MSESS-07 (WT-01, WT-04): session.worktree_ensure / worktree_remove against real temp git repos. */
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { nativeSupervisorCommands } from '../src/commands/index'
 import {
   __setSessionWorktreeRootsForTest, runSessionWorktreeEnsure, runSessionWorktreeRemove,
@@ -131,6 +131,50 @@ describe('session.worktree_remove', () => {
     expect(existsSync(wt.path)).toBe(true)
     expect(await remove(wt.path, 'force')).toMatchObject({ removed: true })
     expect(existsSync(wt.path)).toBe(false)
+  })
+
+  test('untracked files git is told to hide, and ignored files, are unsaved work', async () => {
+    const wt = await ensure(repo, 'hidden')
+    sh(repo, 'config', 'status.showUntrackedFiles', 'no')
+    writeFileSync(join(wt.path, 'notes.txt'), 'x')
+    expect(await remove(wt.path)).toEqual({ error: 'worktree_dirty' })
+    rmSync(join(wt.path, 'notes.txt'))
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), '.env\nnode_modules/\n')
+    writeFileSync(join(wt.path, '.env'), 'x')
+    expect(await remove(wt.path)).toEqual({ error: 'worktree_dirty' })
+    rmSync(join(wt.path, '.env'))
+    // Dependencies and build output can be rebuilt.
+    mkdirSync(join(wt.path, 'node_modules'))
+    writeFileSync(join(wt.path, 'node_modules', 'dep.js'), 'x')
+    expect(await remove(wt.path)).toMatchObject({ removed: true })
+  })
+
+  test('an ignored file is kept however its folder or name looks like build output', async () => {
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), '*.env\n*.local\ncoverage\n')
+    for (const [branch, file] of [['c1', 'out/prod.env'], ['c2', 'src/build/signing.local'], ['c3', 'coverage']]) {
+      const wt = await ensure(repo, branch!)
+      mkdirSync(dirname(join(wt.path, file!)), { recursive: true })
+      writeFileSync(join(wt.path, file!), 'x')
+      expect(await remove(wt.path)).toEqual({ error: 'worktree_dirty' })
+    }
+  })
+
+  test('a failed add leaves a worktree the user moved away still working', async () => {
+    const wt = await ensure(repo, 'moved')
+    // On another branch by now, so the hub's branch is free to ask for again.
+    sh(wt.path, 'checkout', '-b', 'kept')
+    renameSync(wt.path, join(root, 'elsewhere'))
+    expect((await ensure(repo, 'moved')).error).toBe('git_worktree_add_failed')
+    expect(sh(repo, 'worktree', 'list')).toContain('app-moved')
+  })
+
+  test('a failing post-checkout hook leaves no folder behind, so a retry can work', async () => {
+    const hook = join(repo, '.git', 'hooks', 'post-checkout')
+    writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    expect(await ensure(repo, 'hooked')).toEqual({ error: 'git_worktree_add_failed' })
+    expect(existsSync(join(root, 'app-hooked'))).toBe(false)
+    rmSync(hook)
+    expect(await ensure(repo, 'hooked')).toMatchObject({ path: join(root, 'app-hooked'), reused: false })
   })
 
   test('never deletes a directory it did not create, even when forced', async () => {

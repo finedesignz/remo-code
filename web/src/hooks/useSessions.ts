@@ -42,6 +42,8 @@ export interface CodeSession {
   // --dangerously-skip-permissions (still ANDed with the supervisor host cap).
   dangerously_skip_permissions?: boolean | null
   hostname?: string | null
+  /** The folder an extra worktree session was made from; null or absent for every other session. */
+  tree_base_dir?: string | null
   /** Other live sessions working in the same directory (derived by the hub). */
   shares_tree_with?: number
   // Cloud sessions — non-null ⇒ this session fronts a claude.ai cloud session

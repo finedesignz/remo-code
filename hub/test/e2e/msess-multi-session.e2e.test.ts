@@ -143,6 +143,15 @@ maybeDescribe('several sessions on one repo (MSESS-11)', () => {
     }
   })
 
+  test('the session list names the folder a worktree session was made from', async () => {
+    const extra = await addSession(`${dir}-tree`)
+    await h.sql`UPDATE sessions SET tree_base_dir = ${dir} WHERE id = ${extra.sessionId}`
+    const { listSessionsForUserEnriched } = await import('../../src/sessions/enrich.ts')
+    const rows = (await listSessionsForUserEnriched(h.userId)) as Array<{ id: string; tree_base_dir: string | null }>
+    expect(rows.find((r) => r.id === extra.sessionId)?.tree_base_dir).toBe(dir)
+    expect(rows.find((r) => r.id === primaryId)?.tree_base_dir).toBeNull()
+  })
+
   test('QC-01: two sockets on one directory get two sessions, two runs and two histories', async () => {
     const extra = await addSession()
     const a = await connectAgent()

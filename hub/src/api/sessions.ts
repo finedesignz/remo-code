@@ -17,12 +17,13 @@ import {
   getUserInventory,
   getKnownLocalPathsForRepoKey,
   findSupervisorForSession,
+  getSupervisor,
 } from '../ws/supervisor-registry.ts'
 import { releaseSessionSlot, reserveSessionSlot } from '../sessions/budget.ts'
 import { checkSessionCaps } from '../db/session-caps-dal.ts'
 import { disconnectSession } from '../sessions/disconnect.ts'
 import { checkDirectoryTree } from '../sessions/shared-tree.ts'
-import { createRepoSession, getHubWorktree, removeSessionWorktree } from '../sessions/worktree.ts'
+import { checkBranchSwitch, createRepoSession, getHubWorktree, removeSessionWorktree } from '../sessions/worktree.ts'
 import { launchSessionForUser } from '../telegram/launch.ts'
 import { listSessionsForUserEnriched } from '../sessions/enrich.ts'
 import { probeGithubAppScope } from '../lib/github-scope.ts'
@@ -525,6 +526,20 @@ sessions.post('/heal', async (c) => {
         return c.json({ error: 'run_insert_failed' }, 500)
       }
       const run = pick.run
+
+      // MSESS-07 (WT-03): the supervisor checks this branch out, which must not happen under a live session.
+      const switchOk = await checkBranchSwitch({
+        userId, supervisorId: pick.supervisor_id, hostname: getSupervisor(pick.supervisor_id)?.hostname ?? null,
+        projectDir: repo, branch,
+      })
+      if (!switchOk.ok) {
+        try {
+          const { endRun } = await import('../db/supervisor-dal.ts')
+          await endRun(run.id, null, String(switchOk.body.error))
+        } catch {}
+        await releaseSessionSlot(userId, pick.supervisor_id)
+        return c.json(switchOk.body, switchOk.status)
+      }
 
       const skipPerms = await getSessionSkipPermissionsByRepo(userId, repo)
       // QC B1: the halt check at the top of the handler predates pickSessionTarget (which

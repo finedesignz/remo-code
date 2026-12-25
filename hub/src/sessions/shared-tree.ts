@@ -11,7 +11,7 @@
  */
 import { randomBytes, randomUUID } from 'node:crypto'
 import { sql } from '../db/postgres.ts'
-import { sameDir } from '../db/session-handle-dal.ts'
+import { normPath } from '../db/session-caps-dal.ts'
 import { hashToken } from '../lib/crypto.ts'
 import type { DispatchGate } from '../dispatch/pipeline.ts'
 
@@ -28,7 +28,7 @@ export interface TreeSession {
 
 /** Same directory on the same machine. An unknown host counts as the same one. */
 function sameTree(a: Pick<TreeSession, 'project_dir' | 'hostname'>, b: Pick<TreeSession, 'project_dir' | 'hostname'>): boolean {
-  if (!a.project_dir || !b.project_dir || !sameDir(a.project_dir, b.project_dir)) return false
+  if (!a.project_dir || !b.project_dir || normPath(a.project_dir) !== normPath(b.project_dir)) return false
   return !a.hostname || !b.hostname || a.hostname.toLowerCase() === b.hostname.toLowerCase()
 }
 
@@ -55,7 +55,9 @@ async function loadTreeRows(userId: string, targetId: string | null): Promise<Tr
            ), hostname) AS hostname,
            COALESCE(concurrent_writes_acknowledged, false) AS acknowledged
     FROM (
-      SELECT s.*, (s.status IN ('online', 'thinking') OR EXISTS (
+      SELECT s.*, (s.status = 'online'
+               -- A turn that never finished leaves 'thinking' behind for good; the caps age it the same way.
+               OR (s.status = 'thinking' AND COALESCE(s.last_activity, s.created_at) > now() - interval '2 hours') OR EXISTS (
                SELECT 1 FROM session_runs r WHERE r.session_id = s.id AND r.ended_at IS NULL)) AS live
       FROM sessions s
       WHERE s.user_id = ${userId} AND s.deleted_at IS NULL AND s.is_rootless = false
@@ -100,7 +102,7 @@ export function checkDirectoryTree(userId: string, repo: string): Promise<TreeCh
   return failClosed(async () => {
     const rows = await loadTreeRows(userId, null)
     return rows.some((r) => r.live && r.session_handle !== null && (
-      (!!r.project_dir && sameDir(r.project_dir, repo)) || r.repo_key?.toLowerCase() === repo.toLowerCase()
+      (!!r.project_dir && normPath(r.project_dir) === normPath(repo)) || r.repo_key?.toLowerCase() === repo.toLowerCase()
     ))
   })
 }
@@ -124,12 +126,14 @@ export type CreateAdditionalSessionResult =
 
 /** `<repo> #2`, `<repo> #3`, ...: one above the highest number in use for this repo or directory. */
 function nextSessionName(
-  base: { project_dir: string | null; repo_key: string | null; github_repo: string | null },
-  rows: { name: string; project_dir: string | null; repo_key: string | null }[],
+  base: { project_dir: string | null; repo_key: string | null; github_repo: string | null; tree_base_dir: string | null },
+  rows: { name: string; project_dir: string | null; repo_key: string | null; tree_base_dir: string | null }[],
 ): string {
-  const label = (base.github_repo ?? base.project_dir?.split(/[\\/]/).filter(Boolean).pop() ?? 'session').slice(0, 90)
+  const label = (base.github_repo ?? (base.tree_base_dir ?? base.project_dir)?.split(/[\\/]/).filter(Boolean).pop() ?? 'session').slice(0, 90)
   const used = rows
-    .filter((r) => base.repo_key ? r.repo_key === base.repo_key : r.project_dir === base.project_dir)
+    .filter((r) => base.repo_key
+      ? r.repo_key === base.repo_key
+      : (r.tree_base_dir ?? r.project_dir) === (base.tree_base_dir ?? base.project_dir))
     .filter((r) => r.name.startsWith(`${label} #`))
     .map((r) => Number(r.name.slice(label.length + 2)))
     .filter(Number.isInteger)
@@ -161,8 +165,10 @@ export async function createAdditionalSession(input: {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${'additional-session:' + userId})::bigint)`
     const rows = await tx<(Omit<TreeSession, 'live'> & {
       name: string; repo_key: string | null; github_owner: string | null; github_repo: string | null; cli_kind: string
+      tree_base_dir: string | null; dangerously_skip_permissions: boolean | null
     })[]>`
-      SELECT id, name, project_dir, hostname, session_handle, repo_key, github_owner, github_repo, cli_kind
+      SELECT id, name, project_dir, hostname, session_handle, repo_key, github_owner, github_repo, cli_kind,
+             tree_base_dir, dangerously_skip_permissions
       FROM sessions
       WHERE user_id = ${userId} AND deleted_at IS NULL AND is_rootless = false
         AND is_orchestrator = false AND cloud_session_id IS NULL
@@ -182,10 +188,12 @@ export async function createAdditionalSession(input: {
     const inserted = await tx<{ id: string }[]>`
       INSERT INTO sessions (user_id, name, project_dir, token_hash, cli_kind, hostname, repo_key,
                             github_owner, github_repo, session_handle, concurrent_writes_acknowledged,
-                            hub_worktree_branch)
+                            hub_worktree_branch, tree_base_dir, dangerously_skip_permissions)
       VALUES (${userId}, ${name}, ${projectDir}, ${tokenHash}, ${base.cli_kind}, ${hostname}, ${base.repo_key},
               ${base.github_owner}, ${base.github_repo}, ${sessionHandle}, ${occupants > 0},
-              ${input.worktreeBranch ?? null})
+              ${input.worktreeBranch ?? null}, ${base.tree_base_dir ?? base.project_dir},
+              -- Never looser than the session it was started from; the column would default to TRUE.
+              ${base.dangerously_skip_permissions})
       RETURNING id
     `
     return { ok: true, sessionId: inserted[0]!.id, sessionHandle, name, projectDir, sharesTree: occupants > 0 }

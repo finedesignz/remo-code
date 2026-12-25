@@ -6,7 +6,7 @@
  * the path, marks what it made, and refuses to remove anything else. The hub decides who may
  * ask, records which session a worktree was made for, and never sends a path to create.
  */
-import { randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { sql } from '../db/postgres.ts'
 import { checkSessionCaps } from '../db/session-caps-dal.ts'
 import { sameDir } from '../db/session-handle-dal.ts'
@@ -46,6 +46,7 @@ function commandRefusal(error: string | undefined): Refusal {
     case 'branch_checked_out':
     case 'worktree_dirty':
     case 'worktree_unreferenced_commits':
+    case 'worktree_has_submodules':
     case 'not_a_session_worktree': return refuse(409, error)
     default: return refuse(502, 'worktree_failed', { detail: error ?? 'no_reply' })
   }
@@ -88,6 +89,18 @@ export async function checkBranchSwitch(input: {
   return requireBranch(input.supervisorId, input.projectDir, input.branch)
 }
 
+/**
+ * The same name until a session is actually recorded for it: if the supervisor's reply is lost, the retry finds and
+ * reuses the worktree it made, where a random name would orphan it. Soft-deleted rows count, so a name is not reused.
+ */
+async function defaultBranch(userId: string, baseDir: string): Promise<string> {
+  const [row] = await sql<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM sessions
+    WHERE user_id = ${userId} AND COALESCE(tree_base_dir, project_dir) = ${baseDir}
+  `
+  return `session/${createHash('sha256').update(`${userId}\0${baseDir}\0${row!.n}`).digest('hex').slice(0, 8)}`
+}
+
 export async function createRepoSession(input: {
   userId: string
   baseSessionId: string
@@ -97,8 +110,8 @@ export async function createRepoSession(input: {
   acknowledgeSharedTree: boolean
 }): Promise<RouteResult> {
   const { userId, baseSessionId, name } = input
-  const base = (await sql<{ id: string; project_dir: string | null; hostname: string | null; repo_key: string | null }[]>`
-    SELECT id, project_dir, hostname, repo_key FROM sessions
+  const base = (await sql<{ id: string; project_dir: string | null; hostname: string | null; repo_key: string | null; tree_base_dir: string | null }[]>`
+    SELECT id, project_dir, hostname, repo_key, tree_base_dir FROM sessions
     WHERE id = ${baseSessionId} AND user_id = ${userId} AND deleted_at IS NULL AND is_rootless = false
       AND is_orchestrator = false AND cloud_session_id IS NULL
   `)[0]
@@ -112,12 +125,12 @@ export async function createRepoSession(input: {
 
   // MSESS-05. The binding check is the locked one in reserveSessionSlot; this one keeps a
   // session that could not start from leaving a worktree behind.
-  const caps = await checkSessionCaps(userId, { sessionId: null, repoPath: base.repo_key ?? base.project_dir, additional: true })
+  const caps = await checkSessionCaps(userId, { sessionId: null, repoPath: base.repo_key ?? base.tree_base_dir ?? base.project_dir, additional: true })
   if (!caps.ok) return refuse(429, 'at_capacity', { scope: caps.scope, running: caps.running, cap: caps.cap })
 
   let worktree: { path: string; branch: string; reused: boolean } | null = null
   if (input.mode === 'worktree') {
-    const branch = input.branch ?? `session/${randomBytes(4).toString('hex')}`
+    const branch = input.branch ?? await defaultBranch(userId, base.tree_base_dir ?? base.project_dir)
     const r = await runSupervisorReadCommand(
       host.supervisorId, userId, 'session.worktree_ensure', [base.project_dir, branch], WORKTREE_TIMEOUT_MS,
     )
