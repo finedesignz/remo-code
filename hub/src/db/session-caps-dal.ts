@@ -147,10 +147,10 @@ export function collectLiveSessions(
         sessionId: s.id,
         paths: new Set(s.project_dir ? [normPath(s.project_dir)] : []),
         repoKey: sessionRepoKey(s, inventory),
-        ...(s.tree_base_dir ? { baseDir: normPath(s.tree_base_dir) } : {}),
       }
       live.set(s.id, e)
     }
+    if (s.tree_base_dir) e.baseDir = normPath(s.tree_base_dir)
     return e
   }
 
