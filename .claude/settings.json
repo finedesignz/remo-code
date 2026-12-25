@@ -4,5 +4,52 @@
       "mcp__MCP_Factory__mcp-factory",
       "mcp__MCP_Factory__skills"
     ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/agent-guards/model-role-warn.mjs\"",
+            "timeout": 10
+          }
+        ],
+        "matcher": "Agent|Task"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/agent-guards/skills-usage-log.mjs\"",
+            "timeout": 10
+          }
+        ],
+        "matcher": "^mcp__.*__skills$"
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/agent-guards/context-checkpoint.mjs\"",
+            "timeout": 10
+          }
+        ],
+        "matcher": "*"
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/agent-guards/stop-verify-nudge.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }
