@@ -32,6 +32,7 @@ import {
   getGridState,
   setGridState,
 } from '../db/chat-tabs-dal.ts'
+import { boundedArray } from '../lib/zod-bounded'
 
 export const chatTabs = new Hono()
 
@@ -51,7 +52,7 @@ const PatchBody = z.object({
 })
 
 const OrderTabsBody = z.object({
-  ordered_tab_ids: z.array(z.string().uuid()).min(1).max(200),
+  ordered_tab_ids: boundedArray(z.string().uuid(), 200, 1),
 })
 
 const AddSessionBody = z.object({
@@ -59,7 +60,7 @@ const AddSessionBody = z.object({
 })
 
 const ReorderSessionsBody = z.object({
-  ordered_session_ids: z.array(z.string().min(1).max(100)).min(1).max(50),
+  ordered_session_ids: boundedArray(z.string().min(1).max(100), 50, 1),
 })
 
 // Grid UI state (Phase 13). active_tab_id is free text: the virtual Default tab

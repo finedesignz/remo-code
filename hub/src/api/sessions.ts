@@ -27,6 +27,7 @@ import { randomUUID } from 'node:crypto'
 import { isAutomationHalted, haltBeforeMachineSend, reserveInject, releaseInject } from '../dispatch/automation-controls.ts'
 import { linkCloudSession, normalizeCloudSessionId } from '../db/cloud-sessions-dal.ts'
 import path from 'node:path'
+import { boundedArray } from '../lib/zod-bounded'
 
 const CreateSessionBody = z.object({
   name: z.string().min(1).max(100).trim(),
@@ -369,7 +370,7 @@ const HealBody = z.object({
   branch: z.string().min(1).max(200),
   prompt: z.string().min(1).max(20_000),
   model: z.string().max(120).optional(),
-  exclude_supervisor_ids: z.array(z.string()).max(20).optional(),
+  exclude_supervisor_ids: boundedArray(z.string(), 20).optional(),
 })
 
 const HEAL_MAX_HOPS = 3
