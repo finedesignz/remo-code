@@ -14,9 +14,10 @@ function setup() {
   const sentToCli: string[] = []
   let cancels = 0
   let ready = false
+  let emit: (e: any) => void = () => {}
   const runner = {
     get isReady() { return ready },
-    start: () => {},
+    start: (l: (e: any) => void) => void (emit = l),
     sendMessage: (p: string) => void sentToCli.push(p),
     cancel: () => void cancels++,
     stop: () => {},
@@ -39,7 +40,10 @@ function setup() {
   )
   bridge.start()
   ws.emit({ type: 'auth_ok', session_id: 's1' })
-  return { ws, sentToCli, cancels: () => cancels, becomeReady: () => void (ready = true) }
+  return {
+    ws, sentToCli, cancels: () => cancels, becomeReady: () => void (ready = true),
+    cliExits: () => emit({ type: 'exited', code: 1 }),
+  }
 }
 
 const settle = () => Bun.sleep(600)
@@ -63,4 +67,12 @@ test('a waiting prompt is still sent once the CLI is ready, and a later cancel r
   t.ws.emit({ type: 'cancel', session_id: 's1' })
   expect(t.sentToCli).toEqual(['do work'])
   expect(t.cancels()).toBe(1)
+})
+
+test('a prompt waiting on a CLI that died does not swallow a later cancel', async () => {
+  const t = setup()
+  t.ws.emit({ type: 'user_message', content: 'first' })
+  t.cliExits()
+  t.ws.emit({ type: 'cancel', session_id: 's1' })
+  expect(t.ws.sent.filter((m) => m.type === 'status')).toEqual([])
 })
