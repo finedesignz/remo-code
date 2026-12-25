@@ -224,7 +224,8 @@ export function decideSessionCaps(
   }
   const others = units.filter((e) => !replaced(e))
 
-  const repoKey = (row && sessionRepoKey(row, inventory)) ?? repoKeyFromPath(target.repoPath, inventory)
+  // What the target host's scan says is at this path beats the key stored on the row.
+  const repoKey = inventory.get(targetPath) ?? (row && sessionRepoKey(row, inventory)) ?? repoKeyFromPath(target.repoPath, inventory)
   if (repoKey || targetPath) {
     const sameRepo = others.filter(
       (e) => (!!repoKey && e.repoKey === repoKey) || (!!targetPath && e.paths.has(targetPath)),

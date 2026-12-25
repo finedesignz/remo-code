@@ -273,6 +273,13 @@ maybe('session caps on real Postgres', () => {
       const cli = (project_dir: string) => ({ session_id: id, cli_kind: 'claude' as const, project_dir, started_at: new Date().toISOString(), status: 'running' as const, pid: null, last_activity_at: null })
       setSupervisorSessionInventory(h1, [cli('/repo/app'), cli('/repo/app-wt1')], new Date().toISOString())
       expect(await checkSessionCaps(userId, { sessionId: null, repoPath: '/repo/app', additional: true })).toEqual({ ok: false, scope: 'repo', running: 2, cap: 2 })
+      // Stopping one frees its slot at once, not at the next push.
+      const [ended] = await sql`
+        INSERT INTO session_runs (user_id, session_id, supervisor_id, repo_path)
+        VALUES (${userId}, ${id}, ${h1}, '/repo/app-wt1') RETURNING id`
+      const { endRun } = await import('../src/db/supervisor-dal.ts')
+      await endRun(ended.id, 0, 'user_stopped')
+      expect((await checkSessionCaps(userId, { sessionId: null, repoPath: '/repo/app', additional: true })).ok).toBe(true)
     } finally {
       unregisterSupervisor(h1)
     }

@@ -132,6 +132,16 @@ export function getUserRepoEntries(userId: string, preferSupervisorId?: string):
   scans.sort(([a], [b]) => Number(a === preferSupervisorId) - Number(b === preferSupervisorId))
   return scans.flatMap(([, repos]) => repos)
 }
+/**
+ * A run ended: stop counting its CLI until the host reports it again (its next push
+ * does, if the CLI is in fact still running).
+ */
+export function forgetRunningCli(supervisorId: string, sessionId: string, projectDir: string): void {
+  const entry = supervisors.get(supervisorId)
+  if (!entry?.sessionInventory) return
+  const dir = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+  entry.sessionInventory = entry.sessionInventory.filter((s) => !(s.session_id === sessionId && dir(s.project_dir) === dir(projectDir)))
+}
 /** Every CLI the user's connected supervisors report as running, one row per session and directory. */
 export function getUserRunningClis(userId: string): Array<{ session_id: string; repo_path: string; supervisor_id: string }> {
   const out: Array<{ session_id: string; repo_path: string; supervisor_id: string }> = []

@@ -248,12 +248,19 @@ export async function endRun(
   exitReason: string,
   opts: { releaseSlot?: boolean } = {},
 ) {
-  const rows = await sql<{ supervisor_id: string }[]>`
+  const rows = await sql<{ supervisor_id: string; session_id: string | null; repo_path: string }[]>`
     UPDATE session_runs
     SET ended_at = now(), exit_code = ${exitCode}, exit_reason = ${exitReason}
     WHERE id = ${runId}
-    RETURNING supervisor_id
+    RETURNING supervisor_id, session_id, repo_path
   `
+  // MSESS-05: the caps also count what the host last reported as running. Drop this
+  // CLI from that report now, not at the next push, so the slot is free at once.
+  const ended = rows[0]
+  if (ended?.session_id && ended.supervisor_id) {
+    const registry = await import('../ws/supervisor-registry.ts')
+    registry.forgetRunningCli?.(ended.supervisor_id, ended.session_id, ended.repo_path)
+  }
   // A run the HUB closes (dispatch_failed, spawn_on_error_timeout) must also
   // free the supervisor slot it was holding — same guarded release the
   // reconcilers use, so a newer run that already took the slot is untouched.
