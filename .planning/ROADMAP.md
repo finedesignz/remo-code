@@ -18,7 +18,7 @@ Previous milestone: [milestones/PTYCAP-ROADMAP.md](milestones/PTYCAP-ROADMAP.md)
 | MSESS-08 shared-tree-risk | Hub deploy | In progress (#585) |
 | MSESS-09 ui-sessions-per-repo | Hub deploy | In review; the "+" is behind `REMO_MSESS_UI`, off until 05 and 06 are live |
 | MSESS-10 out-of-band-addressing | Hub deploy; the transcript part needs the supervisor release | Merged in #588 |
-| MSESS-11 prove-out-and-release | Hub deploy and supervisor release | Not started, needs all |
+| MSESS-11 prove-out-and-release | Hub deploy and supervisor release | Hub tests and docs built; supervisor test, release and live prove-out left |
 
 Known gaps from the supervisor half (#583):
 

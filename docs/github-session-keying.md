@@ -120,6 +120,25 @@ Two primary rows that spell one directory differently predate handles and are no
 - **Never the user's own directory.** The supervisor writes a marker into the worktree's git admin directory when it creates one and removes only directories that have it, whatever the hub asks. A kept worktree is reused when a new session asks for the same branch.
 - **Release.** Needs a supervisor release that carries `session.worktree_ensure` and `session.worktree_remove`. An older one gets `supervisor_update_required`.
 
+## What ships when (MSESS-11)
+
+A hub deploy alone does not give anyone a second running session. The supervisor half needs one signed release.
+
+| Change | Hub deploy | Signed supervisor release |
+|---|---|---|
+| 01 schema, 02 handle protocol, 08 shared folders, 09 UI (behind `REMO_MSESS_UI`), 05 caps | yes | |
+| 03 several runners per repo, 04 resume and liveness | | yes |
+| 06 terminal token accounting | | yes |
+| 07 `session.worktree_ensure` and `session.worktree_remove` | yes (route) | yes (commands) |
+| 10 out-of-band addressing | yes | yes (transcript part) |
+
+Order: deploy the hub, release the supervisor, confirm every host reports the new version and the `session_handle`
+capability, then turn on `REMO_MSESS_UI`.
+
+Proven before release by `hub/test/e2e/msess-multi-session.e2e.test.ts` (two sessions on one directory stay
+separate; starts, refusals, stops and a disconnect leave no open run) and by the cap guard in
+`hub/test/launch-callers-guard.test.ts`. Still to prove: two CLI processes on one path on a real host.
+
 **Names.** `PATCH /api/sessions/:id/name` `{ name }` renames any of the caller's sessions (1 to 100 characters, whitespace collapsed) and sets `sessions.name_is_custom`. The flag exists because `name` was already filled in automatically: a primary shows its `owner/repo` until someone renames it, and its chosen name after that. An additional session always shows its own `name`. Whoever creates additional sessions supplies the default (`<repo> #2`, `<repo> #3`), which the web sorts by number.
 
 **In the web app** (`web/src/lib/session-list.ts`):
