@@ -3,6 +3,7 @@ import { AgentInbound } from './agent-protocol'
 import { TermFrame, isTermFrameType, isAgentToHubTermType } from './term-protocol'
 import { verifyApiKeyWithScope, verifyApiKey, findOrCreateAgentSession, findOrCreateAgentSessionV2, findOrCreateRootlessSession, updateSessionStatus as setSessionStatus, insertMessage, insertAssistantPlaceholder, appendToMessage, finalizeMessage, getUserSystemPrompt, getUserInstructions, recentlyDisconnectedForProjectDir, updateSessionAgentInfo, getSessionHostname, getSupervisorHostnameForApiKey, backfillSessionHostname } from '../db/dal'
 import { bindAgentSessionByHandle } from '../db/session-handle-dal'
+import { isForeignSession } from '../auth/ownership'
 import type { SupervisorSessionInventoryT } from './supervisor-protocol'
 import { createHash } from 'crypto'
 import { hashToken } from '../lib/crypto'
@@ -201,6 +202,24 @@ export function handleAgentOpen(ws: ServerWebSocket<AgentWsData>) {
   }, AUTH_TIMEOUT_MS)
 }
 
+// Sessions never change account, so one positive answer per socket is enough on
+// this high-frequency path.
+const streamableBySocket = new WeakMap<ServerWebSocket<AgentWsData>, Set<string>>()
+
+async function supervisorMayStream(ws: ServerWebSocket<AgentWsData>, sessionId: string): Promise<boolean> {
+  const known = streamableBySocket.get(ws)
+  if (known?.has(sessionId)) return true
+  try {
+    if (await isForeignSession(ws.data.userId as string, sessionId)) return false
+  } catch {
+    return false // fail closed, as the host check above does
+  }
+  // An id nobody owns passes too, so bound what one socket can make the hub remember.
+  if (known && known.size < 1024) known.add(sessionId)
+  else streamableBySocket.set(ws, new Set([sessionId]))
+  return true
+}
+
 export async function handleAgentMessage(ws: ServerWebSocket<AgentWsData>, raw: string) {
   const now = Date.now()
   if (now - ws.data.windowStart > RATE_LIMIT.windowMs) {
@@ -277,6 +296,9 @@ export async function handleAgentMessage(ws: ServerWebSocket<AgentWsData>, raw: 
         return
       }
     }
+
+    // A hostname is self-reported, so a supervisor must also own the session by account.
+    if (ws.data.role === 'supervisor' && !(await supervisorMayStream(ws, frame.session_id))) return
 
     broadcastToSubscribers(frame.session_id, frame)
     return
@@ -1110,7 +1132,8 @@ async function handleSupervisorMessage(ws: ServerWebSocket<AgentWsData>, msg: an
       await updateSupervisorState(supervisorId, msg.state, msg.run_id ?? null)
     }
     if (msg.last_exit && msg.run_id) {
-      await endRun(msg.run_id, msg.last_exit.code, msg.last_exit.reason, { releaseSlot: false })
+      // Scoped to this supervisor: a run id in the frame cannot close anyone else's run.
+      await endRun(msg.run_id, msg.last_exit.code, msg.last_exit.reason, { releaseSlot: false, supervisorId })
       // Plan 04-003: a run just ended → recompute capacity + broadcast so the
       // UI re-renders without polling.
       try {
@@ -1392,8 +1415,8 @@ async function handleSupervisorMessage(ws: ServerWebSocket<AgentWsData>, msg: an
   // Map supervisor stages onto the hub job model + broadcast to web clients.
   if (msg.type === 'repo_create_progress') {
     try {
-      const { applySupervisorProgress } = await import('../lib/github-repo-job')
-      applySupervisorProgress(msg.job_id, msg.stage)
+      const { getJob, applySupervisorProgress } = await import('../lib/github-repo-job')
+      if (getJob(msg.job_id)?.user_id === userId) applySupervisorProgress(msg.job_id, msg.stage)
     } catch (err: any) {
       console.error('[supervisor] repo_create_progress handler failed', err?.message)
     }
@@ -1403,7 +1426,7 @@ async function handleSupervisorMessage(ws: ServerWebSocket<AgentWsData>, msg: an
     try {
       const { getJob, failJob } = await import('../lib/github-repo-job')
       const job = getJob(msg.job_id)
-      if (job) failJob(msg.job_id, job.stage, msg.error || `failed at ${msg.stage}`)
+      if (job && job.user_id === userId) failJob(msg.job_id, job.stage, msg.error || `failed at ${msg.stage}`)
     } catch (err: any) {
       console.error('[supervisor] repo_create_failed handler failed', err?.message)
     }

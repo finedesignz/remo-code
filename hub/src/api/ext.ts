@@ -104,7 +104,7 @@ function supervisorForSession(
   userId: string,
   sessionId: string,
 ): { id: string } | { error: string; detail: string } {
-  const live = findSupervisorForSession(sessionId)
+  const live = findSupervisorForSession(sessionId, userId)
   if (live && live.userId === userId) return { id: live.supervisorId }
   const online = listOnlineSupervisorIdsForUser(userId)
   if (online.length === 1) return { id: online[0] }

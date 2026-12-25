@@ -113,3 +113,27 @@ A server (e.g. AgentAutofix) can drive an EXISTING live session like the browser
   re-verified on every SSE heartbeat (a revoked key closes its streams), slow SSE consumers are dropped, request bodies are
   capped (~52MB), image `media_type` must match `image/*`, and the pre-auth rate limit is per client IP.
   A send id is idempotent only after a successful dispatch: a refused send (offline, gate, 409) releases the id so a retry re-sends.
+
+## Ownership of ids, and operator-only actions
+
+A route or socket frame that takes an id (session, supervisor, run, job, GitHub installation) checks it
+against the signed-in account before acting. A user-scoped DAL query is enough where one is on the path;
+where the action goes through an in-memory registry (live channels, supervisor sockets) or a stored id
+(a task's `target_id`, a post-run action's `report_session_id`), `hub/src/auth/ownership.ts` or the
+registry entry's `userId` is the check.
+
+Some actions spend a credential that belongs to the whole hub, so no per-account row can vouch for the
+target. Only the operator may trigger them (`isHubOperator`: an admin, or on a hub with no admin the
+oldest account):
+
+| Action | Credential | Non-operator sees |
+|---|---|---|
+| SDK setup env push and redeploy | `COOLIFY_TOKEN` | `coolify_env_error: operator_only` |
+| `log_check` task | `COOLIFY_TOKEN` | run `failed` / `operator_only` |
+| `deploy_verify` redeploy (the probe still runs) | `COOLIFY_TOKEN` | redeploy skipped |
+| Deploy-failure log excerpt in triage | `COOLIFY_TOKEN` | `[log_unavailable: operator_only]` |
+| `github_issue` post-run action | gateway GitHub token | skipped |
+| Create GitHub repo from a session | gateway GitHub token | 403 `operator_only` |
+| Adopt installations from the GitHub App's list | App private key | 403 `operator_only` (`/sync`), no auto-sync |
+
+A GitHub installation linked to one account is not moved to another unless it was revoked. The one exception: the operator connecting that single installation through `/api/github/callback` takes it back from a non-operator. Only the operator can link through the callback or `/sync`.
