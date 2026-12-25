@@ -8,6 +8,7 @@ import {
   RepoCreateProgress, RepoCreateFailed,
   RunStarted, RunOutput, RunFinished,
 } from './supervisor-protocol'
+import { boundedArray } from '../lib/zod-bounded'
 
 // -- Agent -> Hub (inbound messages from the local streaming agent) --
 
@@ -74,7 +75,7 @@ export const AgentAuth = z.object({
   cli_kind: CliKind.optional(),
   // Plan 05-002: agent advertises ambient (hostname-scoped) session capability.
   // Hub find-or-creates one row per entry, scoped to (user, hostname, cli_kind).
-  rootless_sessions: z.array(CliKind).max(2).optional(),
+  rootless_sessions: boundedArray(CliKind, 2).optional(),
   // Phase 08: optional git introspection of the connecting project_dir. When
   // present AND `git_origin_github != null`, the hub upserts sessions keyed by
   // `github://owner/repo` (collapsing worktrees). When absent or no GitHub

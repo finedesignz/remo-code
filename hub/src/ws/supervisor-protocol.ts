@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { boundedArray } from '../lib/zod-bounded'
 
 // -- Supervisor -> Hub --
 
@@ -7,7 +8,7 @@ export const SupervisorHello = z.object({
   version: z.string(),
   os: z.string(),
   hostname: z.string(),
-  roots: z.array(z.string()).max(50),
+  roots: boundedArray(z.string(), 50),
   capabilities: z.array(z.string()).optional(),
   // Phase 06 — security capability advertisement (additive, optional for back-compat with <0.3 supervisors).
   allow_dangerous_skip_permissions: z.boolean().optional(),
@@ -44,7 +45,7 @@ export const SupervisorLog = z.object({
 export const RepoScanResult = z.object({
   type: z.literal('repo.scan_result'),
   req_id: z.string(),
-  repos: z.array(z.object({
+  repos: boundedArray(z.object({
     path: z.string(),
     name: z.string(),
     remote: z.string().nullable(),
@@ -55,7 +56,7 @@ export const RepoScanResult = z.object({
     // Threaded through so the web can hide worktrees / non-canonical entries.
     is_worktree: z.boolean().optional(),
     is_canonical: z.boolean().optional(),
-  })).max(500),
+  }), 500),
 })
 
 export const RepoCloneProgress = z.object({
@@ -76,13 +77,13 @@ export const RepoOpResult = z.object({
 
 export const SupervisorCommandsSync = z.object({
   type: z.literal('supervisor.commands_sync'),
-  commands: z.array(z.object({
+  commands: boundedArray(z.object({
     kind: z.enum(['command', 'skill']),
     name: z.string().max(120),
     description: z.string().max(2000).nullable(),
     source: z.string().max(120),
     path: z.string().max(1024),
-  })).max(2000),
+  }), 2000),
 })
 
 /**
@@ -132,7 +133,7 @@ export const RunFinished = z.object({
 export const SupervisorRepoInventory = z.object({
   type: z.literal('supervisor.repo_inventory'),
   scanned_at: z.string(),
-  repos: z.array(z.object({
+  repos: boundedArray(z.object({
     local_path: z.string(),
     is_git_repo: z.boolean(),
     is_worktree: z.boolean(),
@@ -142,7 +143,7 @@ export const SupervisorRepoInventory = z.object({
     /** Current branch (null for detached HEAD; missing on pre-0.5 supervisors). */
     branch: z.string().nullable().optional(),
     canonical: z.boolean().optional(),
-  })).max(2000),
+  }), 2000),
 })
 
 /**
@@ -160,7 +161,7 @@ export const SupervisorRepoInventory = z.object({
  */
 export const SupervisorSessionInventory = z.object({
   type: z.literal('session_inventory'),
-  sessions: z.array(z.object({
+  sessions: boundedArray(z.object({
     session_id: z.string().min(1).max(256),
     cli_kind: z.enum(['claude', 'codex']),
     project_dir: z.string().max(4096),
@@ -170,20 +171,20 @@ export const SupervisorSessionInventory = z.object({
     status: z.enum(['spawning', 'running', 'idle', 'stopping']),
     /** MSESS-02: set only for an additional session on its directory. */
     session_handle: z.string().uuid().optional(),
-  })).max(64),
+  }), 64),
   // fix/stop-the-bleed — supervisor spawn circuit-breaker state. OPTIONAL:
   // pre-fix supervisors never send it (the hub then knows nothing, exactly as
   // before). A non-empty array means the supervisor is REFUSING to spawn a CLI
   // for those repos — the failure mode that silently killed autonomy for four
   // days in 2026-07 while the hub reported healthy.
-  circuit_breakers: z.array(z.object({
+  circuit_breakers: boundedArray(z.object({
     repo_path: z.string().max(4096),
     state: z.enum(['open', 'half_open']),
     opened_at: z.string(),
     failed_probes: z.number().int().nonnegative(),
     exhausted: z.boolean(),
     last_reason: z.string().max(512).nullable().optional(),
-  })).max(64).optional(),
+  }), 64).optional(),
   // fix/headless-autoupdate — loopback status-server health. OPTIONAL: pre-fix
   // supervisors never send it. `healthy:false` means the supervisor could not
   // bind 127.0.0.1:9106 (or the 9197 fallback) — its /sup/status endpoint does
@@ -296,7 +297,7 @@ export const SetRootsAck = z.object({
   type: z.literal('supervisor.set_roots_ack'),
   req_id: z.string(),
   ok: z.boolean(),
-  applied_roots: z.array(z.string()).max(50).optional(),
+  applied_roots: boundedArray(z.string(), 50).optional(),
   error: z.string().max(2000).optional(),
 })
 

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { boundedArray } from '../lib/zod-bounded'
 
 // -- Client <-> Hub --
 
@@ -17,10 +18,10 @@ export const ClientSendMessage = z.object({
   // instead of persisted + forwarded to the runner.
   content: z.string().trim().min(1).max(1_000_000),
   id: z.string().uuid(),
-  images: z.array(z.object({
+  images: boundedArray(z.object({
     media_type: z.string(),
     data: z.string().max(10_000_000), // base64 image data up to ~7.5MB raw
-  })).max(5).optional(),
+  }), 5).optional(),
   attachments: z.array(z.object({
     filename: z.string(),
     content: z.string(),
@@ -38,7 +39,7 @@ export const SUBSCRIBE_MAX = 12
 export const ClientSubscribe = z.object({
   type: z.literal('subscribe'),
   session_id: z.string().min(1).max(256).optional(),
-  session_ids: z.array(z.string().min(1)).max(SUBSCRIBE_MAX).optional(),
+  session_ids: boundedArray(z.string().min(1), SUBSCRIBE_MAX).optional(),
 }).refine(
   // PHASE-12 NOTE: main intentionally allows empty session_ids array as
   // a clear-subscriptions intent (test: "accepts empty session_ids"). HEAD's

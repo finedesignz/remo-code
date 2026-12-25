@@ -6,6 +6,7 @@
 
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { boundedArray } from '../lib/zod-bounded'
 
 const Phase = z.object({
   number: z.string().min(1).max(40),
@@ -16,7 +17,7 @@ const Phase = z.object({
 /** Hard bounds on what one board may make the hub derive (QC R3): identity strings and phase counts. */
 export const MAX_PHASES_PER_COLUMN = 1000
 export const MAX_MILESTONE_CHARS = 100
-const Phases = z.array(Phase).max(MAX_PHASES_PER_COLUMN)
+const Phases = boundedArray(Phase, MAX_PHASES_PER_COLUMN)
 
 /** The slice of GET /api/board/projects/{id} that derivation reads. Extra fields are ignored. */
 export const BoardDetail = z.object({

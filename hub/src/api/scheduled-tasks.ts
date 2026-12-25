@@ -35,6 +35,7 @@ import { buildTaskName, type TaskType, type TargetKind } from '../scheduler/auto
 import { listSessions } from '../db/dal.ts'
 import { listSupervisorsForUser } from '../db/supervisor-dal.ts'
 import { validateTaskQcCadence } from '../task-qc/flags.ts'
+import { boundedArray } from '../lib/zod-bounded'
 
 export const scheduledTasks = new Hono()
 
@@ -82,7 +83,7 @@ const CreateSchema = z.object({
   prompt: z.string().optional(),
   // Either `cron_expr` (legacy) or `schedule_rules` (new). Validated below.
   cron_expr: z.string().min(1).max(200).optional(),
-  schedule_rules: z.array(z.object({
+  schedule_rules: boundedArray(z.object({
     interval: z.number().int().min(1).max(999),
     unit: z.enum(['minutes', 'hours', 'days', 'weeks', 'months']),
     start_at: z.string().min(1),
@@ -96,7 +97,7 @@ const CreateSchema = z.object({
       count: z.number().int().min(1).max(999),
       unit: z.enum(['minutes', 'hours', 'days', 'weeks', 'months']),
     }).optional(),
-  })).min(1).max(20).optional(),
+  }), 20, 1).optional(),
   timezone: z.string().min(1).max(100),
   // Milestone once. 'once' fires a single time at `run_at` (ISO 8601) and then
   // self-finalizes; 'cron' (default, omitted) is the recurring path and requires

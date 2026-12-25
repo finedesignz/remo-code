@@ -6,6 +6,7 @@
  * layer (W3/T13) will gate writes through `validatePostRunActions`.
  */
 import { z } from 'zod'
+import { boundedArray } from '../../lib/zod-bounded'
 
 const OnCondition = z.enum(['success', 'failure', 'always', 'cost_exceeded'])
 
@@ -64,8 +65,8 @@ export const GithubIssueAction = z.object({
   ...Base,
   config: z.object({
     repo_full_name: z.string().regex(/^[^/]+\/[^/]+$/, 'must be owner/repo'),
-    labels: z.array(z.string()).max(20).optional(),
-    assignees: z.array(z.string()).max(10).optional(),
+    labels: boundedArray(z.string(), 20).optional(),
+    assignees: boundedArray(z.string(), 10).optional(),
   }),
 })
 
@@ -81,8 +82,8 @@ export const DeployVerifyAction = z.object({
   config: z.object({
     application_uuid: z.string().min(1),
     base_url: z.string().url(),
-    routes: z.array(z.string().min(1)).min(1).max(40),
-    health_paths: z.array(z.string().min(1)).max(5).optional(),
+    routes: boundedArray(z.string().min(1), 40, 1),
+    health_paths: boundedArray(z.string().min(1), 5).optional(),
     health_timeout_ms: z.number().int().min(1000).max(600_000).optional(),
     health_interval_ms: z.number().int().min(500).max(60_000).optional(),
     // Optional session to post the verify report into; defaults to the run's
@@ -102,7 +103,7 @@ export const PostRunAction = z.discriminatedUnion('type', [
 ])
 export type PostRunAction = z.infer<typeof PostRunAction>
 
-export const PostRunActions = z.array(PostRunAction).max(20)
+export const PostRunActions = boundedArray(PostRunAction, 20)
 
 export function validatePostRunActions(
   arr: unknown,
