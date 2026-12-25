@@ -48,3 +48,14 @@ export async function bindAgentSessionByHandle(input: {
     return { ok: true, sessionId: row.id }
   }) as Promise<HandleBindResult>
 }
+
+/**
+ * One primary-identity resolution per user at a time, held until `tx` ends. The
+ * insert in findOrCreateAgentSessionV2 can name only one arbiter index (repo_key),
+ * so without this, simultaneous first connects collide on the project_dir index
+ * (23505) or deadlock between the two.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function lockSessionIdentity(tx: any, userId: string): Promise<void> {
+  await tx`SELECT pg_advisory_xact_lock(hashtext(${'session-identity:' + userId})::bigint)`
+}

@@ -2,6 +2,7 @@ import { sql } from "./postgres.ts";
 import { buildRepoKey, type GitOriginGithub } from "../lib/repo-key.ts";
 import { log } from "../observability/logger.ts";
 import { hasScope } from "../auth/scopes.ts";
+import { lockSessionIdentity } from "./session-handle-dal.ts";
 
 // ── Sessions ──────────────────────────────────────────────────────────────────
 
@@ -558,6 +559,8 @@ export async function findOrCreateAgentSessionV2(
   const candidatePaths = [projectDir, git.worktree_parent_path].filter((p): p is string => !!p)
 
   return sql.begin(async (tx) => {
+    await lockSessionIdentity(tx, userId)
+
     // Priority 1: existing github-keyed row for this user.
     const p1 = await tx`
       SELECT * FROM sessions
@@ -584,9 +587,36 @@ export async function findOrCreateAgentSessionV2(
       // the worktree path. A primary (non-worktree) connect always wins and
       // refreshes the column.
       const incomingIsWorktree = !!git.is_worktree
-      const nextProjectDir = incomingIsWorktree
+      let nextProjectDir = incomingIsWorktree
         ? (git.worktree_parent_path ?? row.project_dir ?? projectDir)
         : projectDir
+      // A repo scan (no token) only reports what a host has on disk. It must not
+      // move a session that belongs to another host onto its own path: two hosts
+      // with the same repo would trade the row back and forth on every scan.
+      const scanFromOtherHost = tokenHash === null && !!hostname && !!row.hostname && row.hostname !== hostname
+      if (scanFromOtherHost) nextProjectDir = row.project_dir ?? nextProjectDir
+      if (nextProjectDir !== row.project_dir) {
+        // Another live primary may already hold that directory; moving onto it
+        // would violate idx_sessions_user_project_primary.
+        const [holder] = await tx`
+          SELECT id, repo_key FROM sessions
+          WHERE user_id = ${userId}
+            AND project_dir = ${nextProjectDir}
+            AND id <> ${row.id}
+            AND is_rootless = false
+            AND session_handle IS NULL
+            AND deleted_at IS NULL
+          FOR UPDATE
+        `
+        if (holder && tokenHash !== null && holder.repo_key === null) {
+          // A runner is connecting there: collapse the legacy row, as P2 does.
+          await tx`
+            UPDATE sessions SET superseded_by = ${row.id}, deleted_at = now() WHERE id = ${holder.id}
+          `
+        } else if (holder) {
+          nextProjectDir = row.project_dir
+        }
+      }
       // Plan 08-003 T4: when tokenHash is null (supervisor inventory path)
       // preserve the existing token_hash so a previously-attached runner row
       // keeps its binding. Otherwise overwrite.
@@ -637,8 +667,8 @@ export async function findOrCreateAgentSessionV2(
       const keeper = legacyRows[0]
       // Supersede the non-keeper siblings FIRST. The keeper UPDATE below adopts
       // `projectDir`, which may equal a sibling's current project_dir; the partial
-      // unique index idx_sessions_user_project_unique(user_id, project_dir)
-      // WHERE deleted_at IS NULL AND is_rootless=false would reject the keeper
+      // unique index idx_sessions_user_project_primary(user_id, project_dir)
+      // WHERE deleted_at IS NULL AND is_rootless=false AND session_handle IS NULL would reject the keeper
       // UPDATE while that sibling is still live. Soft-deleting siblings first
       // removes them from the index so the keeper can take over the path.
       for (let i = 1; i < legacyRows.length; i++) {
@@ -680,8 +710,8 @@ export async function findOrCreateAgentSessionV2(
     // Priority 2.5: an active non-rootless row already occupies (user_id, project_dir)
     // but with a different (or null) repo_key — e.g. the remote was changed, or a
     // row was previously upserted by the legacy path before repo_key was known.
-    // The partial unique index idx_sessions_user_project_unique(user_id, project_dir)
-    // WHERE deleted_at IS NULL AND is_rootless=false will reject the P3 INSERT in
+    // The partial unique index idx_sessions_user_project_primary(user_id, project_dir)
+    // WHERE deleted_at IS NULL AND is_rootless=false AND session_handle IS NULL will reject the P3 INSERT in
     // that case. Adopt the existing row instead: stamp it with the new repo_key
     // (and github_owner/repo) so subsequent P1 lookups hit it directly.
     const projectDirRows = await tx`
