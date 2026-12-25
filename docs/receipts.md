@@ -6,6 +6,8 @@ row is read from a ledger another subsystem already writes.
 - API: `GET /api/receipts` (`hub/src/api/receipts.ts`, SQL in `hub/src/db/receipts-dal.ts`)
 - Web: Activity page, `#/activity` (`web/src/components/ReceiptsFeed.tsx`, wording in `web/src/lib/receipts.ts`).
   The second tab, `?tab=runs`, is the older feed of scheduled-task runs.
+- Reached from the Activity link in the top menu (icons only below 1024 px). Phones have no room for another
+  icon in the top bar, so there it is in the profile menu.
 
 ## Sources
 
