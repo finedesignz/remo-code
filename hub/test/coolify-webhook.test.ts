@@ -445,7 +445,7 @@ describe('coolify-webhook IP allowlist', () => {
     mockState.allowedIps = []
     const res = await app.request(urlTokenPath(TEST_USER_ID, TEST_SECRET), {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '8.8.8.8' },
+      headers: { 'content-type': 'application/json', 'x-real-ip': '8.8.8.8' },
       body: validBody(),
     })
     expect(res.status).toBe(202)
@@ -455,7 +455,7 @@ describe('coolify-webhook IP allowlist', () => {
     mockState.allowedIps = ['46.224.61.233']
     const res = await app.request(urlTokenPath(TEST_USER_ID, TEST_SECRET), {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '46.224.61.233' },
+      headers: { 'content-type': 'application/json', 'x-real-ip': '46.224.61.233' },
       body: validBody(),
     })
     expect(res.status).toBe(202)
@@ -465,7 +465,7 @@ describe('coolify-webhook IP allowlist', () => {
     mockState.allowedIps = ['46.224.61.233']
     const res = await app.request(urlTokenPath(TEST_USER_ID, TEST_SECRET), {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '1.2.3.4' },
+      headers: { 'content-type': 'application/json', 'x-real-ip': '1.2.3.4' },
       body: validBody(),
     })
     expect(res.status).toBe(403)
@@ -474,17 +474,27 @@ describe('coolify-webhook IP allowlist', () => {
     expect(audit?.reason).toBe('source_ip_not_in_allowlist')
   })
 
+  test('an allowlisted address claimed in cf-connecting-ip → still 403', async () => {
+    mockState.allowedIps = ['46.224.61.233']
+    const res = await app.request(urlTokenPath(TEST_USER_ID, TEST_SECRET), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '46.224.61.233', 'x-real-ip': '1.2.3.4' },
+      body: validBody(),
+    })
+    expect(res.status).toBe(403)
+  })
+
   test('CIDR range match → allowed', async () => {
     mockState.allowedIps = ['10.0.0.0/8']
     const res = await app.request(urlTokenPath(TEST_USER_ID, TEST_SECRET), {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.5.99.42' },
+      headers: { 'content-type': 'application/json', 'x-real-ip': '10.5.99.42' },
       body: validBody(),
     })
     expect(res.status).toBe(202)
   })
 
-  test('falls through cf → x-forwarded-for first hop', async () => {
+  test('falls through x-real-ip → x-forwarded-for first hop', async () => {
     mockState.allowedIps = ['46.224.61.233']
     const res = await app.request(urlTokenPath(TEST_USER_ID, TEST_SECRET), {
       method: 'POST',
