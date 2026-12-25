@@ -207,6 +207,34 @@ maybe('another session on the same repo (real Postgres, isolated schema)', () =>
     expect(git(repo, 'worktree', 'list').split('\n')).toHaveLength(1)
   })
 
+  test('an extra session gets no looser permissions than the one it was started from', async () => {
+    await sql`UPDATE sessions SET dangerously_skip_permissions = false WHERE id = ${primaryId}`
+    const { session_id } = (await add()).body
+    const [row] = await sql`SELECT dangerously_skip_permissions AS skip FROM sessions WHERE id = ${session_id}`
+    expect(row.skip).toBe(false)
+  })
+
+  test('worktrees of a repo with no repo key share its cap and count up their names', async () => {
+    await sql`UPDATE sessions SET repo_key = NULL, github_owner = NULL, github_repo = NULL WHERE id = ${primaryId}`
+    const one = (await add()).body
+    const two = (await add({}, one.session_id)).body
+    expect([one.name, two.name]).toEqual(['app #2', 'app #3'])
+    await sql`UPDATE sessions SET status = 'online' WHERE id IN (${one.session_id}, ${two.session_id})`
+    process.env.REMO_SESSION_CAP_PER_REPO = '3'
+    try {
+      expect(await add()).toMatchObject({ status: 429, body: { error: 'at_capacity', scope: 'repo' } })
+    } finally {
+      delete process.env.REMO_SESSION_CAP_PER_REPO
+    }
+  })
+
+  test('launching an extra session starts that session, not the primary', async () => {
+    const { session_id, project_dir } = (await add()).body
+    const [{ session_handle }] = await sql`SELECT session_handle FROM sessions WHERE id = ${session_id}`
+    expect((await call('POST', `/api/sessions/${session_id}/launch`)).status).toBe(202)
+    expect(frames.find((f) => f.type === 'session.start')).toMatchObject({ repo_path: project_dir, session_handle })
+  })
+
   test('one worktree goes to one session', async () => {
     const results = await Promise.all([add({ branch: 'x' }), add({ branch: 'x' })])
     expect(results.map((r) => r.status).sort()).toEqual([201, 409])

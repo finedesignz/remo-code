@@ -335,7 +335,8 @@ export async function dispatchAnnotationRow(
     async markSkipped(_token, reason) {
       // session_busy comes from the queue drop; everything else is a gate block
       // (quota_threshold_reached / daily_cost_cap / revanote_budget_exceeded).
-      const isBusy = reason === 'session_busy'
+      // A shared-tree refusal is another session using the repo, not a budget.
+      const isBusy = reason === 'session_busy' || reason.startsWith('shared_tree')
       // CAS on 'pending' (same as the batch path): a row a concurrent dispatch
       // already claimed/resolved keeps its state and gets no rejection callback.
       if (!(await failAnnotationIfPending(ann.id, reason, sessionId))) return

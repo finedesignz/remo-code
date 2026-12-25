@@ -22,6 +22,10 @@ import type { CommandResult } from './index'
 
 const MARKER = 'remo-session-worktree'
 const GIT_TIMEOUT_MS = 60_000
+/** Ignored directories that hold nothing a person wrote: removal may discard them without `force`. */
+const DISPOSABLE = new Set(['node_modules', 'dist', 'build', 'out', 'target', '.next', '.turbo', '.cache', 'coverage', '.remo'])
+/** Git may be configured to hide untracked files, which `worktree remove` would then delete as clean. */
+const SHOW_UNTRACKED = ['-c', 'status.showUntrackedFiles=normal']
 /** A checkout of a large repo, or its deletion. Still below the hub's RPC timeout. */
 const GIT_TREE_TIMEOUT_MS = 240_000
 
@@ -166,7 +170,12 @@ async function ensure(args: string[]): Promise<CommandResult> {
     // --no-track: a plain `git push` from the new branch must not target the default branch.
     add = ['--no-track', '-b', branch, path, start]
   }
-  if (!(await git(cwd, ['worktree', 'add', ...add], GIT_TREE_TIMEOUT_MS)).ok) return fail('git_worktree_add_failed')
+  if (!(await git(cwd, ['worktree', 'add', ...add], GIT_TREE_TIMEOUT_MS)).ok) {
+    // A failing post-checkout hook leaves the new folder behind, which would block every retry. It did not exist
+    // before this call, so removing it discards nothing of the user's. A no-op when git made nothing.
+    await git(cwd, ['worktree', 'remove', '--force', path], GIT_TREE_TIMEOUT_MS)
+    return fail('git_worktree_add_failed')
+  }
   const marker = await markerPath(path)
   if (!marker) return fail('git_worktree_add_failed')
   writeFileSync(marker, `${new Date().toISOString()}\n`)
@@ -198,9 +207,19 @@ async function remove(args: string[]): Promise<CommandResult> {
   if (!target || !marker || !existsSync(marker)) return fail('not_a_session_worktree')
 
   if (!force) {
-    const status = await git(path, ['status', '--porcelain'])
+    const status = await git(path, [...SHOW_UNTRACKED, 'status', '--porcelain', '--ignored=traditional', '-z'])
     if (!status.ok) return fail('git_status_failed')
-    if (status.out) return fail('worktree_dirty')
+    // Ignored files (.env, uploads) are deleted with the worktree too, so they count as unsaved work.
+    const unsaved = status.out.split('\0').filter(Boolean).filter((entry) => {
+      if (!entry.startsWith('!! ')) return true
+      return !DISPOSABLE.has(entry.slice(3).replace(/\/+$/, '').split('/').pop()!)
+    })
+    if (unsaved.length > 0) return fail('worktree_dirty')
+    // Git refuses to remove these without --force, which would also drop commits made inside a submodule.
+    const modules = await git(path, ['submodule', 'status'])
+    if (modules.ok && modules.out.split('\n').some((line) => line && !line.startsWith('-'))) {
+      return fail('worktree_has_submodules')
+    }
     // Commits made on a detached HEAD go with the worktree unless some branch or tag holds them.
     if (!target.branch) {
       const held = await git(path, ['for-each-ref', '--count=1', '--contains', 'HEAD', 'refs/heads', 'refs/remotes', 'refs/tags'])
@@ -208,6 +227,6 @@ async function remove(args: string[]): Promise<CommandResult> {
     }
   }
   // Run from the main working tree: a process inside the directory blocks its deletion on Windows.
-  const rm = await git(worktrees[0]!.path, ['worktree', 'remove', ...(force ? ['--force'] : []), path], GIT_TREE_TIMEOUT_MS)
+  const rm = await git(worktrees[0]!.path, [...SHOW_UNTRACKED, 'worktree', 'remove', ...(force ? ['--force'] : []), path], GIT_TREE_TIMEOUT_MS)
   return rm.ok ? done({ removed: true, branch: target.branch }) : fail('git_worktree_remove_failed')
 }

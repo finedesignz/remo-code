@@ -30,6 +30,7 @@ const st = {
   throwOnSendAlways: false,
   slotReleases: 0,
   treeResult: { ok: true } as any,
+  branchResult: { ok: true } as any,
 }
 
 const realControls = await import(`../src/dispatch/automation-controls.ts?real=${Date.now()}`)
@@ -37,6 +38,7 @@ const realDal = await import(`../src/db/dal.ts?real=${Date.now()}`)
 const realRegistry = await import(`../src/ws/supervisor-registry.ts?real=${Date.now()}`)
 const realBudget = await import(`../src/sessions/budget.ts?real=${Date.now()}`)
 const realSharedTree = await import(`../src/sessions/shared-tree.ts?real=${Date.now()}`)
+const realWorktree = await import(`../src/sessions/worktree.ts?real=${Date.now()}`)
 const realSupDal = await import(`../src/db/supervisor-dal.ts?real=${Date.now()}`)
 
 mock.module('../src/dispatch/automation-controls.ts', () => ({
@@ -64,6 +66,11 @@ mock.module('../src/dispatch/automation-controls.ts', () => ({
 mock.module('../src/sessions/shared-tree.ts', () => ({
   ...realSharedTree,
   checkDirectoryTree: async () => st.treeResult,
+}))
+// The branch check reads the sessions table; its own rules are covered in msess-worktree.test.ts.
+mock.module('../src/sessions/worktree.ts', () => ({
+  ...realWorktree,
+  checkBranchSwitch: async () => st.branchResult,
 }))
 mock.module('../src/sessions/routing.ts', () => ({
   pickSessionTarget: async (_u: string, opts: any) => {
@@ -118,6 +125,7 @@ beforeEach(() => {
   st.throwOnSendAlways = false
   st.slotReleases = 0
   st.treeResult = { ok: true }
+  st.branchResult = { ok: true }
 })
 
 const BODY = { repo: 'github://o/r', branch: 'main', prompt: 'fix it' }
@@ -149,6 +157,16 @@ describe('POST /api/sessions/heal kill switch + lifetime reservation', () => {
     expect(st.reserve).toHaveLength(0)
     expect(st.picks).toHaveLength(0)
     expect(st.sends).toHaveLength(0)
+  })
+
+  test('a branch switch under a live session -> 409, nothing sent, reservation released', async () => {
+    st.branchResult = { ok: false, status: 409, body: { error: 'branch_conflict' } }
+    st.pickQueue = [supPick()]
+    const res = await heal()
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: 'branch_conflict' })
+    expect(st.sends).toHaveLength(0)
+    expect(st.releases).toHaveLength(1)
   })
 
   test('not halted: ONE reserveInject per request (not per hop), key heal:<userId>:<repo>, fresh token, no rate enforcement', async () => {

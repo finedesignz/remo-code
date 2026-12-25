@@ -103,20 +103,20 @@ Two primary rows that spell one directory differently predate handles and are no
 
 ### Worktrees (MSESS-07)
 
-`POST /api/sessions/:id/additional` creates another session on the repo of session `:id`. It only creates the row; the client then calls `POST /api/sessions/:id/launch` for it. Code: `hub/src/sessions/worktree.ts`, and `supervisor/src/commands/session-worktree.ts` for the git work.
+`POST /api/sessions/:id/additional` creates another session on the repo of session `:id`. It only creates the row; the client then calls `POST /api/sessions/:id/launch` for it, which starts that session by its handle in its own directory, on its own machine. The new row copies the base session's `dangerously_skip_permissions` and records its directory in `tree_base_dir`, which ties the worktrees of a repo with no `repo_key` together for the per-repo cap and the default name. Code: `hub/src/sessions/worktree.ts`, and `supervisor/src/commands/session-worktree.ts` for the git work.
 
 | Body | Meaning |
 |---|---|
 | `mode` | `worktree` (default): a git worktree of its own. `same_dir`: share the directory. |
-| `branch` | Worktree: the branch to use or create, else `session/<8 hex>`. Same directory: must be the branch already checked out. |
+| `branch` | Worktree: the branch to use or create, else `session/<8 hex>` (the same until a session is recorded for it, so a retry after a lost reply reuses the worktree). Same directory: must be the branch already checked out. |
 | `name` | Else `<repo> #2`, `<repo> #3`, ... |
 | `acknowledge_shared_tree` | Required for `same_dir` when any session uses the directory. |
 
 - **Where.** `<repo>-<branch slug>` next to the repo's main working tree, on the machine that runs session `:id`. The supervisor derives the path; the hub never sends one. It must lie inside a configured root, so a repo that is itself a root is refused with `worktree_outside_roots`.
 - **From what.** An existing local branch, else the same branch on `origin`, else a new branch from the remote's default branch after a best-effort fetch (`HEAD` without a remote). The repo's own checkout is not touched.
-- **Refusals.** `branch_conflict` (same directory, different branch), `shared_tree_ack_required`, `branch_checked_out`, `worktree_path_exists`, `at_capacity` (429, with `scope`), `supervisor_update_required`, `supervisor_offline`. A refusal leaves no session and no worktree.
+- **Refusals.** `branch_conflict` (same directory, different branch), `shared_tree_ack_required`, `branch_checked_out`, `worktree_path_exists`, `at_capacity` (429, with `scope`), `supervisor_update_required`, `supervisor_offline`. A refusal leaves no session and no worktree; a `git worktree add` that fails part way (a failing post-checkout hook) is removed. `POST /api/sessions/heal` applies the same `branch_conflict` rule.
 - **HEAD never moves under a live session.** `POST /api/supervisors/:id/start` with a `branch` answers 409 `branch_conflict` when a session is live in that directory on another branch, and 502 `branch_check_failed` when the current branch can't be read.
-- **Removal.** `sessions.hub_worktree_branch` marks a session whose directory the hub made. `DELETE /api/sessions/:id` leaves the worktree on disk and returns it as `hub_worktree: { path, branch }`, and the client offers `POST /api/sessions/:id/worktree/remove`. That refuses while the CLI is still exiting (`session_still_running`, retry after a few seconds) or another session uses the directory (`worktree_in_use`), and refuses uncommitted changes (`worktree_dirty`) and commits no branch holds (`worktree_unreferenced_commits`) unless `force` is true. The branch is always kept.
+- **Removal.** `sessions.hub_worktree_branch` marks a session whose directory the hub made. `DELETE /api/sessions/:id` leaves the worktree on disk and returns it as `hub_worktree: { path, branch }`, and the client offers `POST /api/sessions/:id/worktree/remove`. That refuses while the CLI is still exiting (`session_still_running`, retry after a few seconds) or another session uses the directory (`worktree_in_use`), and refuses uncommitted, untracked or git-ignored files (`worktree_dirty`; dependency and build folders such as `node_modules` and `dist` don't count), commits no branch holds (`worktree_unreferenced_commits`) and initialized submodules (`worktree_has_submodules`) unless `force` is true. The branch is always kept.
 - **Never the user's own directory.** The supervisor writes a marker into the worktree's git admin directory when it creates one and removes only directories that have it, whatever the hub asks. A kept worktree is reused when a new session asks for the same branch.
 - **Release.** Needs a supervisor release that carries `session.worktree_ensure` and `session.worktree_remove`. An older one gets `supervisor_update_required`.
 

@@ -133,6 +133,31 @@ describe('session.worktree_remove', () => {
     expect(existsSync(wt.path)).toBe(false)
   })
 
+  test('untracked files git is told to hide, and ignored files, are unsaved work', async () => {
+    const wt = await ensure(repo, 'hidden')
+    sh(repo, 'config', 'status.showUntrackedFiles', 'no')
+    writeFileSync(join(wt.path, 'notes.txt'), 'x')
+    expect(await remove(wt.path)).toEqual({ error: 'worktree_dirty' })
+    rmSync(join(wt.path, 'notes.txt'))
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), '.env\nnode_modules/\n')
+    writeFileSync(join(wt.path, '.env'), 'x')
+    expect(await remove(wt.path)).toEqual({ error: 'worktree_dirty' })
+    rmSync(join(wt.path, '.env'))
+    // Dependencies and build output can be rebuilt.
+    mkdirSync(join(wt.path, 'node_modules'))
+    writeFileSync(join(wt.path, 'node_modules', 'dep.js'), 'x')
+    expect(await remove(wt.path)).toMatchObject({ removed: true })
+  })
+
+  test('a failing post-checkout hook leaves no folder behind, so a retry can work', async () => {
+    const hook = join(repo, '.git', 'hooks', 'post-checkout')
+    writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    expect(await ensure(repo, 'hooked')).toEqual({ error: 'git_worktree_add_failed' })
+    expect(existsSync(join(root, 'app-hooked'))).toBe(false)
+    rmSync(hook)
+    expect(await ensure(repo, 'hooked')).toMatchObject({ path: join(root, 'app-hooked'), reused: false })
+  })
+
   test('never deletes a directory it did not create, even when forced', async () => {
     const mine = join(root, 'app-mine')
     sh(repo, 'worktree', 'add', '-b', 'mine', mine)

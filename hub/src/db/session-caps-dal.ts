@@ -80,6 +80,8 @@ interface SessionRow {
   is_orchestrator: boolean
   /** NULL on the directory's primary session, set on every extra one (MSESS-01). */
   session_handle: string | null
+  /** The folder an additional session was started from (MSESS-07). */
+  tree_base_dir?: string | null
   connected: boolean
 }
 
@@ -92,6 +94,8 @@ interface LiveEntry {
   sessionId: string | null
   paths: Set<string>
   repoKey: string | null
+  /** Folder shared by a repo's worktrees when it has no repo key. */
+  baseDir?: string
 }
 
 /** Normalized local path -> `github://owner/repo`, from the supervisor's repo inventory. */
@@ -143,6 +147,7 @@ export function collectLiveSessions(
         sessionId: s.id,
         paths: new Set(s.project_dir ? [normPath(s.project_dir)] : []),
         repoKey: sessionRepoKey(s, inventory),
+        ...(s.tree_base_dir ? { baseDir: normPath(s.tree_base_dir) } : {}),
       }
       live.set(s.id, e)
     }
@@ -201,8 +206,11 @@ export function decideSessionCaps(
 
   const repoKey = (row && sessionRepoKey(row, inventory)) ?? repoKeyFromPath(target.repoPath, inventory)
   if (repoKey || targetPath) {
+    // Worktrees of a repo with no repo key are tied together by the folder they were started from.
+    const baseDir = row?.tree_base_dir ? normPath(row.tree_base_dir) : targetPath
     const sameRepo = others.filter(
-      (e) => (!!repoKey && e.repoKey === repoKey) || (!!targetPath && e.paths.has(targetPath)),
+      (e) => (!!repoKey && e.repoKey === repoKey) || (!!targetPath && e.paths.has(targetPath))
+        || (!!baseDir && (e.paths.has(baseDir) || e.baseDir === baseDir)),
     ).length
     if (sameRepo >= caps.perRepo) return { ok: false, scope: 'repo', running: sameRepo, cap: caps.perRepo }
   }
@@ -222,7 +230,7 @@ export async function checkSessionCaps(
   db: typeof sql = sql,
 ): Promise<SessionCapDecision> {
   const sessions = await db<SessionRow[]>`
-    SELECT id, project_dir, repo_key, is_rootless, is_orchestrator, session_handle,
+    SELECT id, project_dir, repo_key, is_rootless, is_orchestrator, session_handle, tree_base_dir,
            (status = 'online'
              OR (status = 'thinking' AND last_activity > now() - ${THINKING_WINDOW}::interval)) AS connected
     FROM sessions
