@@ -78,6 +78,17 @@ export function unregisterClient(entry: ClientEntry) {
   }
 }
 
+/** Drop a user's open browser sockets (account disabled). */
+export function closeClientsForUser(userId: string, code: number, reason: string): number {
+  let n = 0
+  for (const c of clients) {
+    if (c.userId !== userId) continue
+    c.ws.close(code, reason)
+    n++
+  }
+  return n
+}
+
 export function subscribeClient(entry: ClientEntry, sessionIds: string[]) {
   entry.subscriptions = new Set(sessionIds) // Replace, don't accumulate (M6 fix)
 }

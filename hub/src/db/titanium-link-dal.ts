@@ -21,9 +21,9 @@ import { sql } from "./postgres.ts";
 
 export type TitaniumLinkResult =
   | { ok: true; userId: string; linked: "account_id" | "email" | "email_attached" | "bootstrap_admin" }
-  | { ok: false; reason: "no_account" | "account_conflict" | "account_ambiguous" };
+  | { ok: false; reason: "no_account" | "account_conflict" | "account_ambiguous" | "account_disabled" };
 
-const LINK_LOCK_KEY = "remo-code:titanium-link";
+export const LINK_LOCK_KEY = "remo-code:titanium-link";
 
 export async function linkTitaniumLogin(opts: {
   email: string;
@@ -39,14 +39,15 @@ export async function linkTitaniumLogin(opts: {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${LINK_LOCK_KEY}))`;
 
     if (accountId) {
-      const byAccount = await tx<{ id: string }[]>`
-        SELECT id FROM users WHERE titanium_account_id = ${accountId} LIMIT 1
+      const byAccount = await tx<{ id: string; disabled_at: Date | null }[]>`
+        SELECT id, disabled_at FROM users WHERE titanium_account_id = ${accountId} LIMIT 1
       `;
+      if (byAccount[0]?.disabled_at) return { ok: false, reason: "account_disabled" } as const;
       if (byAccount.length > 0) return { ok: true, userId: byAccount[0].id, linked: "account_id" } as const;
     }
 
-    const byEmail = await tx<{ id: string; titanium_account_id: string | null }[]>`
-      SELECT id, titanium_account_id FROM users
+    const byEmail = await tx<{ id: string; titanium_account_id: string | null; disabled_at: Date | null }[]>`
+      SELECT id, titanium_account_id, disabled_at FROM users
        WHERE lower(btrim(email)) = ${email}
        FOR UPDATE
     `;
@@ -54,6 +55,7 @@ export async function linkTitaniumLogin(opts: {
 
     if (byEmail.length === 1) {
       const row = byEmail[0];
+      if (row.disabled_at) return { ok: false, reason: "account_disabled" } as const;
       if (!accountId) return { ok: true, userId: row.id, linked: "email" } as const;
       // Never overwrite a different stored accountId (step 1 already covered "same").
       if (row.titanium_account_id && row.titanium_account_id !== accountId) {

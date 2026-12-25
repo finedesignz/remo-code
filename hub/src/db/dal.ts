@@ -2199,8 +2199,9 @@ export async function createAuthSession(opts: {
 export async function getAuthSessionByToken(token: string): Promise<AuthSessionRow | null> {
   const id = hashSessionToken(token);
   const rows = await sql<AuthSessionRow[]>`
-    SELECT * FROM auth_sessions
-     WHERE id = ${id} AND expires_at > now()
+    SELECT a.* FROM auth_sessions a
+     WHERE a.id = ${id} AND a.expires_at > now()
+       AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = a.user_id AND u.disabled_at IS NOT NULL)
      LIMIT 1
   `;
   return rows[0] ?? null;
