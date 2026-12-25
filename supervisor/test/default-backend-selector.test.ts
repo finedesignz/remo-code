@@ -3,7 +3,8 @@
  * Threats T-19-02 / 02b / 02c / 02d (R-PTY-22 / 22b / 22c).
  */
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
-import { readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   resolveHumanBackend,
@@ -326,6 +327,22 @@ describe('PTY bypass: dangerouslySkipPermissions threads --dangerously-skip-perm
 
 // ---- Rust bridge spawn frame carries the dangerously_skip_permissions field ----
 describe('PTY bypass: Rust bridge spawn frame carries dangerously_skip_permissions', () => {
+  // The bridge reads the Rust host's port file before it connects. Publish one, so
+  // the test does not depend on a supervisor running on the machine.
+  let prevPortFile: string | undefined
+  let portDir = ''
+  beforeEach(() => {
+    prevPortFile = process.env.REMO_PTY_HOST_PORT_FILE
+    portDir = mkdtempSync(join(tmpdir(), 'pty-port-'))
+    process.env.REMO_PTY_HOST_PORT_FILE = join(portDir, 'pty-host.port')
+    writeFileSync(process.env.REMO_PTY_HOST_PORT_FILE, '54321', 'utf8')
+  })
+  afterEach(() => {
+    if (prevPortFile === undefined) delete process.env.REMO_PTY_HOST_PORT_FILE
+    else process.env.REMO_PTY_HOST_PORT_FILE = prevPortFile
+    rmSync(portDir, { recursive: true, force: true })
+  })
+
   function bridgeSpawnFrame(BridgeCtor: any, startOpts: Record<string, unknown>): any {
     const frames: any[] = []
     let acc = Buffer.alloc(0)

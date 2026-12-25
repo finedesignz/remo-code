@@ -4,7 +4,7 @@
  * tray watcher later consumes, and acks `supervisor.force_update_ack`.
  */
 import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test'
-import { existsSync, readFileSync, mkdtempSync, rmSync } from 'fs'
+import { existsSync, readFileSync, mkdirSync, mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { writeForceUpdateMarker, forceUpdateMarkerPath } from '../src/runners/force-update-marker'
@@ -108,22 +108,13 @@ describe('SupervisorClient.onForceUpdate', () => {
     const sent: any[] = []
     ;(client as any).send = (m: any) => sent.push(m)
 
-    // Force the marker writer's mkdirSync/writeFileSync path to fail by
-    // pointing supervisorStateDir()'s base dir somewhere unwritable-shaped.
-    // A null byte in a path string is rejected by Node's fs bindings
-    // (ERR_INVALID_ARG_VALUE) synchronously on every platform — but
-    // supervisorStateDir() only reads LOCALAPPDATA on win32; on posix it
-    // reads homedir(), which Node's os.homedir() derives from HOME. So the
-    // env var under test must match the platform supervisorStateDir()
-    // actually consults, or this never forces a real failure on posix CI.
-    const envVar = process.platform === 'win32' ? 'LOCALAPPDATA' : 'HOME'
-    const prev = process.env[envVar]
-    process.env[envVar] = '\0invalid'
+    // A directory where the marker file belongs makes the write fail on every
+    // platform, also as root. (Changing HOME does not: Bun's homedir() ignores it.)
+    mkdirSync(forceUpdateMarkerPath(), { recursive: true })
     try {
       ;(client as any).onForceUpdate({ req_id: 'req_2' })
     } finally {
-      if (prev === undefined) delete process.env[envVar]
-      else process.env[envVar] = prev
+      rmSync(forceUpdateMarkerPath(), { recursive: true, force: true })
     }
 
     const ack = sent.find((m) => m.type === 'supervisor.force_update_ack' && m.req_id === 'req_2')
