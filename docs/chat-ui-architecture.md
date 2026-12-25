@@ -80,7 +80,7 @@ This is **remo-code app chrome**, not part of the portable surface.
 
 ### `MessageBubble` — one persisted message
 
-File: `web/src/components/MessageBubble.tsx`. Renders a single `ChatMessage`. Markdown via **`react-markdown`** with `remark-gfm` (tables/strikethrough/task-lists) and `rehype-sanitize` (XSS-safe) (`:1-3`, `:101-112`). Custom renderers: links open in a new tab with `rel="noopener noreferrer"` (`:105-107`); tables get a horizontal-scroll wrapper (`:108-110`). Prose styling is all CSS-variable driven (code → `--code-bg`, borders → `--border-color`). Strips remo-code-specific message envelopes (`parseScheduledPrefix`, `parseRevanotePrefix`, `:5-6`) — **app-specific, see §8**. Shows timestamp + interrupted status (`:115-117`).
+File: `web/src/components/MessageBubble.tsx`. Renders a single `ChatMessage`. Markdown via **`react-markdown`** with `remark-gfm` (tables/strikethrough/task-lists) and `rehype-sanitize` (XSS-safe) (`:1-3`, `:101-112`). Shared renderers (`web/src/lib/markdown.tsx`, also used for streaming text): links open in a new tab with `rel="noopener noreferrer"`, and **images become links**, because an `<img>` in model output can carry data to any host the moment it renders; tables get a horizontal-scroll wrapper (`:108-110`). Prose styling is all CSS-variable driven (code → `--code-bg`, borders → `--border-color`). Strips remo-code-specific message envelopes (`parseScheduledPrefix`, `parseRevanotePrefix`, `:5-6`) — **app-specific, see §8**. Shows timestamp + interrupted status (`:115-117`).
 
 ### `ActivityFeed` — ephemeral live activity
 
@@ -331,7 +331,7 @@ As long as the adapter emits the `ChatEvent` shapes and accepts the `ClientMessa
 
 **Edge cases:** content is sanitized (XSS-safe) before render; tool input/result are truncated (500 / 1000 chars) in the collapsed/expanded views to bound DOM.
 
-**Reuse notes:** portable. Keep `rehype-sanitize` — these blocks render untrusted agent/tool output.
+**Reuse notes:** portable. Copy `lib/markdown.tsx` too: `rehype-sanitize` alone keeps remote images. Key permission and question blocks by `request_id`. Keep `rehype-sanitize` — these blocks render untrusted agent/tool output.
 
 ### 5.5 Inline permissions
 

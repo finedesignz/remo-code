@@ -2,6 +2,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeSanitize from 'rehype-sanitize'
 import type { ChatMessage } from '../hooks/useChat'
+import { markdownComponents } from '../lib/markdown'
 import { parseScheduledPrefix } from '../lib/scheduled-message'
 import { parseRevanotePrefix, stripRevanoteEnvelope } from '../lib/revanote-message'
 
@@ -102,9 +103,7 @@ export function MessageBubble({ message }: Props) {
               remarkPlugins={[remarkGfm]}
               rehypePlugins={[rehypeSanitize]}
               components={{
-                a: ({ children, href, ...props }) => (
-                  <a href={href} target="_blank" rel="noopener noreferrer" {...props}>{children}</a>
-                ),
+                ...markdownComponents,
                 table: ({ children }) => (
                   <div className="overflow-x-auto -mx-2"><table>{children}</table></div>
                 ),
