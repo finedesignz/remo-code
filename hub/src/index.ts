@@ -214,7 +214,7 @@ app.route('/', introspectApi)
 app.route('/.well-known', wellKnown)
 
 function ipKey(c: any): string {
-  return c.req.header('cf-connecting-ip') || c.req.header('x-real-ip') || c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'anon'
+  return sourceIpFromHeaders(c.req.raw.headers) || 'anon'
 }
 
 // Titanium hosted login (hub/src/api/titanium-auth.ts). Root-mounted top-level
@@ -237,14 +237,9 @@ app.route('/api/client-config', clientConfig)
 // The Bearer-key limits further down are keyed on a prefix of the Authorization header, which the
 // caller chooses, and they run before the key is checked. A new value per request was a new window
 // every time, so each of those surfaces also has a ceiling per source address, at ten times its
-// per-key limit. It reads the proxy's headers only: cf-connecting-ip can be sent by the client.
+// per-key limit.
 function sourceCeiling(surface: string, max: number) {
-  return rateLimit({
-    bucket: `${surface}-ip`,
-    windowMs: 60_000,
-    max,
-    keyFn: (c) => c.req.header('x-real-ip') || c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'anon',
-  })
+  return rateLimit({ bucket: `${surface}-ip`, windowMs: 60_000, max, keyFn: ipKey })
 }
 
 // Plugin routes (API key auth — MUST be before JWT catch-all)
@@ -272,7 +267,7 @@ app.route('/api/chat', chat)
 
 // Sentry-style error intake — public, sentry_key in X-Sentry-Auth IS the credential.
 // MUST be mounted BEFORE the JWT catch-all (see MOUNT-ORDER INVARIANT (1) at top).
-app.use('/api/sentry/*', rateLimit({ windowMs: 60_000, max: 600, keyFn: (c) => c.req.header('cf-connecting-ip') || c.req.header('x-real-ip') || 'anon' }))
+app.use('/api/sentry/*', rateLimit({ windowMs: 60_000, max: 600, keyFn: ipKey }))
 app.route('/api/sentry', sentryIntakeApi)
 
 // Public Coolify deployment webhook (HMAC-signed, per-user secret in URL).
@@ -656,8 +651,7 @@ const server = Bun.serve({
       }
 
       // Connection limit per IP (DoS protection)
-      // Prefer trusted proxy headers, fall back to x-forwarded-for
-      const ip = req.headers.get('cf-connecting-ip') || req.headers.get('x-real-ip') || req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+      const ip = sourceIpFromHeaders(req.headers) || 'unknown'
       const currentCount = wsConnectionsPerIp.get(ip) || 0
       if (currentCount >= MAX_WS_CONNECTIONS_PER_IP) {
         return new Response('too many connections', { status: 429 })
