@@ -900,6 +900,9 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS titanium_account_id TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_titanium_account_id
   ON users(titanium_account_id) WHERE titanium_account_id IS NOT NULL;
 
+-- TENANT-04: a disabled account cannot sign in and its sessions and keys are revoked. NULL = active.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled_at TIMESTAMPTZ;
+
 CREATE TABLE IF NOT EXISTS auth_sessions (
   id           TEXT PRIMARY KEY,
   user_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
