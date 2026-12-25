@@ -61,6 +61,10 @@ Props union: `export type ChatSurfaceProps = BaseProps & (OwnedDataProps | SelfO
 
 `BaseProps` (`:36-47`): `sessionId`, `density`, `wsConnected?`, `online?`, `token?`, `className?`, `onActivate?` (focus/click — used by GridPage to mark active cell), `onCancel?` (parent-owned Stop handler).
 
+Optional host settings, also on `BaseProps`: `emptyState` (node shown instead of "No messages yet."), `suggestions` (buttons on an empty chat; picking one fills the composer and does not send), `composerLabel` (accessible name, default "Message"), `placeholder`, `maxLength` (counts typed characters and blocks Send above the limit; it never cuts text, and attached files are not counted), `sendDisabled` (typing still works), `offlineText`. Self-owned surfaces also take `onHistoryError(error)`; the surface itself shows "Couldn't load messages" with a Retry button.
+
+Accessibility: the message list is `role="log"` named "Conversation" with `aria-live="off"`, because virtualized rows mount while scrolling and streamed text changes many times a second. A visually hidden `role="status"` line announces "Claude is working", "Claude needs your answer" and "Reply finished" instead. Errors use `role="alert"`.
+
 Cancel is unified (`:160-170`): parent-owned routes through `onCancel`; self-owned fires `{ type: 'cancel', session_id }` directly via `send`.
 
 Limits (`:79-81`): `MAX_FILES = 5`, `MAX_TEXT_SIZE = 1 MB`, `MAX_IMAGE_SIZE = 10 MB`.
@@ -144,10 +148,11 @@ The per-session data engine for **self-owned** surfaces. Wire-compatible with th
 }
 ```
 
-**Returns:** `{ messages, loading, activity, sendMessage, respondPermission, respondQuestion }`.
+**Returns:** `{ messages, loading, historyError, reloadHistory, activity, sendMessage, respondPermission, respondQuestion }`.
 
 **Responsibilities:**
-- Fetch initial history (`GET …?limit=historyLimit`) unless `seedMessages` given (`:64-91`).
+- Fetch initial history (`GET …?limit=historyLimit`) unless `seedMessages` given, and again after a reconnect. The hub currently ignores `limit` and returns the whole history.
+- Merge a fetched history with live messages through `mergeHistory` (`web/src/lib/merge-history.ts`, shared with `useChat`), so a message that arrives during the fetch is kept. A failed fetch leaves the list alone and sets `historyError`.
 - On subscribe: `send({ type:'subscribe', session_ids:[sessionId] })` (`:97`).
 - **`text_delta` RAF-coalescing** (`:99-118`): deltas accumulate in a `createRafBatcher`, flushed **once per animation frame** as a single `setMessages` (grouped by `message_id`, appended to the matching placeholder). Hub-side throttling is **forbidden** — it would break the scheduled-tasks event-ordering contract (`:19-21`).
 - `type:'message'` → upsert by `message.id` (`:124-132`).
@@ -407,6 +412,7 @@ web/src/components/QuestionBlock.tsx
 web/src/hooks/useChatSurface.ts
 web/src/hooks/useActivity.ts                (owns ActivityState + ChatEvent types)
 web/src/lib/raf-batch.ts                    (createRafBatcher)
+web/src/lib/merge-history.ts
 web/src/index.css                           (the token set + .prose + scrollbar rules)
 ```
 
@@ -445,6 +451,6 @@ Promote the core into the shared GitHub Packages libs already designated in `arc
 - **Session model + supervisor** — `sessionId` maps to a remo-code session backed by a local Claude/Codex CLI via the supervisor. A host substitutes its own session identity; the surface only needs a stable `sessionId` + the event stream.
 - **App-specific endpoints** — `/api/commands` (slash catalog) and `/api/transcribe` (Whisper proxy) must be provided or stubbed.
 - **Message envelopes** — `MessageBubble` parses remo-code-only prefixes (scheduled-task, Revanote). Strip these (`web/src/lib/{scheduled-message,revanote-message}.ts`) when extracting.
-- **History-fetch contract** — `useChatSurface` does a one-shot `GET …?limit=30` and honors `seedMessages` only at mount (Phase-03 cell-history decision). A host's adapter supplies the history fetch shape (`ChatMessage[]`).
+- **History-fetch contract** — `useChatSurface` does a `GET …?limit=30` on mount and after each reconnect, and honors `seedMessages` only at mount (Phase-03 cell-history decision). A host's adapter supplies the history fetch shape (`ChatMessage[]`).
 - **No syntax highlighting** — code blocks are styled, not tokenized. Add `rehype-highlight`/Shiki if needed.
 - **Accent hard-coding** — indigo/emerald/amber are inline Tailwind classes in the blocks; not yet tokenized (see §7d).

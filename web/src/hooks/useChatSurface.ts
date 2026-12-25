@@ -3,6 +3,7 @@ import type { ChatMessage } from './useChat'
 import type { ActivityState } from './useActivity'
 import { createRafBatcher } from '../lib/raf-batch'
 import { recordUserMessage } from '../lib/lastUserMsg'
+import { mergeHistory } from '../lib/merge-history'
 
 /**
  * useChatSurface — owns ONE session's data lifecycle for a <ChatSurface>.
@@ -31,6 +32,8 @@ export interface UseChatSurfaceArgs {
   seedMessages?: ChatMessage[]
   /** Initial history cap when seedMessages is absent. Default 30. */
   historyLimit?: number
+  /** Called each time loading the history fails. */
+  onHistoryError?: (error: Error) => void
 }
 
 const INITIAL_ACTIVITY: ActivityState = {
@@ -51,17 +54,57 @@ export function useChatSurface({
   connectionId,
   seedMessages,
   historyLimit = 30,
+  onHistoryError,
 }: UseChatSurfaceArgs) {
   const [messages, setMessages] = useState<ChatMessage[]>(seedMessages ?? [])
   const [loading, setLoading] = useState(!seedMessages)
+  const [historyError, setHistoryError] = useState(false)
   const [activity, setActivity] = useState<ActivityState>(INITIAL_ACTIVITY)
   const activityRef = useRef<ActivityState>(INITIAL_ACTIVITY)
   const sessionIdRef = useRef(sessionId)
 
+  const onHistoryErrorRef = useRef(onHistoryError)
+  const fetchSeqRef = useRef(0)
+
   useEffect(() => { sessionIdRef.current = sessionId }, [sessionId])
+  useEffect(() => { onHistoryErrorRef.current = onHistoryError })
+
+  const loadHistory = useCallback(() => {
+    if (!sessionId) return
+    const seq = ++fetchSeqRef.current
+    const current = () => seq === fetchSeqRef.current && sessionIdRef.current === sessionId
+    setHistoryError(false)
+    const hubUrl = import.meta.env.VITE_HUB_URL || ''
+    fetch(`${hubUrl}/api/messages/${sessionId}?limit=${historyLimit}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      credentials: 'include',
+    })
+      .then(r => {
+        if (!r.ok) throw new Error(`Loading messages failed (${r.status})`)
+        return r.json()
+      })
+      .then((data: ChatMessage[]) => {
+        // Guard against a late response for a stale session or an older request
+        if (!current()) return
+        setMessages(prev => mergeHistory(prev, data, sessionId))
+        setLoading(false)
+      })
+      .catch((err: unknown) => {
+        if (!current()) return
+        setLoading(false)
+        setHistoryError(true)
+        onHistoryErrorRef.current?.(err instanceof Error ? err : new Error(String(err)))
+      })
+  }, [sessionId, token, historyLimit])
 
   // Fetch initial history (skipped when seedMessages is provided)
+  const shownSessionRef = useRef(sessionId)
   useEffect(() => {
+    // Never show one session's messages under another while the next history loads.
+    if (shownSessionRef.current !== sessionId) setMessages([])
+    shownSessionRef.current = sessionId
+    setHistoryError(false)
+    fetchSeqRef.current++ // whatever is in flight is for the previous session or token
     if (!sessionId) {
       setMessages([])
       setLoading(false)
@@ -73,22 +116,19 @@ export function useChatSurface({
       return
     }
     setLoading(true)
-    const hubUrl = import.meta.env.VITE_HUB_URL || ''
-    fetch(`${hubUrl}/api/messages/${sessionId}?limit=${historyLimit}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      credentials: 'include',
-    })
-      .then(r => r.ok ? r.json() : [])
-      .then((data: ChatMessage[]) => {
-        // Guard against late response for a stale sessionId
-        if (sessionIdRef.current !== sessionId) return
-        setMessages(data)
-        setLoading(false)
-      })
-      .catch(() => setLoading(false))
+    loadHistory()
     // seedMessages is intentionally omitted — we honor it only at mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, token, historyLimit])
+  }, [loadHistory])
+
+  // Reconnected: fetch again, or anything sent while the socket was down stays missing.
+  const lastConnectionRef = useRef(connectionId)
+  useEffect(() => {
+    const previous = lastConnectionRef.current
+    lastConnectionRef.current = connectionId
+    if (previous > 0 && connectionId !== previous) loadHistory()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connectionId])
 
   // Subscribe to live events for this session + RAF-coalesce text_delta
   useEffect(() => {
@@ -276,6 +316,8 @@ export function useChatSurface({
   return {
     messages,
     loading,
+    historyError,
+    reloadHistory: loadHistory,
     activity,
     sendMessage,
     respondPermission,
