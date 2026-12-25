@@ -194,6 +194,8 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   Titanium / Telegram / mobile / scheduler envs are documented in the relevant `docs/*.md`.
 - **web/.env:** `VITE_HUB_URL`.
 - **Supervisor:** Tauri wizard → `%APPDATA%\remo-code\supervisor.json`.
+- **`REMO_MSESS_UI`** (default **OFF**; accepts `1|true|yes|on`): shows the "+" that starts another session on
+  a repo (MSESS-09). Turn it on only once MSESS-05 and 06 are live.
 - **Optional:** `REMO_SESSION_IDLE_GRACE_SECONDS` (default 14400 = 4h; `0` disables idle teardown),
   `REMO_ORCHESTRATOR_AUTOLAUNCH` (`false` disables auto-launch), `REMO_ORCHESTRATOR_LAUNCH_TIMEOUT_MS`
   (default 120000; an open orchestrator run whose session never came online within this window is

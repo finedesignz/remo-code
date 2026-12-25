@@ -1,0 +1,62 @@
+/** MSESS-09: the "+" dialog and the session it copies. */
+import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+
+if (!(globalThis as any).document) GlobalRegistrator.register()
+;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
+
+const React = await import('react')
+const { act } = React
+const { createRoot } = await import('react-dom/client')
+const { NewSessionModal, newSessionError } = await import('../src/components/NewSessionModal')
+const { repoBaseSession } = await import('../src/lib/session-list')
+
+const REPO = { repo_key: 'github://acme/app', status: 'offline', last_activity: null, created_at: '', hostname: 'box' }
+const primary: any = { id: 'p', name: 'app', session_handle: null, project_dir: 'C:/gh/app', ...REPO }
+const extra: any = { id: 'x', name: 'app #2', session_handle: 'h', project_dir: 'C:/gh/app-fix', ...REPO }
+const ref = { ident: 'github://acme/app', path: 'C:\\gh\\app', hostname: 'BOX' }
+
+describe('repoBaseSession', () => {
+  test('is the primary of that repo on that machine', () => {
+    expect(repoBaseSession([extra, primary], ref)?.id).toBe('p')
+    expect(repoBaseSession([extra], ref)).toBeNull()
+    expect(repoBaseSession([{ ...primary, hostname: 'other' }], ref)).toBeNull()
+  })
+})
+
+let root: any
+let host: HTMLDivElement
+beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host) })
+afterEach(async () => { await act(async () => root.unmount()); host.remove() })
+
+const click = (el: Element) => act(async () => { (el as HTMLElement).click() })
+const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === text)!
+const radio = (value: string) => document.querySelector(`input[type="radio"][value="${value}"]`)!
+
+describe('NewSessionModal', () => {
+  const open = async (onCreate: (input: any) => Promise<string | null>) =>
+    act(async () => { root.render(React.createElement(NewSessionModal, { repoName: 'acme/app', onClose() {}, onCreate })) })
+
+  test('asks for a worktree by default and sends no acknowledgement', async () => {
+    const sent: any[] = []
+    await open(async (input) => { sent.push(input); return null })
+    await click(button('Create and start'))
+    expect(sent).toEqual([{ mode: 'worktree' }])
+  })
+
+  test('sharing the folder needs the box ticked, and a refusal stays on screen', async () => {
+    const sent: any[] = []
+    await open(async (input) => { sent.push(input); return 'No.' })
+    await click(radio('same_dir'))
+    expect(button('Create and start').disabled).toBe(true)
+    await click(document.querySelector('input[type="checkbox"]')!)
+    await click(button('Create and start'))
+    expect(sent).toEqual([{ mode: 'same_dir', acknowledge_shared_tree: true }])
+    expect(document.querySelector('[role="alert"]')!.textContent).toBe('No.')
+  })
+
+  test('refusals read as plain words', () => {
+    expect(newSessionError('at_capacity', { scope: 'repo', cap: 4 })).toContain('limit of 4')
+    expect(newSessionError('something_new')).toBe('Could not create the session.')
+  })
+})

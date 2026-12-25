@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import type { CodeSession } from '../hooks/useSessions'
-import { repoSessionList } from '../lib/session-list'
+import { hasOwnName, repoSessionList } from '../lib/session-list'
 import { UnreadBadge } from './UnreadBadge'
 import { timeAgo } from './SessionTooltip'
 
@@ -13,6 +13,7 @@ interface Props {
 
 /** Derive a short, human-readable label from a session */
 export function sessionLabel(s: CodeSession): string {
+  if (hasOwnName(s)) return s.name
   if (s.project_dir) {
     const folder = s.project_dir.replace(/[\\/]+$/, '').split(/[\\/]/).pop()
     if (folder) return folder

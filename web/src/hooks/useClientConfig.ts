@@ -13,10 +13,12 @@ import { hubFetch } from '../lib/api'
  */
 export interface ClientConfig {
   pty_interactive: boolean
+  /** MSESS-09: show the "+" that starts another session on a repo (REMO_MSESS_UI). */
+  multi_session_ui: boolean
 }
 
 export function useClientConfig(): ClientConfig {
-  const [cfg, setCfg] = useState<ClientConfig>({ pty_interactive: false })
+  const [cfg, setCfg] = useState<ClientConfig>({ pty_interactive: false, multi_session_ui: false })
 
   useEffect(() => {
     let cancelled = false
@@ -25,6 +27,7 @@ export function useClientConfig(): ClientConfig {
         if (!cancelled) {
           setCfg({
             pty_interactive: !!c?.pty_interactive,
+            multi_session_ui: !!c?.multi_session_ui,
           })
         }
       })

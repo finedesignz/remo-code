@@ -14,9 +14,9 @@ Previous milestone: [milestones/PTYCAP-ROADMAP.md](milestones/PTYCAP-ROADMAP.md)
 | MSESS-04 resume-and-liveness | Supervisor release | In progress |
 | MSESS-05 caps-and-budget | Hub deploy | In progress |
 | MSESS-06 pty-token-accounting | Supervisor release | Not started, needs 03 |
-| MSESS-07 worktree-lifecycle | Hub deploy and supervisor release (two new commands) | In review; the web app does not offer it until the "+" of 09 |
+| MSESS-07 worktree-lifecycle | Hub deploy and supervisor release (two new commands) | In review |
 | MSESS-08 shared-tree-risk | Hub deploy | In progress (#585) |
-| MSESS-09 ui-sessions-per-repo | Hub deploy | Not started; the "+" stays behind a flag until 05 and 06 are live |
+| MSESS-09 ui-sessions-per-repo | Hub deploy | In review; the "+" is behind `REMO_MSESS_UI`, off until 05 and 06 are live |
 | MSESS-10 out-of-band-addressing | Hub deploy; the transcript part needs the supervisor release | Merged in #588 |
 | MSESS-11 prove-out-and-release | Hub deploy and supervisor release | Not started, needs all |
 
