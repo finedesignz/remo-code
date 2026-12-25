@@ -234,7 +234,21 @@ app.route('/api/auth', authRouter)
 // MUST be mounted BEFORE the JWT catch-all (see MOUNT-ORDER INVARIANT (1) at top).
 app.route('/api/client-config', clientConfig)
 
+// The Bearer-key limits further down are keyed on a prefix of the Authorization header, which the
+// caller chooses, and they run before the key is checked. A new value per request was a new window
+// every time, so each of those surfaces also has a ceiling per source address, at ten times its
+// per-key limit. It reads the proxy's headers only: cf-connecting-ip can be sent by the client.
+function sourceCeiling(surface: string, max: number) {
+  return rateLimit({
+    bucket: `${surface}-ip`,
+    windowMs: 60_000,
+    max,
+    keyFn: (c) => c.req.header('x-real-ip') || c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'anon',
+  })
+}
+
 // Plugin routes (API key auth — MUST be before JWT catch-all)
+app.use('/api/plugin/*', sourceCeiling('plugin', 300))
 app.use('/api/plugin/*', rateLimit({ windowMs: 60_000, max: 30, keyFn: (c) => c.req.header('authorization')?.slice(0, 20) || 'anon' }))
 app.use('/api/plugin/*', apiKeyMiddleware)
 app.route('/api/plugin', plugin)
@@ -245,6 +259,7 @@ app.route('/api/plugin', plugin)
 // Bearer api_key, never a cookie. Abuse is bounded by (a) this rate limit,
 // (b) the per-key askRateGate, and (c) the non-bypassable daily cost + token caps
 // inside dispatch. See docs/session-ask.md.
+app.use('/api/ext/*', sourceCeiling('ext', 300))
 app.use('/api/ext/*', rateLimit({ windowMs: 60_000, max: 30, keyFn: (c) => c.req.header('authorization')?.slice(0, 24) || 'anon' }))
 app.use('/api/ext/*', extApiKeyMiddleware)
 app.route('/api/ext', ext)
@@ -287,11 +302,13 @@ app.route('/api/feedback', feedbackWebhookRoutes)
 // Cloud sessions: a claude.ai cloud session's Stop hook posts each finished turn
 // here. Auth is a Bearer api key with the EXPLICIT `cloud:hook` scope. MUST be
 // mounted BEFORE the JWT catch-all (see MOUNT-ORDER INVARIANT (1) at top).
+app.use('/api/cloud-hook/*', sourceCeiling('cloud-hook', 1200))
 app.use('/api/cloud-hook/*', rateLimit({ windowMs: 60_000, max: 120, keyFn: (c) => c.req.header('authorization')?.slice(0, 24) || 'anon' }))
 app.route('/api/cloud-hook', cloudHookRoutes)
 
 // CORCH-02: CUG usage-snapshot ingest + eligibility read. Bearer api key with EXPLICIT quota:publish /
 // quota:read; route-local auth, cookies never authenticate. MUST be mounted BEFORE the JWT catch-all.
+app.use('/api/quota/*', sourceCeiling('quota', 1200))
 app.use('/api/quota/*', rateLimit({ windowMs: 60_000, max: 120, keyFn: (c) => c.req.header('authorization')?.slice(0, 24) || 'anon' }))
 app.route('/api/quota', quotaRoutes)
 
