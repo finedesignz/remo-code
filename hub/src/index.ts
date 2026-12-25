@@ -44,6 +44,7 @@ import { wellKnown } from './api/well-known'
 import { clientConfig } from './api/client-config'
 import { orchestrator as orchestratorApi } from './api/orchestrator'
 import { automationApi } from './api/automation'
+import { receiptsApi } from './api/receipts'
 import { orchestratorProofApi } from './api/orchestrator-proof'
 import { orchestratorTasks as orchestratorTasksApi } from './api/orchestrator-tasks'
 import { requireActiveLicense } from './license-gate'
@@ -491,6 +492,7 @@ app.route('/api/orchestrator', orchestratorApi)
 // PTYCAP-05-04: read-only proof status (GET only; covered by the /api/orchestrator/* step-up + auth catch-all).
 app.route('/api/orchestrator/proof', orchestratorProofApi)
 app.route('/api/automation', automationApi)
+app.route('/api/receipts', receiptsApi)
 // CORCH-01: cookie enrollment + enqueue routes (flag OFF = store/list only). API keys get 403 from authMiddleware.
 app.route('/api/corch', corchRoutes)
 // Phase 31 (auto-dev-orchestrator): authed config REST for the one-per-session
