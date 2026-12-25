@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useWebSocketContext } from '../hooks/useWebSocket'
 import {
   describeReceipt,
+  downloadReceipts,
   fetchReceipts,
   mergeFirstPage,
   overlaps,
@@ -177,6 +178,47 @@ function ReceiptFilter(props: ReceiptFilterProps) {
   )
 }
 
+function ReceiptExport({ token, kinds, days }: { token: string; kinds: ReceiptKind[]; days: number }) {
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null)
+  useEffect(() => setNote(null), [kinds, days])
+  const run = async () => {
+    setBusy(true)
+    setNote(null)
+    try {
+      const { truncated } = await downloadReceipts(token, { kinds, days })
+      if (truncated) setNote({ text: 'The file holds only the newest 10,000 rows. Export one type at a time to reach further back.', bad: false })
+    } catch (e: any) {
+      setNote({ text: `Couldn't export: ${e?.message ?? 'request failed'}`, bad: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      {note && (
+        <span role={note.bad ? 'alert' : 'status'} className={`min-w-0 self-center break-words text-xs ${note.bad ? 'text-red-400' : 'text-[var(--text-muted)]'}`}>
+          {note.text}
+        </span>
+      )}
+      <Tooltip label="Download as CSV" className={TIP_RIGHT}>
+        <button
+          type="button"
+          aria-label="Download as CSV"
+          aria-busy={busy}
+          disabled={busy}
+          onClick={() => void run()}
+          className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-blue-400 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" />
+          </svg>
+        </button>
+      </Tooltip>
+    </>
+  )
+}
+
 export function ReceiptsFeed({ token }: { token: string }) {
   const { subscribe, connectionId } = useWebSocketContext()
   const [kinds, setKinds] = useState<ReceiptKind[]>([])
@@ -277,7 +319,8 @@ export function ReceiptsFeed({ token }: { token: string }) {
 
   return (
     <section aria-label="Automation receipts" className="relative">
-      <div className="flex justify-end">
+      <div className="flex justify-end gap-1">
+        <ReceiptExport token={token} kinds={kinds} days={days} />
         <ReceiptFilter kinds={kinds} days={days} counts={counts} onKinds={setKinds} onDays={setDays} />
       </div>
       {error && (

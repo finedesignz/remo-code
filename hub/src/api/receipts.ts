@@ -10,6 +10,7 @@ import {
   listReceipts,
   RECEIPT_KINDS,
   RECEIPTS_MAX_DAYS,
+  type Receipt,
   type ReceiptCursor,
 } from '../db/receipts-dal.ts'
 
@@ -43,6 +44,45 @@ const Query = z.object({
     })
     .optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
+})
+
+/** Audit export (GOV-01): one CSV file, newest first. */
+export const RECEIPTS_EXPORT_MAX_DAYS = 366
+export const RECEIPTS_EXPORT_MAX_ROWS = 10_000
+
+const ExportQuery = z.object({
+  kinds: Query.shape.kinds,
+  days: z.coerce.number().int().min(1).max(RECEIPTS_EXPORT_MAX_DAYS).default(90),
+})
+
+const CSV_COLUMNS = ['at', 'kind', 'subject', 'status', 'detail', 'repo', 'url', 'session_name', 'task_name', 'id'] as const
+
+/** Quoted per RFC 4180. Agent and task text lands here, so a cell a spreadsheet would run as a formula is defused. */
+function csvCell(value: string | null): string {
+  const v = value ?? ''
+  // Line breaks become spaces, and formulas after a ';' are defused too: a spreadsheet set to split on ';'
+  // ignores the quoting and would start a new cell there.
+  const flat = v.replace(/[\r\n\t]+/g, ' ')
+  const risky = /^[\t\r\n]/.test(v) || /^\s*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20]/.test(flat)
+  const safe = (risky ? "'" : '') + flat.replace(/;(\s*)(?=[=+\-@\uFF1D\uFF0B\uFF0D\uFF20])/g, ";$1'")
+  return `"${safe.replace(/"/g, '""')}"`
+}
+
+export function receiptsCsv(rows: Receipt[]): string {
+  return [CSV_COLUMNS.join(','), ...rows.map((r) => CSV_COLUMNS.map((k) => csvCell(r[k])).join(','))].join('\r\n') + '\r\n'
+}
+
+receiptsApi.get('/export', async (c) => {
+  const parsed = ExportQuery.safeParse(c.req.query())
+  if (!parsed.success) return c.json({ error: 'invalid_query', detail: parsed.error.flatten() }, 400)
+  const { kinds, days } = parsed.data
+  const rows = await listReceipts({ userId: c.get('userId'), kinds, days, limit: RECEIPTS_EXPORT_MAX_ROWS + 1 })
+  c.header('Content-Type', 'text/csv; charset=utf-8')
+  c.header('Content-Disposition', `attachment; filename="remo-receipts-${new Date().toISOString().slice(0, 10)}.csv"`)
+  c.header('Cache-Control', 'no-store')
+  // The file holds the newest rows; say so when older ones did not fit.
+  if (rows.length > RECEIPTS_EXPORT_MAX_ROWS) c.header('X-Receipts-Truncated', 'true')
+  return c.body(receiptsCsv(rows.slice(0, RECEIPTS_EXPORT_MAX_ROWS)))
 })
 
 receiptsApi.get('/', async (c) => {
