@@ -146,6 +146,35 @@ maybeDescribe('id ownership e2e', () => {
     expect([row!.user_id, row!.account_login]).toEqual([b.userId, 'b-org'])
   })
 
+  test('linking by redirect: only the operator can, and can take a squatted link back', async () => {
+    const { signJwt } = await import('../../src/auth/jwt.ts')
+    const state = (userId: string) => encodeURIComponent(signJwt({ sub: userId, role: 'install', email: '' }, 600))
+    const callback = async (userId: string, id: number) => {
+      const res = await app.request(`/api/github/callback?installation_id=${id}&state=${state(userId)}`, { headers: { 'x-user': userId } })
+      return res.headers.get('location') ?? ''
+    }
+    const holder = async (id: number) => (await a.sql`SELECT user_id FROM github_installations WHERE id = ${id}`)[0]?.user_id
+
+    const unclaimed = installationB + 1
+    expect(await callback(a.userId, unclaimed)).toContain('msg=operator_only')
+    expect(await holder(unclaimed)).toBeUndefined()
+
+    const squatted = installationB + 2
+    await a.sql`INSERT INTO github_installations (id, user_id, account_login, account_type)
+      VALUES (${squatted}, ${a.userId}, 'unknown', 'User')`
+    expect(await callback(op.userId, squatted)).toContain('github=connected')
+    expect(await holder(squatted)).toBe(op.userId)
+
+    const answering = globalThis.fetch
+    globalThis.fetch = (async () => new Response('{"message":"Not Found"}', { status: 404 })) as unknown as typeof fetch
+    try {
+      expect(await callback(op.userId, installationB + 3)).toContain('msg=installation_lookup_failed')
+    } finally {
+      globalThis.fetch = answering
+    }
+    expect(await holder(installationB + 3)).toBeUndefined()
+  })
+
   test('annotation mappings: another account’s supervisor is refused', async () => {
     const { isForeignSession, isHubOperator } = await import('../../src/auth/ownership.ts')
     expect(await isForeignSession(a.userId, b.sessionId)).toBe(true)
@@ -183,7 +212,11 @@ maybeDescribe('id ownership e2e', () => {
   test('dispatch: a stored foreign target resolves to nothing, online or offline', async () => {
     const { resolveTargets } = await import('../../src/scheduler/targets.ts')
     const { registerChannel, unregisterChannel } = await import('../../src/ws/registry.ts')
-    const { registerSupervisor } = await import('../../src/ws/supervisor-registry.ts')
+    const { registerSupervisor, unregisterSupervisor } = await import('../../src/ws/supervisor-registry.ts')
+    // Offline: parked work is replayed when a supervisor reconnects, so it must not even resolve.
+    unregisterSupervisor(supB)
+    expect(await resolveTargets({ target_kind: 'supervisor', target_id: supB } as any, a.userId)).toEqual([])
+    expect(await resolveTargets({ target_kind: 'supervisor', target_id: supB } as any, b.userId)).toHaveLength(1)
     const task = { target_kind: 'session', target_id: b.sessionId } as any
     expect(await resolveTargets(task, a.userId)).toEqual([])
     registerChannel(b.sessionId, b.userId, socket() as any)

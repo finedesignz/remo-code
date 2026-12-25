@@ -489,15 +489,20 @@ export async function listRunsForSupervisor(supervisorId: string, userId: string
 // ── GitHub installations ──────────────────────────────────────────────────────
 
 /**
- * Link an installation to an account. A live link held by ANOTHER account is never
- * moved (returns false); a revoked one may be linked again.
+ * Link an installation to an account. A live link held by ANOTHER account is not
+ * moved (returns false); a revoked one may be linked again. The one exception: the
+ * operator deliberately linking a single id (the GitHub callback) may pass
+ * `reclaimFromNonOperator` to take it back from an account that is not an operator.
+ * Bulk sync never passes it, so it cannot take another account's installations.
  */
 export async function saveGitHubInstallation(args: {
   installationId: number
   userId: string
   accountLogin: string
   accountType: string
+  reclaimFromNonOperator?: boolean
 }): Promise<boolean> {
+  const reclaim = args.reclaimFromNonOperator === true
   const rows = await sql`
     INSERT INTO github_installations (id, user_id, account_login, account_type)
     VALUES (${args.installationId}, ${args.userId}, ${args.accountLogin}, ${args.accountType})
@@ -508,6 +513,14 @@ export async function saveGitHubInstallation(args: {
       revoked_at = NULL
     WHERE github_installations.user_id = EXCLUDED.user_id
        OR github_installations.revoked_at IS NOT NULL
+       OR (${reclaim}::boolean AND NOT EXISTS (
+             -- the holder is not an operator (same rule as auth/ownership isHubOperator)
+             SELECT 1 FROM users u
+              WHERE u.id = github_installations.user_id
+                AND (u.role = 'admin' OR (
+                      NOT EXISTS (SELECT 1 FROM users a WHERE a.role = 'admin')
+                      AND u.id = (SELECT o.id FROM users o ORDER BY o.created_at ASC, o.id ASC LIMIT 1)))
+           ))
     RETURNING id
   `
   return rows.length > 0
