@@ -2309,6 +2309,10 @@
                               "offline"
                             ],
                             "description": "Why the run is left running; null = it can be stopped"
+                          },
+                          "recorded": {
+                            "type": "boolean",
+                            "description": "false = interrupted, but the run could not be written down as stopped"
                           }
                         },
                         "required": [
@@ -2392,6 +2396,10 @@
                               "offline"
                             ],
                             "description": "Why the run is left running; null = it can be stopped"
+                          },
+                          "recorded": {
+                            "type": "boolean",
+                            "description": "false = interrupted, but the run could not be written down as stopped"
                           }
                         },
                         "required": [
@@ -2427,6 +2435,10 @@
                               "offline"
                             ],
                             "description": "Why the run is left running; null = it can be stopped"
+                          },
+                          "recorded": {
+                            "type": "boolean",
+                            "description": "false = interrupted, but the run could not be written down as stopped"
                           }
                         },
                         "required": [

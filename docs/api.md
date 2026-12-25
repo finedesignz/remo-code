@@ -1970,7 +1970,8 @@ fetch('https://app.remo-code.com/api/automation/running',
       "session_id": "string",
       "session_name": "string",
       "task_name": "string",
-      "left": "in_use"
+      "left": "in_use",
+      "recorded": true
     }
   ]
 }
@@ -1994,6 +1995,7 @@ Status Code **200**
 |»» session_name|string¦null|true|none|none|
 |»» task_name|string¦null|true|none|none|
 |»» left|string¦null|true|none|Why the run is left running; null = it can be stopped|
+|»» recorded|boolean|false|none|false = interrupted, but the run could not be written down as stopped|
 
 #### Enumerated Values
 
@@ -2060,7 +2062,8 @@ fetch('https://app.remo-code.com/api/automation/running/stop',
       "session_id": "string",
       "session_name": "string",
       "task_name": "string",
-      "left": "in_use"
+      "left": "in_use",
+      "recorded": true
     }
   ],
   "left": [
@@ -2068,7 +2071,8 @@ fetch('https://app.remo-code.com/api/automation/running/stop',
       "session_id": "string",
       "session_name": "string",
       "task_name": "string",
-      "left": "in_use"
+      "left": "in_use",
+      "recorded": true
     }
   ]
 }
@@ -2092,11 +2096,13 @@ Status Code **200**
 |»» session_name|string¦null|true|none|none|
 |»» task_name|string¦null|true|none|none|
 |»» left|string¦null|true|none|Why the run is left running; null = it can be stopped|
+|»» recorded|boolean|false|none|false = interrupted, but the run could not be written down as stopped|
 |» left|[object]|true|none|none|
 |»» session_id|string|true|none|none|
 |»» session_name|string¦null|true|none|none|
 |»» task_name|string¦null|true|none|none|
 |»» left|string¦null|true|none|Why the run is left running; null = it can be stopped|
+|»» recorded|boolean|false|none|false = interrupted, but the run could not be written down as stopped|
 
 #### Enumerated Values
 

@@ -519,6 +519,9 @@ openapi.openapi(dismissLocalRoute, async (c) => {
     left: z.enum(["in_use", "terminal", "offline"]).nullable().openapi({
       description: "Why the run is left running; null = it can be stopped",
     }),
+    recorded: z.boolean().optional().openapi({
+      description: "false = interrupted, but the run could not be written down as stopped",
+    }),
   });
   register({
     method: "get",

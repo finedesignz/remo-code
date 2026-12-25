@@ -130,6 +130,90 @@ maybeDescribe('stop runs in progress e2e', () => {
     expect(cancels).toEqual([])
   })
 
+  const say = (role: 'user' | 'assistant', ago: string, status = 'complete') => h.sql`
+    INSERT INTO messages (session_id, role, content, status, created_at)
+    VALUES (${h.sessionId}, ${role}, ${ago}, ${status}, now() - ${ago}::interval)`
+
+  async function expectLeftInUse() {
+    await run('t1')
+    await engage()
+    expect((await stop.stopRunningRuns(h.userId, fake)).left.map((r) => r.left)).toEqual(['in_use'])
+    expect(cancels).toEqual([])
+  }
+
+  test("a person's queued follow-up is not interrupted after the reply to their first message", async () => {
+    await say('user', '3 minutes')
+    await say('user', '2 minutes')
+    await say('assistant', '1 minute')
+    await expectLeftInUse()
+  })
+
+  test("a person's turn still streaming after hours is not interrupted", async () => {
+    await say('user', '3 hours')
+    await say('assistant', '170 minutes', 'streaming')
+    await expectLeftInUse()
+  })
+
+  test('a turn a hub restart marked interrupted still counts as running', async () => {
+    await say('user', '10 minutes')
+    await say('assistant', '9 minutes', 'interrupted')
+    await expectLeftInUse()
+  })
+
+  test('answered history does not hold a later run', async () => {
+    await say('user', '20 minutes')
+    await say('assistant', '19 minutes')
+    await say('user', '10 minutes')
+    await say('assistant', '9 minutes')
+    await run('t1')
+    await engage()
+    expect((await stop.stopRunningRuns(h.userId, fake)).stopped).toHaveLength(1)
+  })
+
+  test('the slot waits for the reply that idle overtook, and only then frees', async () => {
+    await run('t1')
+    await pipeline.stopArmedRun({ sessionId: h.sessionId, token: 't1' }, 'stopped_by_owner', () => true)
+    pipeline.onStoppedTurnIdle(h.sessionId, 50)
+    expect(pipeline.isTokenLive(h.sessionId, 't1')).toBe(true)
+    await pipeline.onSessionReply(h.sessionId, 'partial')
+    expect(pipeline.isTokenLive(h.sessionId, 't1')).toBe(false)
+    expect(finalized).toEqual([])
+  })
+
+  test('idle frees a stopped run that sends no reply, and leaves a running one alone', async () => {
+    await run('t1')
+    pipeline.onStoppedTurnIdle(h.sessionId, 10)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(pipeline.isTokenLive(h.sessionId, 't1')).toBe(true)
+    await pipeline.stopArmedRun({ sessionId: h.sessionId, token: 't1' }, 'stopped_by_owner', () => true)
+    pipeline.onStoppedTurnIdle(h.sessionId, 10)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(pipeline.isTokenLive(h.sessionId, 't1')).toBe(false)
+  })
+
+  test('the real route sends the cancel frame to the connected agent', async () => {
+    const { Hono } = await import('hono')
+    const { automationRunningApi } = await import('../../src/api/automation-running.ts')
+    const registry = await import('../../src/ws/registry.ts')
+    const frames: any[] = []
+    registry.registerChannel(h.sessionId, h.userId, {
+      readyState: 1,
+      send: (raw: string) => (frames.push(JSON.parse(raw)), raw.length),
+    } as any)
+    try {
+      await run('t1')
+      await engage()
+      const app = new Hono<{ Variables: { userId: string } }>()
+      app.use('*', async (c, next) => (c.set('userId', h.userId), next()))
+      app.route('/api/automation', automationRunningApi)
+      const res = await app.request('/api/automation/running/stop', { method: 'POST' })
+      expect(((await res.json()) as any).stopped).toHaveLength(1)
+      expect(frames).toEqual([{ type: 'cancel', session_id: h.sessionId }])
+    } finally {
+      registry.unregisterChannel(h.sessionId)
+    }
+  })
+
   test('a terminal session, and one whose cancel cannot be sent, are left running', async () => {
     await run('t1')
     await engage()

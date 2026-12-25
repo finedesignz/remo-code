@@ -17,6 +17,8 @@ export interface RunningRun {
   task_name: string | null
   /** null = it can be stopped. */
   left: 'in_use' | 'terminal' | 'offline' | null
+  /** false = interrupted, but not written down as stopped. */
+  recorded?: boolean
 }
 
 const WHY = { in_use: 'you are using this session', terminal: 'terminal session', offline: 'not connected' } as const
@@ -34,6 +36,14 @@ const CircleStopIcon = () => (
     <rect x="9" y="9" width="6" height="6" rx="1" />
   </svg>
 )
+
+export const stoppedText = (stopped: RunningRun[]): string => {
+  if (stopped.length === 0) return 'Nothing was stopped.'
+  const unrecorded = stopped.filter((r) => r.recorded === false).length
+  return unrecorded === 0
+    ? `Stopped ${runs(stopped.length)}. Activity lists each one.`
+    : `Stopped ${runs(stopped.length)}, but ${runs(unrecorded)} could not be recorded. Check the task's run history.`
+}
 
 export const anythingStopped = (s: SwitchState | null): boolean =>
   !!s && (s.env || !!s.global || !!s.user || s.sessions.length > 0)
@@ -106,23 +116,30 @@ export function StopRunningRuns({ token, state, subscribe }: {
   const latest = useRef(0)
   const active = anythingStopped(state)
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<RunningRun[] | null> => {
     const seq = ++latest.current
     if (!active) {
       setRunning([])
       setNote(null)
       setError(null)
-      return
+      setConfirming(false)
+      return null
     }
     try {
       const res = await hubFetch<{ runs: RunningRun[] }>(token, '/api/automation/running')
-      if (seq !== latest.current) return
-      setRunning(res.runs ?? [])
+      if (seq !== latest.current) return null
+      const rows = res.runs ?? []
+      setRunning(rows)
       setError(null)
+      // A dialog with nothing left to stop is closed for good, so it can't come back by itself.
+      if (!rows.some((r) => !r.left)) setConfirming(false)
+      return rows
     } catch (e) {
-      if (seq !== latest.current) return
+      if (seq !== latest.current) return null
       setRunning([])
+      setConfirming(false)
       setError(`Couldn't check for runs in progress: ${e instanceof Error ? e.message : 'request failed'}`)
+      return null
     }
   }, [token, active])
 
@@ -142,8 +159,10 @@ export function StopRunningRuns({ token, state, subscribe }: {
   // Fresh read before asking, so the dialog names what is running now.
   const ask = async () => {
     setNote(null)
-    await load()
-    setConfirming(true)
+    const rows = await load()
+    if (!rows) return
+    if (rows.some((r) => !r.left)) setConfirming(true)
+    else setNote('Nothing can be stopped right now.')
   }
 
   const stop = async () => {
@@ -154,7 +173,7 @@ export function StopRunningRuns({ token, state, subscribe }: {
         method: 'POST',
         json: {},
       })
-      setNote(res.stopped.length > 0 ? `Stopped ${runs(res.stopped.length)}. Activity lists each one.` : 'Nothing was stopped.')
+      setNote(stoppedText(res.stopped))
       await load()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Request failed')

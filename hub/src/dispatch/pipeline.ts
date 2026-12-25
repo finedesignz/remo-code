@@ -295,8 +295,10 @@ function observeCapSkip(req: DispatchRequest, reason: string): void {
 
 // ── STOP-01: stopping runs already in progress (hub/src/dispatch/stop-runs.ts) ──
 
-/** How long a stopped run keeps its slot while waiting for the interrupted turn's last reply. */
-export const STOP_REPLY_GRACE_MS = 30_000
+/** Last resort for a stopped run whose session never says the interrupted turn ended. */
+export const STOP_REPLY_GRACE_MS = 10 * 60_000
+/** A turn's last reply is stored before it reaches us, so `idle` can overtake it; wait this long. */
+export const STOP_IDLE_SETTLE_MS = 5_000
 
 export interface ArmedRun {
   sessionId: string
@@ -322,14 +324,15 @@ export function listArmedMachineRuns(userId: string): ArmedRun[] {
  * Stop one armed run. `interrupt` must send the cancel frame and report whether it went out;
  * it runs synchronously with the check, so a run that just finished is never interrupted.
  * The hook stays armed, so the interrupted turn's late reply lands on this run and never on a
- * successor; the slot is freed after `graceMs` when no reply comes.
+ * successor. The slot is freed by that reply, by the session reporting idle (`onStoppedTurnIdle`), or
+ * after `graceMs` when neither comes. `record_failed` = interrupted, but the run row was not written.
  */
 export async function stopArmedRun(
   run: Pick<ArmedRun, 'sessionId' | 'token'>,
   reason: string,
   interrupt: () => boolean,
   graceMs: number = STOP_REPLY_GRACE_MS,
-): Promise<'stopped' | 'finished' | 'send_failed'> {
+): Promise<'stopped' | 'record_failed' | 'finished' | 'send_failed'> {
   const hook = activeBySession.get(run.sessionId)
   if (!hook || hook.token !== run.token || hook.stopped) return 'finished'
   if (!interrupt()) return 'send_failed'
@@ -344,9 +347,23 @@ export async function stopArmedRun(
       await (store.markStopped ? store.markStopped(hook.token, reason) : store.markFailed(hook.token, reason))
     } catch (err: any) {
       console.error(`[dispatch] recording a stopped run failed token=${hook.token}: ${err?.message ?? err}`)
+      return 'record_failed'
     }
   }
   return 'stopped'
+}
+
+/**
+ * The session reported idle: a stopped run's turn is over, with or without a last reply (an
+ * interrupted turn that wrote no text sends none). No-op for any other hook.
+ */
+export function onStoppedTurnIdle(sessionId: string, settleMs: number = STOP_IDLE_SETTLE_MS): void {
+  const hook = activeBySession.get(sessionId)
+  if (!hook?.stopped) return
+  setTimeout(() => {
+    if (activeBySession.get(sessionId) !== hook) return
+    void finalizeAndPromote(sessionId, hook, '')
+  }, settleMs).unref?.()
 }
 
 /**

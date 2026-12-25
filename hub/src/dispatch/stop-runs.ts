@@ -31,6 +31,8 @@ export interface RunningRun {
   task_name: string | null
   /** null = this run can be stopped. */
   left: LeftReason | null
+  /** false = interrupted, but the run could not be written down as stopped. */
+  recorded?: boolean
 }
 
 export interface StopRunsDeps {
@@ -48,31 +50,53 @@ export interface StopRunsDeps {
 const taskId = (run: ArmedRun): string | null =>
   run.counterKey?.startsWith('task:') ? run.counterKey.slice('task:'.length) : null
 
-/** Every dispatched prompt stores one `user` message, so a second one is somebody else's. */
+/**
+ * Every dispatched prompt stores one `user` message and every finished turn one `assistant` message,
+ * so a person's turn is still running or queued when (a) a second `user` message arrived after the run
+ * started, (b) the latest reply before it is still streaming, however old, or (c) more prompts than
+ * finished replies preceded it. Every doubt counts as in use: leaving a run alone is recoverable,
+ * interrupting a person is not.
+ */
 export async function sessionInUse(run: ArmedRun, now: number = Date.now()): Promise<boolean> {
   const age = (now - run.startedAt) / 1000 + CLOCK_SLACK_S
-  const rows = await sql<{ during: number; waiting: boolean }[]>`
+  // Messages up to the last stop are settled: the stopped prompt never gets a finished reply.
+  const rows = await sql<{ role: string; status: string; during: boolean; recent: boolean }[]>`
     WITH start AS (SELECT now() - make_interval(secs => ${age}) AS at),
-    before AS (
-      SELECT m.role, m.status, m.created_at FROM messages m, start
-       WHERE m.session_id = ${run.sessionId} AND m.created_at < start.at
+    stopped AS (
+      SELECT COALESCE(MAX(stopped_at), '-infinity'::timestamptz) AS at
+        FROM automation_stopped_runs WHERE session_id = ${run.sessionId}
+    ),
+    latest_reply AS (
+      SELECT m.id FROM messages m, start
+       WHERE m.session_id = ${run.sessionId} AND m.role = 'assistant' AND m.created_at < start.at
        ORDER BY m.created_at DESC, m.seq DESC LIMIT 1
     )
-    SELECT
-      (SELECT COUNT(*)::int FROM messages m, start
-        WHERE m.session_id = ${run.sessionId} AND m.role = 'user' AND m.created_at >= start.at) AS during,
-      EXISTS (
-        SELECT 1 FROM before b, start
-         WHERE b.created_at > start.at - make_interval(secs => ${UNANSWERED_WINDOW_S})
-           AND (b.status = 'streaming' OR b.role = 'user')
-           -- the message of a run we stopped earlier is not waiting for anyone
-           AND NOT EXISTS (
-             SELECT 1 FROM automation_stopped_runs x
-              WHERE x.session_id = ${run.sessionId} AND x.stopped_at >= b.created_at
-           )
-      ) AS waiting
+    SELECT m.role, m.status,
+           m.created_at >= start.at AS during,
+           m.created_at > start.at - make_interval(secs => ${UNANSWERED_WINDOW_S}) AS recent
+      FROM messages m, start, stopped
+     WHERE m.session_id = ${run.sessionId}
+       AND (m.created_at >= start.at
+            OR (m.created_at > stopped.at
+                AND (m.created_at > start.at - make_interval(secs => ${UNANSWERED_WINDOW_S})
+                     OR (m.status = 'streaming' AND m.id IN (SELECT id FROM latest_reply)))))
+     ORDER BY m.created_at, m.seq
   `
-  return (rows[0]?.during ?? 0) > 1 || rows[0]?.waiting === true
+  let during = 0
+  let unanswered = 0
+  for (const m of rows) {
+    if (m.during) {
+      if (m.role === 'user') during += 1
+    } else if (m.role === 'assistant' && m.status === 'streaming') {
+      // A reply older than the window only reaches here when it is the latest one.
+      return true
+    } else if (m.role === 'user') {
+      unanswered += 1
+    } else if (m.role === 'assistant' && m.status === 'complete') {
+      unanswered = Math.max(0, unanswered - 1)
+    }
+  }
+  return during > 1 || unanswered > 0
 }
 
 const prodDeps: StopRunsDeps = {
@@ -157,10 +181,12 @@ export async function stopRunningRuns(
       left.push(await describe(run, 'offline', deps))
       continue
     }
+    let recorded = outcome !== 'record_failed'
     await deps.record(run).catch((err: any) => {
+      recorded = false
       console.error(`[stop-runs] receipt not written session=${run.sessionId} token=${run.token}: ${err?.message ?? err}`)
     })
-    stopped.push(await describe(run, null, deps))
+    stopped.push({ ...(await describe(run, null, deps)), recorded })
   }
   return { stopped, left }
 }

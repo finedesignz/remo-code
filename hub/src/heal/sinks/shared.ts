@@ -86,6 +86,9 @@ export function buildLedgerOnlySink(event: HealEvent, ctx: SinkContext, deps: Le
     async onFinalize() {
       await note('finalized');
     },
+    async markStopped(_token, reason) {
+      await note(reason);
+    },
     async markFailed(_token, error) {
       await note(`failed:${error}`);
     },

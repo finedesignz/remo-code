@@ -785,12 +785,16 @@ receipt. The session stays open and work already done stays.
 - Candidates: the caller's own runs that the hub dispatched from a machine gate list, has sent and is
   still waiting on, and that the switch now covers. Another account's runs are never touched.
 - Left running: a terminal session; a session that got a second message since the run started; a
-  session still answering a person's message when it started (the interrupt would hit that turn); a
-  session with no open agent socket.
+  session whose latest reply was still streaming, or that had more prompts than finished replies in
+  the hour before the run started (the interrupt could hit a person's turn, so every doubt counts as
+  in use); a session with no open agent socket.
 - Not covered: TEAB builds, anything a supervisor runs outside a session, and runs sent before the
   last hub restart (the hub no longer tracks them).
-- The stopped run keeps its slot until the interrupted turn's last reply arrives (or 30 seconds), so
-  that reply can never finish the next run.
+- The stopped run keeps its slot until the interrupted turn's last reply arrives, or 5 seconds after
+  the session reports idle (10 minutes at the latest), so that reply can never finish the next run.
+- A source records the stop as the owner's, not as a failed send: no send-failure alert, and a
+  Revanote comment gets `action_taken: stopped_by_owner`. If the run row can't be written, the route
+  answers `recorded: false` for it and the card says so.
 
 ### Counter key family `taskqc:` (PTYCAP Phase 8)
 
