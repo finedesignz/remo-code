@@ -124,9 +124,10 @@ describe('PTYCAP-07-10 (SC3, SH-06): the heal gate list is discovered and ordere
     expect(heal().map((g) => g.file)).toEqual(['heal/route.ts'])
   })
 
-  test('the heal gate list holds the locked D-07 gates plus the PTY denial, in order', () => {
+  test('the heal gate list holds the locked D-07 gates plus the PTY denial and the shared-tree refusal, in order', () => {
     const order = [
       'automationKillSwitchGate',
+      'sharedTreeGate',
       'thresholdGate',
       'dailyCostCapGate',
       'dailyTokenCapGate',
@@ -138,7 +139,7 @@ describe('PTYCAP-07-10 (SC3, SH-06): the heal gate list is discovered and ordere
     const idx = order.map((g) => list.indexOf(g))
     for (const [i, g] of order.entries()) expect([g, idx[i]! > -1]).toEqual([g, true])
     expect(idx).toEqual([...idx].sort((a, b) => a - b))
-    expect((list.match(/Gate\b/g) ?? []).length).toBe(7) // no eighth gate, no duplicate
+    expect((list.match(/Gate\b/g) ?? []).length).toBe(8) // no ninth gate, no duplicate
   })
 })
 
@@ -149,9 +150,10 @@ describe('CORCH-01 (CORCH-R1.9): the corch gate list is discovered and ordered',
     expect(corch().map((g) => g.file)).toEqual(['corch/dispatcher.ts'])
   })
 
-  test('the corch gate list holds the locked 8 gates, in order', () => {
+  test('the corch gate list holds the locked 9 gates, in order', () => {
     const order = [
       'automationKillSwitchGate',
+      'sharedTreeGate',
       'dailyCostCapGate',
       'dailyTokenCapGate',
       'corchProjectBudgetGate',
@@ -164,7 +166,7 @@ describe('CORCH-01 (CORCH-R1.9): the corch gate list is discovered and ordered',
     const idx = order.map((g) => list.indexOf(g))
     for (const [i, g] of order.entries()) expect([g, idx[i]! > -1]).toEqual([g, true])
     expect(idx).toEqual([...idx].sort((a, b) => a - b))
-    expect((list.match(/Gate\b/g) ?? []).length).toBe(8) // no ninth gate, no duplicate
+    expect((list.match(/Gate\b/g) ?? []).length).toBe(9) // no tenth gate, no duplicate
     expect(list.includes('thresholdGate')).toBe(false) // A6: CORCH does not use thresholdGate
   })
 })

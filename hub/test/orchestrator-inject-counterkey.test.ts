@@ -20,6 +20,7 @@ const EXPECTED_GATES = [
   // PTYCAP-05 (D-15): the proof gates sit directly after the kill switch.
   'proof_budget',
   'proof_protection',
+  'shared_tree',
   'threshold',
   'daily_cost_cap',
   'daily_token_cap',

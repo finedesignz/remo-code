@@ -2,7 +2,7 @@
 //
 // PTYCAP-07-05 (SH-01, SH-02, SH-03, SH-06, D-02, D-03, D-05, D-07, AM-F4-1, AM-F4-3):
 // routeHeal is the ONE seam every self-heal source calls. Resolve a target, claim the ledger
-// row, dispatch through the shared dispatch() pipeline with the single six-gate chain, and
+// row, dispatch through the shared dispatch() pipeline with the single eight-gate chain, and
 // terminalize every non-live outcome through the per-event sink.
 //
 // Never referenced from here: the capacity picker, the supervisor frame sender, the
@@ -17,6 +17,7 @@ import { governedLaunch } from '../dispatch/governed-launch.ts';
 import { REAL_AUTOSPAWN, type AutospawnDeps } from './autospawn-deps.ts';
 import { AUTOSPAWN_LAUNCH_COMMAND } from '../db/orchestrator-rows-dal.ts';
 import { automationKillSwitchGate, automationLifetimeCounterGate } from '../dispatch/automation-controls.ts';
+import { sharedTreeGate } from '../sessions/shared-tree.ts';
 import { governedAutomationPtyGate } from '../dispatch/governed-pty.ts';
 import { getChannel } from '../ws/registry.ts';
 import {
@@ -131,6 +132,7 @@ function buildPipelineDeps(
     // rate, lifetime counter.
     gates: [
       automationKillSwitchGate,
+      sharedTreeGate,
       thresholdGate,
       dailyCostCapGate,
       dailyTokenCapGate,

@@ -29,7 +29,7 @@ Design spec: [`.planning/architecture/SESSION-ASK-API-SPEC.md`](../.planning/arc
   it is never silently redirected. The redirect to a stream-json ask-session is an
   explicit *resolution* step that happens BEFORE dispatch.
 - **Every ask rides the shared, non-bypassable gate list**:
-  `thresholdGate → dailyCostCapGate → dailyTokenCapGate → governedAutomationPtyGate → askRateGate`.
+  `automationKillSwitchGate → sharedTreeGate → thresholdGate → dailyCostCapGate → dailyTokenCapGate → governedAutomationPtyGate → askRateGate`.
   `hub/test/token-cap-coverage.test.ts` hard-fails CI if the token cap is ever dropped.
 - **Reads are read-only, on the supervisor host, and byte-capped.** The hub never
   supplies a path — it supplies the session's `project_dir` and the supervisor derives
@@ -127,7 +127,7 @@ hostname, and the concurrency slot is reserved atomically.
 | several supervisors, none bound | 409 | `{error: "supervisor_ambiguous", detail}` |
 | session has no project dir | 409 | `{error: "no_project_dir"}` |
 | kill switch engaged | 409 | `{error: "automation_halted", scope}` |
-| supervisor at its concurrency cap | 429 | `{error: "at_capacity", running, cap}` |
+| supervisor at its concurrency cap, or a live-session cap (per repo or per user) reached | 429 | `{error: "at_capacity", running, cap}` |
 | `session.start` could not be sent | 503 | `{error: "dispatch_failed"}` |
 | unexpected failure | 500 | `{error: "internal_error"}` |
 

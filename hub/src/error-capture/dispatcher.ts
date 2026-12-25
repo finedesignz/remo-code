@@ -51,6 +51,7 @@ import {
 } from '../dispatch/pipeline.ts'
 import { thresholdGate, dailyCostCapGate, dailyTokenCapGate, sessionInjectRateGate } from '../dispatch/gates.ts'
 import { automationKillSwitchGate } from '../dispatch/automation-controls.ts'
+import { sharedTreeGate } from '../sessions/shared-tree.ts'
 import { ensureSessionOnline } from '../dispatch/spawn-on-error.ts'
 import { healUnifiedEnabled } from '../heal/flag.ts'
 
@@ -251,7 +252,7 @@ async function dispatchPendingErrorLegacy(errorId: string): Promise<DispatchOutc
     // IR-1: cost-cap is non-bypassable. IR-2: threshold first, then cost-cap.
     // sessionInjectRateGate: an error flood (the sentry key is a public DSN) must not
     // drive N turns/hour into the bound session — a rate ceiling, not just a $ / token one.
-    gates: [automationKillSwitchGate, thresholdGate, dailyCostCapGate, dailyTokenCapGate, sessionInjectRateGate],
+    gates: [automationKillSwitchGate, sharedTreeGate, thresholdGate, dailyCostCapGate, dailyTokenCapGate, sessionInjectRateGate],
     store,
     isOnline: (req) => getChannel(req.sessionId) != null,
     // Spawn-on-error (opt-in via REMO_SPAWN_ON_ERROR): when the bound session

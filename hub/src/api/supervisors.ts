@@ -14,6 +14,7 @@ import {
 import { isGitHubAppConfigured, mintTokenizedCloneUrl } from '../auth/github-app'
 import { reserveSessionSlot, getCapacitySnapshot } from '../sessions/budget'
 import { broadcastToUser } from '../ws/registry'
+import { checkBranchSwitch } from '../sessions/worktree.ts'
 
 export const supervisors = new Hono()
 
@@ -191,6 +192,18 @@ supervisors.post('/:id/start', async (c) => {
   const body = StartBody.safeParse(await c.req.json().catch(() => ({})))
   if (!body.success) return c.json({ error: 'bad body' }, 400)
 
+  // MSESS-07 (WT-03): the supervisor checks this branch out, which must not happen under a live session.
+  if (body.data.branch) {
+    const check = await checkBranchSwitch({
+      userId: a.userId,
+      supervisorId: a.supervisorId,
+      hostname: (a.row as any).hostname ?? null,
+      projectDir: body.data.repo_path,
+      branch: body.data.branch,
+    })
+    if (!check.ok) return c.json(check.body, check.status)
+  }
+
   // Phase 04 plan 003: hub-authoritative concurrency gate. Reserve atomically
   // before creating the run row so concurrent /start calls at cap can't both
   // win the race.
@@ -211,6 +224,7 @@ supervisors.post('/:id/start', async (c) => {
     }
     return c.json({
       error: 'at_capacity',
+      scope: reservation.scope,
       running: reservation.running,
       cap: reservation.cap,
     }, 429)
