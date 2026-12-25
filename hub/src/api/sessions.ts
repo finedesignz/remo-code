@@ -559,7 +559,7 @@ sessions.get('/:id/branches', async (c) => {
 
   // Prefer the supervisor currently hosting the session; fall back to the
   // user's first online supervisor (branches live on disk regardless of host).
-  const hosted = findSupervisorForSession(sessionId)
+  const hosted = findSupervisorForSession(sessionId, userId)
   const supervisorId =
     hosted?.userId === userId && hosted.supervisorId
       ? hosted.supervisorId
