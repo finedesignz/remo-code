@@ -614,7 +614,7 @@ export function ChatSurface(props: ChatSurfaceProps) {
       await submit(sessionId)
     } catch (err) {
       console.error('[remo] send error', err)
-      setSendError('Couldn’t read an attached file. Your message was not sent.')
+      if (sessionIdRef.current === sessionId) setSendError('Couldn’t read an attached file. Your message was not sent.')
     } finally {
       submittingRef.current = false
     }
@@ -638,7 +638,7 @@ export function ChatSurface(props: ChatSurfaceProps) {
     onSend(content, images.length > 0 ? images : undefined)
     // Reading files takes time: leave alone a session switched to, or text typed, meanwhile.
     if (sessionIdRef.current !== target) {
-      try { localStorage.removeItem(draftKey(target)) } catch {}
+      try { if (localStorage.getItem(draftKey(target)) === input) localStorage.removeItem(draftKey(target)) } catch {}
       return
     }
     setAttachedFiles(prev => prev.filter(f => !attachedFiles.includes(f)))
@@ -675,18 +675,21 @@ export function ChatSurface(props: ChatSurfaceProps) {
   }
 
   // What a screen reader hears: a request for input, or that a reply has finished.
-  const [announcement, setAnnouncement] = useState('')
+  const [announcement, setAnnouncement] = useState({ text: '', n: 0 })
+  const announce = useCallback((text: string) => setAnnouncement(a => ({ text, n: a.n + 1 })), [])
   const wasBusyRef = useRef(false)
   const busy = activity.status !== 'idle'
-  useEffect(() => { wasBusyRef.current = false; setAnnouncement('') }, [sessionId])
+  useEffect(() => { wasBusyRef.current = false; announce('') }, [sessionId, announce])
   useEffect(() => {
-    if (busy) setAnnouncement('Claude is working.')
-    else if (wasBusyRef.current) setAnnouncement('Reply finished.')
+    if (busy) announce('Claude is working.')
+    else if (wasBusyRef.current) announce('Reply finished.')
     wasBusyRef.current = busy
-  }, [busy])
+  }, [busy, announce])
   // By request, not by "something is pending": an answered request stays in `activity`.
-  const requestId = activity.pendingQuestion?.request_id ?? activity.pendingPermission?.request_id
-  useEffect(() => { if (requestId) setAnnouncement('Claude needs your answer.') }, [requestId])
+  const permissionId = activity.pendingPermission?.request_id
+  const questionId = activity.pendingQuestion?.request_id
+  useEffect(() => { if (permissionId) announce('Claude needs your permission.') }, [permissionId, announce])
+  useEffect(() => { if (questionId) announce('Claude asked a question.') }, [questionId, announce])
 
   // Mobile-expanded outer wrapper: square aspect ratio, dvh cap
   const rootStyle = useMemo<React.CSSProperties | undefined>(() => {
@@ -749,7 +752,7 @@ export function ChatSurface(props: ChatSurfaceProps) {
         )}
 
         {/* Virtualized rows */}
-        {!loading && messages.length > 0 && (
+        {messages.length > 0 && (
           <div style={{ height: totalSize, width: '100%', position: 'relative' }}>
             {virtualItems.map(vi => {
               const isActivityRow = vi.index === messages.length
@@ -793,7 +796,10 @@ export function ChatSurface(props: ChatSurfaceProps) {
         )}
       </div>
 
-      <div role="status" className="sr-only">{announcement}</div>
+      <div role="status" className="sr-only">
+        {/* Keyed so the same words twice in a row are still read twice. */}
+        <span key={announcement.n}>{announcement.text}</span>
+      </div>
 
       {newCount > 0 && (
         <button
@@ -814,7 +820,7 @@ export function ChatSurface(props: ChatSurfaceProps) {
         {historyError && (
           <div role="alert" className="px-3 py-1.5 text-xs text-red-400 flex items-center gap-3 border-b border-[var(--border-color)]">
             Couldn’t load messages.
-            <button type="button" onClick={selfOwned.reloadHistory} className="underline text-[var(--text-secondary)] hover:text-[var(--text-primary)]">Retry</button>
+            <button type="button" onClick={() => { selfOwned.reloadHistory(); textareaRef.current?.focus() }} className="underline text-[var(--text-secondary)] hover:text-[var(--text-primary)]">Retry</button>
           </div>
         )}
         {sendError && (

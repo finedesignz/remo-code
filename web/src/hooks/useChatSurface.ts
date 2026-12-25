@@ -65,6 +65,7 @@ export function useChatSurface({
 
   const onHistoryErrorRef = useRef(onHistoryError)
   const fetchSeqRef = useRef(0)
+  const hasHistoryRef = useRef(false)
 
   useEffect(() => { sessionIdRef.current = sessionId }, [sessionId])
   useEffect(() => { onHistoryErrorRef.current = onHistoryError })
@@ -74,6 +75,7 @@ export function useChatSurface({
     const seq = ++fetchSeqRef.current
     const current = () => seq === fetchSeqRef.current && sessionIdRef.current === sessionId
     setHistoryError(false)
+    setLoading(true)
     const hubUrl = import.meta.env.VITE_HUB_URL || ''
     fetch(`${hubUrl}/api/messages/${sessionId}?limit=${historyLimit}`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -86,7 +88,14 @@ export function useChatSurface({
       .then((data: ChatMessage[]) => {
         // Guard against a late response for a stale session or an older request
         if (!current()) return
-        setMessages(prev => mergeHistory(prev, data, sessionId))
+        const refetch = hasHistoryRef.current
+        hasHistoryRef.current = true
+        setMessages(prev => {
+          // A refetch fills gaps. It must not prepend older history to a cell that was
+          // seeded with recent messages only (the hub ignores `limit`).
+          const from = refetch && prev.length > 0 ? Date.parse(prev[0].created_at) : -Infinity
+          return mergeHistory(prev, data.filter(m => !(Date.parse(m.created_at) < from)), sessionId)
+        })
         setLoading(false)
       })
       .catch((err: unknown) => {
@@ -104,6 +113,7 @@ export function useChatSurface({
     if (shownSessionRef.current !== sessionId) setMessages([])
     shownSessionRef.current = sessionId
     setHistoryError(false)
+    hasHistoryRef.current = false
     fetchSeqRef.current++ // whatever is in flight is for the previous session or token
     if (!sessionId) {
       setMessages([])
@@ -111,11 +121,11 @@ export function useChatSurface({
       return
     }
     if (seedMessages) {
+      hasHistoryRef.current = true
       setMessages(seedMessages)
       setLoading(false)
       return
     }
-    setLoading(true)
     loadHistory()
     // seedMessages is intentionally omitted — we honor it only at mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps

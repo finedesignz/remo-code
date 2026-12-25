@@ -63,7 +63,7 @@ Props union: `export type ChatSurfaceProps = BaseProps & (OwnedDataProps | SelfO
 
 Optional host settings, also on `BaseProps`: `emptyState` (node shown instead of "No messages yet."), `suggestions` (buttons on an empty chat; picking one fills the composer and does not send), `composerLabel` (accessible name, default "Message"), `placeholder`, `maxLength` (counts typed characters and blocks Send above the limit; it never cuts text, and attached files are not counted), `sendDisabled` (typing still works), `offlineText`. Self-owned surfaces also take `onHistoryError(error)`; the surface itself shows "Couldn't load messages" with a Retry button.
 
-Accessibility: the message list is `role="log"` named "Conversation" with `aria-live="off"`, because virtualized rows mount while scrolling and streamed text changes many times a second. A visually hidden `role="status"` line announces "Claude is working", "Claude needs your answer" and "Reply finished" instead. Errors use `role="alert"`.
+Accessibility: the message list is `role="log"` named "Conversation" with `aria-live="off"`, because virtualized rows mount while scrolling and streamed text changes many times a second. A visually hidden `role="status"` line announces "Claude is working", "Claude needs your permission", "Claude asked a question" and "Reply finished" instead. Errors use `role="alert"`.
 
 Cancel is unified (`:160-170`): parent-owned routes through `onCancel`; self-owned fires `{ type: 'cancel', session_id }` directly via `send`.
 
@@ -151,7 +151,7 @@ The per-session data engine for **self-owned** surfaces. Wire-compatible with th
 **Returns:** `{ messages, loading, historyError, reloadHistory, activity, sendMessage, respondPermission, respondQuestion }`.
 
 **Responsibilities:**
-- Fetch initial history (`GET …?limit=historyLimit`) unless `seedMessages` given, and again after a reconnect. The hub currently ignores `limit` and returns the whole history.
+- Fetch initial history (`GET …?limit=historyLimit`) unless `seedMessages` given, and again after a reconnect, when only messages from the first one on screen onward are added. The hub currently ignores `limit` and returns the whole history.
 - Merge a fetched history with live messages through `mergeHistory` (`web/src/lib/merge-history.ts`, shared with `useChat`), so a message that arrives during the fetch is kept. A failed fetch leaves the list alone and sets `historyError`.
 - On subscribe: `send({ type:'subscribe', session_ids:[sessionId] })` (`:97`).
 - **`text_delta` RAF-coalescing** (`:99-118`): deltas accumulate in a `createRafBatcher`, flushed **once per animation frame** as a single `setMessages` (grouped by `message_id`, appended to the matching placeholder). Hub-side throttling is **forbidden** — it would break the scheduled-tasks event-ordering contract (`:19-21`).

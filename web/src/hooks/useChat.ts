@@ -122,9 +122,14 @@ export function useChat(
 
   // Refetch on WS reconnect (covers text_delta events missed during the
   // disconnect window). connectionId changes on every reconnect.
+  const lastConnectionRef = useRef(connectionId)
   useEffect(() => {
+    const previous = lastConnectionRef.current
+    lastConnectionRef.current = connectionId
     if (!activeSessionId || connectionId === 0) return
-    fetchMessages({ throttle: true })
+    // Only the first connection may reuse a fetch from moments ago: one made before a
+    // reconnect cannot contain what was sent while the socket was down.
+    fetchMessages({ throttle: previous === 0 || previous === connectionId })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connectionId])
 

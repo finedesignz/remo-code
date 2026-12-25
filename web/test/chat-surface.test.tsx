@@ -65,6 +65,8 @@ test('mergeHistory: order, streaming copies and other sessions', () => {
   const done = msg(1, { content: 'x' })
   expect(mergeHistory([longer], [partial], 's1')[0].content).toBe('abcd')
   expect(mergeHistory([partial], [longer], 's1')[0].content).toBe('abcd')
+  // Text missed while disconnected: the copy with a hole loses, even when longer.
+  expect(mergeHistory([msg(1, { status: 'streaming', content: 'ABCFGHIJ' })], [msg(1, { status: 'streaming', content: 'ABCDEFG' })], 's1')[0].content).toBe('ABCDEFG')
   expect(mergeHistory([longer], [done], 's1')[0].content).toBe('x')
   expect(mergeHistory([done], [longer], 's1')[0].content).toBe('x')
 })
@@ -80,10 +82,7 @@ for (const hook of ['cell', 'full'] as const) {
   test(`${hook}: a failed refetch keeps what is on screen`, async () => {
     const h = await mountHook(hook)
     await requests[0].ok([msg(1)])
-    const now = Date.now
-    Date.now = () => now() + 5000 // past useChat's refetch throttle
     await h.set({ sessionId: 's1', connectionId: 2 })
-    Date.now = now
     expect(requests).toHaveLength(2)
     await requests[1].status(500)
     expect(h.ids()).toBe('m1')
@@ -135,6 +134,9 @@ test('a failed history load is reported, not shown as an empty chat, and can be 
   expect(v.el.querySelector('[role=alert]')!.textContent).toContain('Couldn’t load messages')
   expect(v.el.textContent).not.toContain('No messages yet')
   await click(button(v.el, 'Retry'))
+  expect(v.el.textContent).toContain('Loading messages')
+  expect(v.el.textContent).not.toContain('No messages yet')
+  expect(document.activeElement).toBe(box(v.el))
   await requests[1].ok([])
   expect(v.el.querySelector('[role=alert]')).toBeNull()
   expect(v.el.textContent).toContain('No messages yet')
@@ -189,7 +191,14 @@ test('the list is a labelled log, and a status line announces requests and finis
   expect(status()).toBe('')
   await emit({ type: 'status', session_id: 's1', state: 'thinking' })
   await emit({ type: 'permission_request', session_id: 's1', request_id: 'r1', tool_name: 'Bash', tool_input: {} })
-  expect(status()).toBe('Claude needs your answer.')
+  expect(status()).toBe('Claude needs your permission.')
+  const first = v.el.querySelector('[role=status]')!.firstElementChild
+  await emit({ type: 'permission_request', session_id: 's1', request_id: 'r2', tool_name: 'Bash', tool_input: {} })
+  expect(v.el.querySelector('[role=status]')!.firstElementChild).not.toBe(first)
+  await emit({ type: 'user_question', session_id: 's1', request_id: 'q1', question: 'q' })
+  expect(status()).toBe('Claude asked a question.')
+  await emit({ type: 'permission_request', session_id: 's1', request_id: 'r3', tool_name: 'Bash', tool_input: {} })
+  expect(status()).toBe('Claude needs your permission.')
   await emit({ type: 'status', session_id: 's1', state: 'idle' })
   expect(status()).toBe('Reply finished.')
   await v.unmount()
@@ -207,5 +216,17 @@ test('pressing Enter twice while an attachment is being read sends once', async 
     await new Promise((r) => setTimeout(r, 50))
   })
   expect(messagesSent()).toEqual(['[Attached file: a.txt]\nbody\n\nsee file'])
+  await v.unmount()
+})
+
+test('cell: a reconnect fills gaps but does not prepend history older than the seed', async () => {
+  let out: any
+  const v = await mount((p) => {
+    out = useChatSurface({ sessionId: 's1', token: 't', subscribe, send, seedMessages: [msg(3), msg(4)] as any, ...p })
+    return null
+  }, { connectionId: 1 })
+  await v.set({ connectionId: 2 })
+  await requests[0].ok([1, 2, 3, 4, 5].map((n) => msg(n)))
+  expect(out.messages.map((m: any) => m.id).join()).toBe('m3,m4,m5')
   await v.unmount()
 })
