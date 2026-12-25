@@ -5,7 +5,7 @@
 //
 // Spec: ARCHITECTURE.md §2.4 — parse SSH, HTTPS, and ssh:// GitHub remote URLs
 // into a normalised {owner, repo} pair. Lowercase the result so the partial
-// unique index `idx_sessions_user_repo_key` collapses casing variants.
+// unique index `idx_sessions_user_repo_key_primary` collapses casing variants.
 
 export type GitOriginGithub = { owner: string; repo: string }
 
