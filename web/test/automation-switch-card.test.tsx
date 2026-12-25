@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { AutomationSwitchView, switchRows } from '../src/components/AutomationSwitchCard'
-import { switchErrorMessage, type SwitchState } from '../src/hooks/useAutomationSwitch'
+import { actionFailedMessage, switchErrorMessage, type SwitchState } from '../src/hooks/useAutomationSwitch'
 import { HubFetchError } from '../src/lib/api'
 
 const RUNNING: SwitchState = { env: false, global: null, user: null, sessions: [] }
@@ -77,4 +77,17 @@ test('the hook never polls and listens for the hub event', () => {
   expect(src).not.toMatch(/setInterval|setTimeout/)
   expect(src).toContain("'automation_switch_changed'")
   expect(src).toMatch(/\[load, connectionId\]/)
+})
+
+describe('a refused action', () => {
+  test('a failed stop says automation was not stopped, a failed resume does not', () => {
+    expect(actionFailedMessage('engage', new Error('Failed to fetch'))).toBe('Automation was not stopped: Failed to fetch')
+    expect(actionFailedMessage('release', new Error('Failed to fetch'))).toBe('Failed to fetch')
+  })
+
+  test('an action error does not hide that the state could not be read', () => {
+    const h = html(null, { actionError: 'Automation was not stopped: nope', loadError: 'boom' })
+    expect(h).toContain('not stopped')
+    expect(h).toContain('boom')
+  })
 })
