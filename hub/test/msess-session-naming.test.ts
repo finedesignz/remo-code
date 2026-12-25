@@ -103,6 +103,13 @@ maybe('session names and web launch (real Postgres, isolated schema)', () => {
       expect((await sql`SELECT name FROM sessions WHERE id = ${id}`)[0].name).toBe('app')
     })
 
+    test('drops control and direction-override characters', async () => {
+      const id = await mk()
+      expect(await req('PATCH', `/sessions/${id}/name`, { name: 'a\u0000b\u202E' }))
+        .toEqual({ status: 200, body: { id, name: 'ab' } })
+      expect((await req('PATCH', `/sessions/${id}/name`, { name: '\u200b\u200b' })).status).toBe(400)
+    })
+
     test("another user's session is not found and keeps its name", async () => {
       const id = await mk()
       const other = (await sql`INSERT INTO users (email, password_hash) VALUES ('o@example.com', 'x') RETURNING id`)[0].id

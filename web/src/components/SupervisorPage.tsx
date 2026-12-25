@@ -8,7 +8,7 @@ import { SessionActionButton } from './SessionActionButton'
 import { RepoSessionList } from './RepoSessionList'
 import { NewSessionModal, newSessionError } from './NewSessionModal'
 import { useClientConfig } from '../hooks/useClientConfig'
-import { isSessionOnline, isWorktreeOrNonCanonicalRepo, repoBaseSession, repoRowSessions, treeSharersByPath } from '../lib/session-list'
+import { isSessionOnline, isWorktreeOrNonCanonicalRepo, remoteIsRepo, repoBaseSession, repoRowSessions, treeSharersByPath } from '../lib/session-list'
 import { repoIdent as computeRepoIdent } from '../lib/repo-ident'
 import { useRepoGroups } from '../hooks/useRepoGroups'
 import { partitionIntoGroups } from '../lib/group-partition'
@@ -491,7 +491,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
       // canonical repo appears in the list. Fields are optional on the legacy
       // scan shape, so absent → treat as a canonical repo (show it).
       if (isWorktreeOrNonCanonicalRepo(l)) continue
-      const matchedGh = ghDeduped.find((g) => l.remote?.includes(g.full_name))
+      const matchedGh = ghDeduped.find((g) => remoteIsRepo(l.remote, g.full_name))
       // installation filter: if user picked one and local has matched gh from another install, hide
       if (selectedInstallationId !== 'all' && matchedGh && matchedGh.installation_id !== selectedInstallationId) continue
       // if installation filter is set and local has no matched gh, still show (it's local-only)
@@ -522,7 +522,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
         status,
         lastSeen,
         sessions: repoRowSessions(sessions, { ident: repoIdent, path: l.path, hostname: activeSupervisor?.hostname ?? null }),
-        baseSessionId: repoBaseSession(sessions, { ident: repoIdent, path: l.path, hostname: activeSupervisor?.hostname ?? null })?.id,
+        baseSessionId: repoBaseSession(sessions, { ident: repoIdent, path: l.path, hostname: activeSupervisor?.hostname ?? null }, localDeduped.filter((o) => !isWorktreeOrNonCanonicalRepo(o)).map((o) => o.path))?.id,
         repoIdent,
       })
     }
@@ -631,7 +631,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
     if (!made.ok) return newSessionError(made.error, made)
     setNewSessionRow(null)
     const started = await launchSession(made.id)
-    if (!started.ok) showError(`Session created, but not started. ${newSessionError(started.error ?? 'unknown')}`)
+    if (!started.ok) showError(`Session created, but not started. ${newSessionError(started.error ?? 'unknown', {}, 'Start it from the list under the repo.')}`)
     return null
   }
   const disconnectAdditional = async (s: CodeSession) => {

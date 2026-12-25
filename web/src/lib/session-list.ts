@@ -168,10 +168,23 @@ function sessionsOfRepo(sessions: CodeSession[], repo: RepoRef): CodeSession[] {
   return here.filter((s) => samePath(s.project_dir, repo.path) || (!!s.repo_key && repoKeys.has(s.repo_key)))
 }
 
-/** The session another one is created from: the repo's primary on this machine, if it has one. */
-export function repoBaseSession(sessions: CodeSession[], repo: RepoRef): CodeSession | null {
+/**
+ * The session another one is created from: the repo's primary on this machine, if it has one.
+ * The hub creates the new session in the base session's folder, so a session that lives in one of
+ * `otherClones` (another listed clone on this machine) is never used for this folder.
+ */
+export function repoBaseSession(sessions: CodeSession[], repo: RepoRef, otherClones: string[] = []): CodeSession | null {
   const own = sessionsOfRepo(sessions, repo).filter((s) => !s.session_handle)
-  return own.find((s) => samePath(s.project_dir, repo.path)) ?? own[0] ?? null
+  return own.find((s) => samePath(s.project_dir, repo.path))
+    ?? own.find((s) => !otherClones.some((p) => !samePath(p, repo.path) && samePath(s.project_dir, p)))
+    ?? null
+}
+
+/** Whether a git remote URL points at exactly this GitHub `owner/repo`. */
+export function remoteIsRepo(remote: string | null | undefined, fullName: string): boolean {
+  const path = (remote ?? '').replace(/\/+$/, '').replace(/\.git$/i, '').toLowerCase()
+  const want = fullName.toLowerCase()
+  return path.endsWith(`/${want}`) || path.endsWith(`:${want}`)
 }
 
 /**

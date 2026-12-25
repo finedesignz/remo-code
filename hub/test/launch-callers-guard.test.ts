@@ -134,3 +134,54 @@ describe('CORCH-01: corch reaches launch only through the governed adapter', () 
     expect(src).toMatch(/\bgovernedLaunch\(/)
   })
 })
+
+// MSESS-11 (QC-03): the per-repo and per-user session caps live in reserveSessionSlot. A run row
+// written anywhere else, or a session.start sent without reserving one, would skip them.
+describe('MSESS-11: every session start goes through the session caps', () => {
+  const rel = () => walk(SRC).map((f) => relative(SRC, f).split('\\').join('/'))
+  const code = (f: string) => codeLines(join(SRC, f)).join('\n')
+
+  test('run rows are inserted only by the reservation, the unused createRun and the orchestrator launcher', () => {
+    const writers = rel().filter((f) => /INSERT\s+INTO\s+session_runs\b/i.test(code(f))).sort()
+    // The orchestrator session never counts toward the caps and has its own locked host check.
+    expect(writers).toEqual(['db/supervisor-dal.ts', 'orchestrator/auto-launch.ts', 'sessions/budget.ts'])
+  })
+
+  test('createRun, which checks no cap, has no caller', () => {
+    const callers = rel().filter((f) =>
+      codeLines(join(SRC, f)).some((l) => /\bcreateRun\s*\(/.test(l) && !/function\s+createRun\b/.test(l)))
+    expect(callers).toEqual([])
+  })
+
+  test('reserveSessionSlot checks the caps before it inserts the run', () => {
+    const src = code('sessions/budget.ts')
+    const check = src.indexOf('checkSessionCaps(')
+    expect(check).toBeGreaterThan(-1)
+    expect(src.indexOf('INSERT INTO session_runs')).toBeGreaterThan(check)
+  })
+
+  test('no new session.start appears unreviewed, also in a file that already reserves', () => {
+    const counts = Object.fromEntries(rel()
+      .map((f) => [f, code(f).match(/['"`]session\.start['"`]/g)?.length ?? 0] as const)
+      .filter(([, n]) => n > 0))
+    // A new one must reserve a run (reserveSessionSlot) before it sends, then be counted here.
+    expect(counts).toEqual({
+      'api/sessions.ts': 2, 'api/supervisors.ts': 1, 'dispatch/spawn-on-error.ts': 1,
+      'orchestrator/auto-launch.ts': 1, 'orchestrator/orphan-resume.ts': 1, 'telegram/launch.ts': 1,
+      'ws/supervisor-protocol.ts': 1,
+    })
+  })
+
+  test('every session.start sender reserves a run first', () => {
+    // The orchestrator launcher is the exception named above.
+    const senders = rel().filter((f) =>
+      f !== 'ws/supervisor-protocol.ts' && f !== 'orchestrator/auto-launch.ts' && /['"`]session\.start['"`]/.test(code(f)))
+    expect(senders.length).toBeGreaterThanOrEqual(4)
+    // `reserveSessionSlot(user, supervisor, ...)`: without the third argument no run is written and
+    // no session cap is checked. api/sessions.ts also reserves through pickSessionTarget({ runFields }).
+    const bad = senders.filter((f) => !/reserveSessionSlot\([^()]*,[^()]*,\s*(\{|runFields)/.test(code(f)))
+    expect(bad).toEqual([])
+    expect(code('api/sessions.ts')).toMatch(/pickSessionTarget\(userId, \{[\s\S]{0,400}runFields:/)
+    expect(code('sessions/routing.ts').match(/reserveSessionSlot\(userId, sup\.id, runFields\)/g)).toHaveLength(2)
+  })
+})

@@ -119,6 +119,13 @@ maybe('session addressing (real Postgres, isolated schema)', () => {
     expect(await bound()).toBe(id)
   })
 
+  test('the name /list shows addresses that session', async () => {
+    await mk()
+    const extra = await mk({ handle: randomUUID(), name: 'app #2' })
+    expect((await pick('App #2')).reply).toContain('Default session set')
+    expect(await bound()).toBe(extra)
+  })
+
   test('two sessions on the repo: its name binds nothing and lists both', async () => {
     const primary = await mk()
     const extra = await mk({ handle: randomUUID(), name: 'hotfix' })

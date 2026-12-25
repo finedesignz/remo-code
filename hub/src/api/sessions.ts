@@ -239,10 +239,17 @@ sessions.delete('/:id', async (c) => {
 // `worktree` (the default) gives it a git worktree of its own on `branch`; `same_dir`
 // shares the directory and needs `acknowledge_shared_tree` when that is occupied.
 // Creates the session only; POST /:id/launch starts it. See docs/github-session-keying.md.
+// A session name, for creating and renaming. Runs of whitespace (newlines included) collapse to
+// one space. Control and direction-override characters are dropped (Postgres refuses NUL), and a
+// name needs at least one visible character.
+const SessionName = z.string()
+  .transform((s) => s.replace(/\s+/g, ' ').replace(/[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu, '').trim())
+  .pipe(z.string().min(1).max(100).regex(/[^\p{Cf}\s]/u, 'name has no visible character'))
+
 const AdditionalSessionBody = z.object({
   mode: z.enum(['worktree', 'same_dir']).default('worktree'),
   branch: z.string().trim().min(1).max(200).optional(),
-  name: z.string().trim().min(1).max(100).optional(),
+  name: SessionName.optional(),
   acknowledge_shared_tree: z.boolean().default(false),
 })
 
@@ -348,10 +355,8 @@ sessions.patch('/:id/auto-nudge', async (c) => {
 })
 
 // ── MSESS-09 — PATCH /api/sessions/:id/name ──────────────────────────────────
-// Rename a session. Runs of whitespace (newlines included) collapse to one space.
-const RenameBody = z.object({
-  name: z.string().transform((s) => s.replace(/\s+/g, ' ').trim()).pipe(z.string().min(1).max(100)),
-})
+// Rename a session.
+const RenameBody = z.object({ name: SessionName })
 
 sessions.patch('/:id/name', async (c) => {
   const userId = c.get('userId') as string

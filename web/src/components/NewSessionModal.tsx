@@ -5,7 +5,7 @@ import { Modal, Button } from './ui'
 const FIELD = 'w-full min-h-[44px] rounded-lg bg-[var(--bg-tertiary)] border border-[var(--border-color)] px-3 text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500'
 
 /** Plain words for the refusals of `POST /api/sessions/:id/additional` and its launch. */
-export function newSessionError(code: string, info: { cap?: number; scope?: string } = {}): string {
+export function newSessionError(code: string, info: { cap?: number; scope?: string } = {}, fallback = 'Could not create the session.'): string {
   switch (code) {
     case 'at_capacity': return info.scope === 'repo' ? `This repo is at its limit of ${info.cap ?? 'live'} sessions. Disconnect one first.`
       : 'Session limit reached. Disconnect a session first.'
@@ -23,7 +23,12 @@ export function newSessionError(code: string, info: { cap?: number; scope?: stri
     case 'bare_repo':
     case 'repo_has_no_commits': return 'This folder cannot have a worktree.'
     case 'shared_tree_ack_required': return 'Confirm that the sessions may share the folder.'
-    default: return 'Could not create the session.'
+    case 'supervisor_ambiguous': return 'More than one online machine has this folder. Disconnect one first.'
+    case 'path_outside_roots': return 'This folder is outside the machine\'s root folders.'
+    case 'branch_check_failed': return 'The machine could not check the current branch.'
+    case 'worktree_failed': return 'The machine could not create the worktree.'
+    case 'already_online': return 'The session is already running.'
+    default: return fallback
   }
 }
 
