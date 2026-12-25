@@ -148,10 +148,10 @@ maybe('session caps on real Postgres', () => {
     sessionId: null, repoPath: '/repo/app', branch: null, pulled: false, initialPrompt: null, ...over,
   })
   const addSession = async (over: Record<string, any> = {}): Promise<string> => {
-    const s = { project_dir: '/repo/app', repo_key: null, status: 'offline', ...over }
+    const s = { project_dir: '/repo/app', repo_key: null, status: 'offline', session_handle: null, ...over }
     const [r] = await sql`
-      INSERT INTO sessions (user_id, name, token_hash, project_dir, repo_key, status)
-      VALUES (${userId}, 't', ${randomUUID()}, ${s.project_dir}, ${s.repo_key}, ${s.status})
+      INSERT INTO sessions (user_id, name, token_hash, project_dir, repo_key, status, session_handle)
+      VALUES (${userId}, 't', ${randomUUID()}, ${s.project_dir}, ${s.repo_key}, ${s.status}, ${s.session_handle})
       RETURNING id`
     return r.id
   }
@@ -197,8 +197,18 @@ maybe('session caps on real Postgres', () => {
     expect(n).toBe(3)
   })
 
-  // The extra-session (session_handle) cases are covered pure above: until the MSESS
-  // contract step drops the strict directory index, no second row can exist here.
+  test('parallel starts of extra sessions in one directory admit exactly the repo cap', async () => {
+    const ids = [await addSession({ repo_key: KEY })]
+    for (let i = 0; i < 3; i++) ids.push(await addSession({ repo_key: KEY, session_handle: randomUUID() }))
+    const start = (id: string, i: number) => reserve(userId, i % 2 ? h1 : h2, fields({ sessionId: id }))
+    const results = await Promise.all(ids.map(start))
+    expect(results.filter((r: any) => r.ok).length).toBe(2)
+    expect(results.filter((r: any) => !r.ok).every((r: any) => r.scope === 'repo' && r.running === 2)).toBe(true)
+    // A live one can restart at the cap.
+    const live = results.findIndex((r: any) => r.ok)
+    expect((await start(ids[live]!, live)).ok).toBe(true)
+  })
+
   test('parallel starts on one repo admit exactly the repo cap, and a closed run frees a slot', async () => {
     const start = (i: number) => reserve(userId, i % 2 ? h1 : h2, fields())
     const results = await Promise.all([0, 1, 2, 3, 4].map(start))
