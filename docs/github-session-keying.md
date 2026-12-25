@@ -90,7 +90,17 @@ A row with a non-NULL `session_handle` (a hub-minted UUID) is an **additional** 
 - Lookups by directory or repo (`findSessionByProjectDir`, `listSessionIdsForRepoKey`, `findAskSession`, task QC's rebind candidates) return the primary only, so automation never lands in an additional session.
 - Disconnecting an additional session does not trigger the 30 second reconnect refusal for the directory's primary.
 
-**Index rollout.** The primary-only indexes `idx_sessions_user_project_primary` and `idx_sessions_user_repo_key_primary` exist next to the older, stricter `idx_sessions_user_project_unique` and `idx_sessions_user_repo_key`. While the older pair exists, inserting an additional session on an occupied directory or repo fails with a unique violation. They are dropped in a separate, later deploy, once every running hub uses the `session_handle IS NULL` predicate in its `ON CONFLICT`; a hub older than that cannot upsert without them, so rolling back past this change after the drop means recreating them first.
+**Index rollout.** Uniqueness covers primaries only: `idx_sessions_user_project_primary` and `idx_sessions_user_repo_key_primary`. The stricter indexes they replaced (`idx_sessions_user_project_unique`, `idx_sessions_user_repo_key`) allowed one session per directory and repo, additional ones included, and are dropped at boot. A hub older than #582 (`b63f3f87`) cannot upsert sessions without them, so rolling back past #582 means recreating both first. That only works while no live additional session shares a directory or repo with another live session; disconnect those first.
+
+**Concurrent connects.** `findOrCreateAgentSessionV2` takes (`lockSessionIdentity`) a per-user advisory lock for its transaction. Its insert can name only one of the two indexes in `ON CONFLICT`, so without the lock simultaneous first connects to one repo could fail with a unique violation or a deadlock.
+
+## One repo on two hosts
+
+A repo has one primary row per user, so two hosts with the same repo share it.
+
+- A repo scan never moves a row that belongs to another host (`hostname` set and different).
+- If another live primary already holds the target directory, a scan leaves the row's `project_dir` alone.
+- A connecting runner takes the directory over. A holder with no `repo_key` is superseded, as in P2; otherwise the row keeps its path.
 
 ## Pending-local-repos flow
 
@@ -206,7 +216,7 @@ New columns on `sessions`:
 
 New indexes:
 
-- `idx_sessions_user_repo_key` (UNIQUE) on `(user_id, repo_key)` WHERE `repo_key IS NOT NULL AND is_rootless = false AND deleted_at IS NULL` — enforces "one session per repo per user".
+- `idx_sessions_user_repo_key_primary` (UNIQUE) on `(user_id, repo_key)` WHERE `repo_key IS NOT NULL AND is_rootless = false AND deleted_at IS NULL AND session_handle IS NULL` — enforces "one primary session per repo per user".
 - `idx_sessions_superseded` on `superseded_by` WHERE `superseded_by IS NOT NULL`.
 
 New tables:
