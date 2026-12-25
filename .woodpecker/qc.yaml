@@ -34,7 +34,8 @@ steps:
       # The CI postgres service above is a disposable, ephemeral non-prod DB — opt in to the harness's non-local-host escape hatch.
       REMO_E2E_ALLOW_NONLOCAL: '1'
     commands:
-      - apt-get update && apt-get install -y postgresql-client
+      # oven/bun ships no git; the worktree test below creates real repositories.
+      - apt-get update && apt-get install -y postgresql-client git
       - 'until pg_isready -h postgres -U remo -d remo_ci; do echo waiting-pg; sleep 2; done'
       - bun install --frozen-lockfile
       # hub/tsconfig.json did not exist until this PR, so `tsc -p` exited 2 instantly and
