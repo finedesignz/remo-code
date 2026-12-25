@@ -7,6 +7,14 @@ row is read from a ledger another subsystem already writes.
 - Web: Activity page, `#/activity` (`web/src/components/ReceiptsFeed.tsx`, wording in `web/src/lib/receipts.ts`).
   The second tab, `?tab=runs`, is the older feed of scheduled-task runs.
 
+## Export (audit)
+
+`GET /api/receipts/export?days=&kinds=` downloads the same rows as CSV (the download button on the Activity
+page uses the types and period on screen). Window 1 to 366 days (default 90), at most 10,000 rows, newest
+first; `X-Receipts-Truncated: true` means older rows did not fit. Cells that a spreadsheet would run as a
+formula get a leading `'`. The export can only hold what the ledgers still have: self-heal rows are pruned after
+`REMO_HEAL_RETENTION_HOURS` (default 48), and auto-dev rows go if their session row is removed.
+
 ## Sources
 
 | `kind` | Table | What a row means |
