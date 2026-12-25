@@ -214,7 +214,8 @@ async function supervisorMayStream(ws: ServerWebSocket<AgentWsData>, sessionId: 
   } catch {
     return false // fail closed, as the host check above does
   }
-  if (known) known.add(sessionId)
+  // An id nobody owns passes too, so bound what one socket can make the hub remember.
+  if (known && known.size < 1024) known.add(sessionId)
   else streamableBySocket.set(ws, new Set([sessionId]))
   return true
 }
