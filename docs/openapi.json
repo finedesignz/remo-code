@@ -4927,6 +4927,237 @@
         }
       }
     },
+    "/api/automation/caps": {
+      "get": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "The caller's own automation caps",
+        "description": "daily_tokens refuses new automated work once today's tokens reach it (over_account_token_cap); lifetime_injects lowers the lifetime counter cap. null = not set. They only lower the hub's limits and never stop running work.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Caps",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "daily_tokens": {
+                      "type": "integer",
+                      "nullable": true,
+                      "minimum": 0,
+                      "exclusiveMinimum": true
+                    },
+                    "lifetime_injects": {
+                      "type": "integer",
+                      "nullable": true,
+                      "minimum": 0,
+                      "exclusiveMinimum": true
+                    },
+                    "today_tokens": {
+                      "type": "number"
+                    },
+                    "hub": {
+                      "type": "object",
+                      "properties": {
+                        "daily_tokens": {
+                          "type": "integer",
+                          "nullable": true,
+                          "minimum": 0,
+                          "exclusiveMinimum": true
+                        },
+                        "lifetime_injects": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "daily_tokens",
+                        "lifetime_injects"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "daily_tokens",
+                    "lifetime_injects",
+                    "today_tokens",
+                    "hub"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_input or above_hub_cap",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "Set the caller's own automation caps",
+        "description": "daily_tokens refuses new automated work once today's tokens reach it (over_account_token_cap); lifetime_injects lowers the lifetime counter cap. null = not set. They only lower the hub's limits and never stop running work.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "daily_tokens": {
+                    "type": "integer",
+                    "nullable": true,
+                    "minimum": 0,
+                    "exclusiveMinimum": true
+                  },
+                  "lifetime_injects": {
+                    "type": "integer",
+                    "nullable": true,
+                    "minimum": 0,
+                    "exclusiveMinimum": true
+                  }
+                },
+                "required": [
+                  "daily_tokens",
+                  "lifetime_injects"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Caps",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "daily_tokens": {
+                      "type": "integer",
+                      "nullable": true,
+                      "minimum": 0,
+                      "exclusiveMinimum": true
+                    },
+                    "lifetime_injects": {
+                      "type": "integer",
+                      "nullable": true,
+                      "minimum": 0,
+                      "exclusiveMinimum": true
+                    },
+                    "today_tokens": {
+                      "type": "number"
+                    },
+                    "hub": {
+                      "type": "object",
+                      "properties": {
+                        "daily_tokens": {
+                          "type": "integer",
+                          "nullable": true,
+                          "minimum": 0,
+                          "exclusiveMinimum": true
+                        },
+                        "lifetime_injects": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "daily_tokens",
+                        "lifetime_injects"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "daily_tokens",
+                    "lifetime_injects",
+                    "today_tokens",
+                    "hub"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_input or above_hub_cap",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/orchestrator/run-log": {
       "get": {
         "tags": [

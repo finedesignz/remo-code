@@ -5,6 +5,8 @@
 //   POST /api/automation/kill-switch/engage   - {scope, session_id?, reason?}; NO step-up (emergency stop)
 //   POST /api/automation/kill-switch/release  - same body; step-up applied at mount time (index.ts)
 //   POST /api/automation/lifetime/reset       - {counter_key}; step-up applied at mount time (index.ts)
+//   GET  /api/automation/caps                 - the caller's own caps, the hub's, and today's tokens
+//   PUT  /api/automation/caps                 - {daily_tokens, lifetime_injects}; null = no cap of your own
 //
 // Tenancy: user scope is always the caller's own id (a body user_id is never read);
 // session scope verifies sessions.user_id equals the caller; global requires the
@@ -20,8 +22,11 @@ import {
   releaseKillSwitch,
   getKillSwitchState,
   resetLifetimeCounter,
+  lifetimeInjectCap,
   type KillScope,
 } from '../dispatch/automation-controls'
+import { getAccountCaps, setAccountCaps } from '../db/account-caps-dal'
+import { getTokenCapStatus } from '../dispatch/gates'
 
 type Env = { Variables: { userId: string; userRole?: string } }
 
@@ -161,4 +166,41 @@ automationApi.post('/lifetime/reset', async (c) => {
   if (!out.ok) return c.json({ error: 'unknown_counter_key' }, 404)
   audit(userId, 'lifetime_reset', parsed.data.counter_key)
   return c.json({ ok: true, counter_key: parsed.data.counter_key })
+})
+
+// ── GOV-05: the account's own caps ───────────────────────────────────────────
+const cap = z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable()
+const CapsBody = z.object({ daily_tokens: cap, lifetime_injects: z.number().int().positive().max(2_000_000_000).nullable() }).strict()
+
+async function capsView(userId: string) {
+  const own = await getAccountCaps(userId)
+  const hubTokens = await getTokenCapStatus(userId, own.timezone)
+  const { getTodayTokenTotal } = await import('../db/token-usage-dal')
+  return {
+    daily_tokens: own.daily_tokens,
+    lifetime_injects: own.lifetime_injects,
+    today_tokens: await getTodayTokenTotal(userId, own.timezone),
+    // null = the operator switched the hub's daily token ceiling off
+    hub: { daily_tokens: hubTokens.cap > 0 ? hubTokens.cap : null, lifetime_injects: lifetimeInjectCap() },
+  }
+}
+
+automationApi.get('/caps', async (c) => c.json(await capsView(c.get('userId') as string)))
+
+automationApi.put('/caps', async (c) => {
+  const userId = c.get('userId') as string
+  const parsed = CapsBody.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_input', detail: parsed.error.flatten() }, 400)
+  const { hub } = await capsView(userId)
+  const { daily_tokens, lifetime_injects } = parsed.data
+  // An account may lower the hub's limits, never raise them.
+  if (daily_tokens != null && hub.daily_tokens != null && daily_tokens > hub.daily_tokens) {
+    return c.json({ error: 'above_hub_cap', field: 'daily_tokens', max: hub.daily_tokens }, 400)
+  }
+  if (lifetime_injects != null && lifetime_injects > hub.lifetime_injects) {
+    return c.json({ error: 'above_hub_cap', field: 'lifetime_injects', max: hub.lifetime_injects }, 400)
+  }
+  await setAccountCaps(userId, parsed.data)
+  audit(userId, 'account_caps', `daily_tokens=${daily_tokens} lifetime_injects=${lifetime_injects}`)
+  return c.json(await capsView(userId))
 })

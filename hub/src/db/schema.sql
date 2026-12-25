@@ -1906,6 +1906,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_task_qc_findings_dedupe
 -- failed send (or a same-day re-run) re-reports them instead of losing them. Additive.
 ALTER TABLE task_qc_findings ADD COLUMN IF NOT EXISTS digest_sent_at TIMESTAMPTZ;
 
+-- GOV-05: the caps an account sets for itself. NULL = not set; they only lower the hub's limits.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS policy_daily_token_cap BIGINT CHECK (policy_daily_token_cap > 0);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS policy_lifetime_inject_cap INTEGER CHECK (policy_lifetime_inject_cap > 0);
+
 -- PTYCAP-07 self-heal event ledger. One row per heal claim; the atomic claim
 -- (tx advisory lock + real time-window check) lives in heal-events-dal.ts, the
 -- unique indexes below are only the backstop. No FK on the run id columns: runs

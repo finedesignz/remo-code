@@ -840,3 +840,18 @@ tag is cut. Every PTYCAP flag ships OFF; flipping any of them in prod is an owne
 day in the account's time zone, newest first, read from `token_usage` (no job deletes it). The Activity page's
 Spend tab (`#/activity?tab=spend`, `web/src/components/SpendHistory.tsx`) shows it. Per organization waits for
 milestone TENANT.
+
+## Account caps (GOV-05)
+
+Two caps an account sets for itself in Settings > Usage, both off until set (`GET`/`PUT /api/automation/caps`,
+`users.policy_daily_token_cap`, `users.policy_lifetime_inject_cap`). They only **lower** the hub's limits.
+
+| Cap | Effect |
+|---|---|
+| Tokens per day | Once today's tokens (all four buckets, your own typing included in the count) reach it, new automated work is refused with `over_account_token_cap:<used>>=<cap>`. |
+| Automated turns per task | The lifetime counter cap for your counters is this number if it is lower than the hub's. |
+
+The token cap is read by `killSwitchCheck` (on every machine dispatch list and no human one) and by a
+scheduler pre-gate. It never stops a running session or turn, and it does not stop a session from being started;
+the turn sent to it is what gets refused. A read error refuses (`account_cap_error`). Code:
+`hub/src/dispatch/account-caps.ts`.
