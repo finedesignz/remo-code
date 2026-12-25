@@ -17,7 +17,8 @@ import { getChannel } from '../ws/registry.ts'
 import { isAutomationHalted } from './automation-controls.ts'
 import { listArmedMachineRuns, stopArmedRun, type ArmedRun } from './pipeline.ts'
 
-export const STOP_REASON = 'stopped_by_owner'
+import { STOP_REASON } from './stop-reason.ts'
+export { STOP_REASON }
 /** Allowance for the gap between the hub noting the start and the database clock being read. */
 const CLOCK_SLACK_S = 2
 /** A message still unanswered after this long is no longer a turn in progress. */

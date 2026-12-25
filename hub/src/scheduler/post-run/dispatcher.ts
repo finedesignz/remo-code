@@ -12,7 +12,7 @@
  * actions per child finalize, route through the aggregator (T8.7) which
  * collects all child results and fires actions ONCE with an aggregate.
  */
-import { STOP_REASON } from '../../dispatch/stop-runs.ts'
+import { STOP_REASON } from '../../dispatch/stop-reason.ts'
 import type { ScheduledTask, RunStatus } from '../../db/scheduled-tasks-dal.ts'
 import { log } from '../../observability/logger'
 import { listActionsForTask } from '../../db/scheduled-tasks-dal.ts'
