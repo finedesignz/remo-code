@@ -203,6 +203,8 @@ export class SessionBridge {
   private cb: SessionBridgeCallbacks
   private reconnectAttempt = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  /** Prompts waiting for the CLI to become ready. */
+  private heldPrompts = new Set<ReturnType<typeof setInterval>>()
   private stopped = false
   private spawnReported = false
 
@@ -251,6 +253,7 @@ export class SessionBridge {
   async stop(): Promise<void> {
     if (this.stopped) return
     this.stopped = true
+    for (const tick of [...this.heldPrompts]) this.dropHeldPrompt(tick)
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null }
     if (this.runner) {
       try { await this.runner.stopGracefully() } catch {}
@@ -458,9 +461,10 @@ export class SessionBridge {
       // Queue until ready (max 30s)
       const start = Date.now()
       const tick = setInterval(() => {
-        if (runner.isReady) { clearInterval(tick); sendIt() }
-        else if (Date.now() - start > 30_000) { clearInterval(tick) }
+        if (runner.isReady) { this.dropHeldPrompt(tick); sendIt() }
+        else if (Date.now() - start > 30_000) { this.dropHeldPrompt(tick) }
       }, 250)
+      this.heldPrompts.add(tick)
       return
     }
     if (msg.type === 'permission_response') {
@@ -472,6 +476,13 @@ export class SessionBridge {
       return
     }
     if (msg.type === 'cancel') {
+      // A prompt still waiting for the CLI has no turn to interrupt: drop it, or it runs after the Stop.
+      if (this.heldPrompts.size > 0) {
+        for (const tick of [...this.heldPrompts]) this.dropHeldPrompt(tick)
+        this.cb.onLog('info', 'agent-bridge: cancelled before the CLI was ready; prompt not sent')
+        if (this.sessionId) this.sendToHub({ type: 'status', session_id: this.sessionId, state: 'idle' })
+        return
+      }
       this.runner?.cancel()
       return
     }
@@ -492,6 +503,11 @@ export class SessionBridge {
       void this.stop().then(() => this.cb.onExit({ code: 0, reason: 'hub_shutdown' }))
       return
     }
+  }
+
+  private dropHeldPrompt(tick: ReturnType<typeof setInterval>) {
+    clearInterval(tick)
+    this.heldPrompts.delete(tick)
   }
 
   private ensureRunner(): CliRunner | null {
