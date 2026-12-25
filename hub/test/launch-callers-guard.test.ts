@@ -25,6 +25,7 @@ const MACHINE = new Set([
 const HUMAN = new Set([
   'telegram/doctor.ts', //             /doctor autoheal relaunch
   'telegram/commands.ts', //           Telegram command relaunch (launchImpl)
+  'api/sessions.ts', //                POST /api/sessions/:id/launch for an additional session (cookie auth)
 ])
 
 function walk(dir: string): string[] {
@@ -62,8 +63,8 @@ function sites(): Site[] {
 describe('launchSessionForUser caller classification', () => {
   const all = sites()
 
-  test('self-check: the scanner finds all seven known call sites', () => {
-    expect(all.length).toBeGreaterThanOrEqual(7)
+  test('self-check: the scanner finds all eight known call sites', () => {
+    expect(all.length).toBeGreaterThanOrEqual(8)
     const files = new Set(all.map((s) => s.file))
     for (const f of [...MACHINE, ...HUMAN]) expect(files.has(f)).toBe(true)
   })

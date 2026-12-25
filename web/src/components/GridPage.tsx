@@ -263,6 +263,8 @@ export function GridPage({ token, tabId: tabIdFromUrl }: Props) {
     () => new Map(allSessions.filter(s => s.cloud_session_id).map(s => [s.id, s.cloud_session_id as string])),
     [allSessions],
   )
+  // Tab membership rows carry the name from when the tab was loaded.
+  const liveSessions = useMemo(() => new Map(allSessions.map(s => [s.id, s])), [allSessions])
   const orchestratorId = useMemo(
     () => allSessions.find((s) => s.is_orchestrator)?.id ?? null,
     [allSessions],
@@ -320,7 +322,8 @@ export function GridPage({ token, tabId: tabIdFromUrl }: Props) {
       }
     }
     return sorted.slice(0, MAX_CELLS_PER_TAB)
-  }, [activeTab, orchestratorId])
+      .map((s) => ({ ...s, name: liveSessions.get(s.session_id)?.name ?? s.name }))
+  }, [activeTab, orchestratorId, liveSessions])
 
   const overflowCount = (activeTab?.sessions.length ?? 0) - visibleSessions.length
 
@@ -656,6 +659,8 @@ export function GridPage({ token, tabId: tabIdFromUrl }: Props) {
                 status: s.status,
                 last_activity: null,
                 created_at: '',
+                session_handle: liveSessions.get(s.session_id)?.session_handle,
+                name_is_custom: liveSessions.get(s.session_id)?.name_is_custom,
                 cloud_session_id: cloudSessionIds.get(s.session_id) ?? null,
               }))}
               subscribe={subscribe}
