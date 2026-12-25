@@ -165,7 +165,7 @@ export async function reserveSessionSlot(
       // per-user advisory lock taken above makes them exact across hosts. A caller
       // that knows only a path gets the session at that path back, so the run row is
       // bound to it instead of being reaped as a NULL-session orphan (CAP-03).
-      const caps = await checkSessionCaps(userId, runFields, tx as unknown as typeof sql)
+      const caps = await checkSessionCaps(userId, { ...runFields, supervisorId }, tx as unknown as typeof sql)
       if (!caps.ok) {
         return { ok: false, reason: 'at_capacity', scope: caps.scope, running: caps.running, cap: caps.cap } as const
       }

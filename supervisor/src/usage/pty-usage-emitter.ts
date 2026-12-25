@@ -23,12 +23,11 @@
  * token ceiling sums every session of the user, so a file read twice would be charged twice.
  */
 import { existsSync, readdirSync, realpathSync, statSync } from 'fs'
-import { basename, dirname, join, resolve } from 'path'
+import { dirname, join, resolve } from 'path'
 import { tailJsonl, type JsonlTail } from './pty-transcript-tail'
 import { resolveSessionDir, realPathContained, claudeProjectsBase, slugForProjectDir } from '../commands/session-read'
 import {
   hasClaudeRegistry,
-  listOtherConversationIds,
   listClaudeProcesses,
   readClaudeProcess,
   type ClaudeProcessEntry,
@@ -45,8 +44,6 @@ const LOCATE_MTIME_SLACK_MS = 2000
 /** How long to wait for the process the PTY host reported before matching by directory instead: on Windows that pid can
  *  be a `claude.cmd` shim, whose child is the process that registers. */
 const PID_MATCH_GRACE_MS = 5000
-/** How long a registry-writing host gets to register this CLI before the file fallback. */
-const REGISTRY_FALLBACK_MS = 15_000
 /** After a conversation switch, keep reading the old transcript this long so its last records still count. */
 const RETIRE_TAIL_MS = 2000
 /** Bound the dedupe map (keyed by message.id, fallback record uuid) so a very
@@ -341,7 +338,9 @@ export class PtyUsageEmitter {
 
   private poll(): void {
     if (this.stopped) return
-    const entry = this.pid !== null ? readClaudeProcess(this.registryDir, this.pid) : this.identifyProcess()
+    const entry = this.pid !== null
+      ? readClaudeProcess(this.registryDir, this.pid, this.pid === this.opts.cliPid?.())
+      : this.identifyProcess()
     if (entry) this.follow(entry)
     // A file pinned this way is given up as soon as this session's own process registers.
     else if (this.pid === null && !this.current && !this.locateRefused) this.locateByNewFile()
@@ -350,7 +349,7 @@ export class PtyUsageEmitter {
   /** Find this session's own CLI among the registered processes. */
   private identifyProcess(): ClaudeProcessEntry | null {
     const spawned = this.opts.cliPid?.()
-    const own = spawned !== undefined ? readClaudeProcess(this.registryDir, spawned) : null
+    const own = spawned !== undefined ? readClaudeProcess(this.registryDir, spawned, true) : null
     if (own) return this.adopt(own)
     if (this.now() < this.startedAt + PID_MATCH_GRACE_MS) return null
 
@@ -359,7 +358,7 @@ export class PtyUsageEmitter {
     const byPid = new Set<number>()
     const unmatched = siblings.filter((w) => {
       const pid = w.opts.cliPid?.()
-      if (pid === undefined || !readClaudeProcess(this.registryDir, pid)) return true
+      if (pid === undefined || !readClaudeProcess(this.registryDir, pid, true)) return true
       byPid.add(pid)
       return false
     })
@@ -406,15 +405,14 @@ export class PtyUsageEmitter {
     if (!this.pinAndTail(path, this.conversation.since)) this.conversation.refused = true
   }
 
-  /**
-   * For a CLI whose process we cannot identify (too old to register, or an entry we do not
-   * understand): pin the one transcript created since the spawn. Never silently count nothing.
-   */
+  /** For a CLI too old to register its process: pin the one transcript created since the spawn. */
   private locateByNewFile(): void {
-    const registered = hasClaudeRegistry(this.registryDir)
-    if (registered) {
-      if (this.now() < this.startedAt + REGISTRY_FALLBACK_MS) return
-      this.logOnce('warn', 'unregistered', "no usable process registry entry for this session's CLI; looking for its transcript by new file")
+    if (hasClaudeRegistry(this.registryDir)) {
+      // Guessing by file here would count other processes' spend again, so say it is missing.
+      if (this.now() >= this.startedAt + LOCATE_TIMEOUT_MS) {
+        this.logOnce('warn', 'uncounted', "no usable process registry entry for this session's CLI; its tokens are NOT being counted")
+      }
+      return
     }
     // Fail closed on an unreliable pre-spawn snapshot (round-2 QC fix): with no
     // trustworthy way to tell a genuinely-new transcript from a pre-existing
@@ -433,7 +431,6 @@ export class PtyUsageEmitter {
       return
     }
     const siblings = [...waiting].filter((w) => w.dir === this.dir && now < w.startedAt + LOCATE_TIMEOUT_MS)
-    const others = registered ? listOtherConversationIds(this.registryDir, this.opts.cliPid?.()) : new Set<string>()
     const found = resolveTranscriptPath(
       this.dir,
       this.startedAt,
@@ -446,7 +443,7 @@ export class PtyUsageEmitter {
           `${count} viable new transcript candidates at once — refusing to guess between them; will keep watching in case it resolves`,
         )
       },
-      { isClaimed: (p) => claims.has(p) || others.has(basename(p, '.jsonl')), position: siblings.indexOf(this), waiting: siblings.length },
+      { isClaimed: (p) => claims.has(p), position: siblings.indexOf(this), waiting: siblings.length },
     )
     if (!found) return
     if (siblings.length > 1) {

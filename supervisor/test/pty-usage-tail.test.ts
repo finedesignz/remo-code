@@ -1035,21 +1035,32 @@ describe('PtyUsageEmitter: sessions sharing one directory (CAP-05)', () => {
     }
   }, 15_000)
 
-  test.concurrent('an entry it does not understand never switches accounting off, and another CLI is not taken', async () => {
+  test.concurrent('its own CLI is followed whatever entrypoint it reports', async () => {
     const w = world()
-    let skew = 0
     try {
-      const a = w.open('a', { cliPid: 101, now: () => Date.now() + skew })
-      w.register(101, uuid(1), { entrypoint: 'something-new' }) // this session's own, rejected
+      const a = w.open('a', { cliPid: 101 })
+      w.register(101, uuid(1), { entrypoint: 'something-new' })
       w.register(13, uuid(4), { kind: 'headless', entrypoint: 'sdk-cli' }) // reports its own usage
       w.turn(uuid(4), 9999)
       w.turn(uuid(1), 100)
-      await wait(1200)
-      expect(a.tokens()).toBe(0) // still waiting for a usable entry
-      skew = 16_000
       await wait(1700)
       expect(a.tokens()).toBe(100)
-      expect(w.logs.some((m) => m.includes('no usable process registry entry'))).toBe(true)
+    } finally {
+      w.done()
+    }
+  }, 15_000)
+
+  test.concurrent('with a registry but no entry of its own it counts nothing, and says so', async () => {
+    const w = world()
+    let skew = 0
+    try {
+      const a = w.open('a', { cliPid: 901, now: () => Date.now() + skew })
+      w.register(13, uuid(4), { kind: 'headless', entrypoint: 'sdk-cli' })
+      w.turn(uuid(4), 9999)
+      skew = 61_000
+      await wait(1700)
+      expect(a.tokens()).toBe(0)
+      expect(w.logs.some((m) => m.includes('NOT being counted'))).toBe(true)
     } finally {
       w.done()
     }
