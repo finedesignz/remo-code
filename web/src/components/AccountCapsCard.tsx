@@ -15,13 +15,18 @@ export interface AccountCapsView {
 export function parseCap(text: string): number | null | undefined {
   const t = text.trim()
   if (!t) return null
-  const n = Number(t)
+  if (!/^\d[\d,]*$/.test(t)) return undefined // no "5M", "1e6" or stray signs: they must not save as something else
+  const n = Number(t.replace(/,/g, ''))
   return Number.isSafeInteger(n) && n > 0 ? n : undefined
 }
 
 export function capError(e: any): string {
   const body = e?.body
-  if (body?.error === 'above_hub_cap') return `The most you can set is ${Number(body.max).toLocaleString()}.`
+  if (body?.error === 're_auth_required') return 'Sign in again to raise or remove a cap.'
+  if (body?.error === 'above_hub_cap') {
+    const field = body.field === 'daily_tokens' ? 'Tokens per day: ' : body.field === 'lifetime_injects' ? 'Automated turns per task: ' : ''
+    return `${field}${field ? 'the' : 'The'} most you can set is ${Number(body.max).toLocaleString()}.`
+  }
   return e?.message || 'Save failed'
 }
 
@@ -63,7 +68,11 @@ export function AccountCapsCard({ token }: { token: string }) {
       return
     }
     try {
-      show(await hubFetch<AccountCapsView>(token, '/api/automation/caps', { method: 'PUT', json: { daily_tokens, lifetime_injects } }))
+      const next = await hubFetch<AccountCapsView>(token, '/api/automation/caps', { method: 'PUT', json: { daily_tokens, lifetime_injects } })
+      // Keep what the user has typed since: only a field still holding what was sent takes the saved value.
+      setView(next)
+      setTokens((now) => (now === tokens ? (next.daily_tokens == null ? '' : String(next.daily_tokens)) : now))
+      setInjects((now) => (now === injects ? (next.lifetime_injects == null ? '' : String(next.lifetime_injects)) : now))
       setError(null)
       setSaved(true)
     } catch (e) {
@@ -85,14 +94,14 @@ export function AccountCapsCard({ token }: { token: string }) {
           label="Tokens per day"
           helper={view ? `${formatTokens(view.today_tokens)} used today. ${view.hub.daily_tokens ? `Hub limit ${formatTokens(view.hub.daily_tokens)}.` : 'The hub sets no limit.'}` : ' '}
         >
-          <input type="number" inputMode="numeric" min={1} placeholder="No cap" aria-label="Tokens per day" className={INPUT}
+          <input type="text" inputMode="numeric" placeholder="No cap" aria-label="Tokens per day" className={INPUT}
             value={tokens} disabled={!view} onChange={(e) => setTokens(e.target.value)} onBlur={() => void save()} />
         </Field>
         <Field
           label="Automated turns per task"
           helper={view ? `Counted over the task's lifetime. Hub limit ${view.hub.lifetime_injects.toLocaleString()}.` : ' '}
         >
-          <input type="number" inputMode="numeric" min={1} placeholder="No cap" aria-label="Automated turns per task" className={INPUT}
+          <input type="text" inputMode="numeric" placeholder="No cap" aria-label="Automated turns per task" className={INPUT}
             value={injects} disabled={!view} onChange={(e) => setInjects(e.target.value)} onBlur={() => void save()} />
         </Field>
       </div>

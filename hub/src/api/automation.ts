@@ -185,6 +185,17 @@ async function capsView(userId: string) {
   }
 }
 
+/** True when this PUT raises or removes a cap. Loosening a limit needs a fresh login; tightening does not. */
+export async function widensCaps(c: any): Promise<boolean> {
+  const parsed = CapsBody.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return false // the handler rejects it
+  const own = await getAccountCaps(c.get('userId') as string)
+  return (['daily_tokens', 'lifetime_injects'] as const).some((k) => {
+    const [was, next] = [own[k], parsed.data[k]]
+    return was != null && (next == null || next > was)
+  })
+}
+
 automationApi.get('/caps', async (c) => c.json(await capsView(c.get('userId') as string)))
 
 automationApi.put('/caps', async (c) => {

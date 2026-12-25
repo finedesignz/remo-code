@@ -208,6 +208,7 @@ const MIDNIGHT_PREFIXES = [
   'project_budget',
   'over_daily_cost_cap:',
   'over_daily_token_cap:',
+  'over_account_token_cap:',
   'over_token_cap',
   'launch_cap',
 ]

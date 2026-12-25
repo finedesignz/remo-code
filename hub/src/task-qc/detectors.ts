@@ -48,7 +48,7 @@ const BENIGN_EXACT = new Set([
   'launch_pending',
 ])
 // the daily caps embed the live figure after the colon ("over_daily_cost_cap:$10.42>=$10.00")
-const BENIGN_PREFIX = ['automation_halted:', 'lifetime_inject_exhausted:', 'daily_cost_cap', 'over_daily_cost_cap']
+const BENIGN_PREFIX = ['automation_halted:', 'lifetime_inject_exhausted:', 'daily_cost_cap', 'over_daily_cost_cap', 'over_account_token_cap:']
 
 export function isBenignSkipReason(reason: string | null | undefined): boolean {
   if (reason == null) return false

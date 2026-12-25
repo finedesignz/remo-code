@@ -137,6 +137,12 @@ export async function fire(taskId: string): Promise<void> {
       log.warn('scheduler.dispatcher.once_not_claimed_halted', { task_id: taskId, scope: preHalt.scope })
       return
     }
+    // Same for the account's own daily cap: unclaimed, the task runs once the day rolls over.
+    const preCap = await accountTokenCapCheck(task.user_id)
+    if (!preCap.ok) {
+      log.warn('scheduler.dispatcher.once_not_claimed_capped', { task_id: taskId, reason: preCap.reason })
+      return
+    }
     let claimed = false
     try { claimed = await claimOnceTask(taskId) } catch (err: any) {
       log.error('scheduler.dispatcher.once_claim_failed', { task_id: taskId, error: err?.message })

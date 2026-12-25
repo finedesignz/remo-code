@@ -580,7 +580,8 @@ async function pageLifetime(
       level: 'blocking',
       detail:
         `Automation counter ${args.counterKey} ${what}. ` +
-        `Raise ${LIFETIME_CAP_ENV} (hub env) or reset it with POST /api/automation/lifetime/reset ` +
+        `${cap < lifetimeInjectCap() ? 'Raise or clear your own cap in Settings > Usage' : `Raise ${LIFETIME_CAP_ENV} (hub env)`} ` +
+        `or reset it with POST /api/automation/lifetime/reset ` +
         `{"counter_key":"${args.counterKey}"}.`,
       channels: ['telegram', 'inapp', 'email', 'push'],
     })

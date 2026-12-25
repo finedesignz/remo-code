@@ -5,7 +5,8 @@ import { capError, parseCap } from '../src/components/AccountCapsCard'
 test('parseCap', () => {
   expect(parseCap('  ')).toBeNull()
   expect(parseCap('500000')).toBe(500000)
-  for (const bad of ['0', '-1', '1.5', 'abc']) expect(parseCap(bad)).toBeUndefined()
+  for (const bad of ['0', '-1', '1.5', 'abc', '5M', '500k', '1e6', '3000000e', '-']) expect(parseCap(bad)).toBeUndefined()
+  expect(parseCap('5,000,000')).toBe(5_000_000)
 })
 
 test('above the hub limit says the most allowed', () => {

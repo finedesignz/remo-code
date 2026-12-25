@@ -855,3 +855,6 @@ The token cap is read by `killSwitchCheck` (on every machine dispatch list and n
 scheduler pre-gate. It never stops a running session or turn, and it does not stop a session from being started;
 the turn sent to it is what gets refused. A read error refuses (`account_cap_error`). Code:
 `hub/src/dispatch/account-caps.ts`.
+
+Raising or removing a cap needs a sign-in from the last 15 minutes; setting or lowering one does not. The chat API
+(`chat:session` keys) and `POST /api/sessions/heal` check the cap too, and the chat API also honours the stop switch.

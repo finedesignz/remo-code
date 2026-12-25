@@ -53,6 +53,29 @@ maybeDescribe('account caps e2e', () => {
     expect((await counter(args.counterKey)).ok).toBe(true)
   })
 
+  test('raising or removing a cap counts as widening; setting or lowering one does not', async () => {
+    const { widensCaps } = await import('../../src/api/automation.ts')
+    const asks = (body: unknown) => widensCaps({ req: { json: async () => body }, get: () => h.userId })
+    await put({ daily_tokens: null, lifetime_injects: null })
+    expect(await asks({ daily_tokens: 500, lifetime_injects: 5 })).toBe(false)
+    await put({ daily_tokens: 500, lifetime_injects: 5 })
+    expect(await asks({ daily_tokens: 400, lifetime_injects: 5 })).toBe(false)
+    expect(await asks({ daily_tokens: 501, lifetime_injects: 5 })).toBe(true)
+    expect(await asks({ daily_tokens: 500, lifetime_injects: null })).toBe(true)
+    await put({ daily_tokens: null, lifetime_injects: null })
+  })
+
+  test('a stored cap never beats a hub limit lowered later', async () => {
+    await put({ daily_tokens: null, lifetime_injects: 50 })
+    process.env.REMO_AUTOMATION_LIFETIME_INJECT_CAP = '2'
+    try {
+      expect(await controls.effectiveLifetimeCap(h.userId)).toBe(2)
+    } finally {
+      delete process.env.REMO_AUTOMATION_LIFETIME_INJECT_CAP
+      await put({ daily_tokens: null, lifetime_injects: null })
+    }
+  })
+
   test('a cap can never be above the hub limit', async () => {
     expect((await put({ daily_tokens: 999_000_000_000, lifetime_injects: null })).body.error).toBe('above_hub_cap')
     expect((await put({ daily_tokens: null, lifetime_injects: 1_000_000 })).body.error).toBe('above_hub_cap')

@@ -10,6 +10,7 @@
  * is automation (`external-chat`, server-inferred): daily cost + token caps, and a
  * pty-interactive session is refused (never driven by an automation actor).
  */
+import { automationKillSwitchGate } from '../dispatch/automation-controls.ts'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { config } from '../config.ts'
@@ -42,7 +43,9 @@ const SendBody = z.object({
 const PermissionBody = z.object({ request_id: z.string().min(1).max(256), approved: z.boolean() })
 const QuestionBody = z.object({ request_id: z.string().min(1).max(256), answer: z.string().max(100_000) })
 
-const SPEND_GATES: DispatchGate[] = [thresholdGate, dailyCostCapGate, dailyTokenCapGate]
+// A chat key is a server driving a session, so the stop switch and the account's cap apply (first, as on every
+// machine list).
+const SPEND_GATES: DispatchGate[] = [automationKillSwitchGate, thresholdGate, dailyCostCapGate, dailyTokenCapGate]
 
 /** Case-insensitive, separator- and trailing-slash-insensitive path key. */
 export function normalizeProjectDir(p: string): string {
