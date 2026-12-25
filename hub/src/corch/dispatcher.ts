@@ -221,7 +221,7 @@ export function refusalSchedule(reason: string): { endReason: string; waitReason
   let notBefore: NotBeforeKind = null
   if (MIDNIGHT_PREFIXES.some((p) => reason === p || reason.startsWith(p))) notBefore = 'midnight'
   else if (reason.startsWith(INJECT_RATE_PREFIX)) notBefore = 'plus_60m'
-  else if (reason.startsWith('autospawn_launch_') || reason.startsWith('memlog_') || reason.startsWith('shared_tree')) notBefore = 'plus_lease' // memlog_conflict / memlog_unavailable: re-evaluate after one lease (event-less wait, bounded timer)
+  else if (reason.startsWith('autospawn_launch_') || reason.startsWith('memlog_') || reason.startsWith('shared_tree')) notBefore = 'plus_lease' // memlog_conflict / memlog_unavailable / shared_tree / shared_tree_check_failed: re-evaluate after one lease (event-less wait, bounded timer)
   else if (reason.startsWith('quota:')) notBefore = 'quota' // resolved in refuseRun via deps.quota.earliestEligibleAt (CORCH-02)
   return { endReason, waitReason: reason, notBefore }
 }

@@ -84,13 +84,13 @@ describe('GET /api/corch/queue (R6.1)', () => {
   test('returns the snapshot, flag OFF too', async () => {
     const r = await (await app()).request('/api/corch/queue')
     expect(r.status).toBe(200)
-    expect(Object.keys(await r.json()).sort()).toEqual(Object.keys(SNAP).sort())
+    expect(Object.keys((await r.json()) as object).sort()).toEqual(Object.keys(SNAP).sort())
   })
   test('a failing read model is a 500 queue_unavailable', async () => {
     const a = await app({ queue: async () => { throw new Error('boom') } })
     const r = await a.request('/api/corch/queue')
     expect(r.status).toBe(500)
-    expect((await r.json()).error).toBe('queue_unavailable')
+    expect(((await r.json()) as any).error).toBe('queue_unavailable')
   })
 })
 
@@ -99,7 +99,7 @@ describe('pause / resume (R6.2)', () => {
     process.env.REMO_CORCH_ENABLED = '1'
     const r = await (await app()).request('/api/corch/settings', send('PATCH', { paused: true }))
     expect(r.status).toBe(200)
-    expect((await r.json()).settings.corch_paused).toBe(true)
+    expect(((await r.json()) as any).settings.corch_paused).toBe(true)
     await tick()
     expect(published).toEqual(['u1'])
     expect(triggers).toEqual([])
@@ -158,7 +158,7 @@ describe('priority + cancel (R6.3)', () => {
       published = []
       const r = await a.request(`/api/corch/work-items/${ITEM}/cancel`, send('POST'))
       expect(r.status).toBe(409)
-      expect((await r.json()).status).toBe(st)
+      expect(((await r.json()) as any).status).toBe(st)
       expect(published).toEqual([])
     }
     expect(released).toEqual([ITEM]) // only the one successful cancel released anything

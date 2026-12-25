@@ -31,6 +31,7 @@
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test'
 import postgres from 'postgres'
 import { randomUUID } from 'crypto'
+import type { InjectDeps } from '../../src/orchestrator/inject.ts'
 
 const HAS_TEST_DB = !!process.env.REMO_E2E_DB_URL
 const maybe = HAS_TEST_DB ? describe : describe.skip
@@ -88,7 +89,7 @@ maybe('OEE-06 e2e — daily cost cap holds on the real orchestrator inject path'
     return { channel, sent }
   }
 
-  function injectDeps(channel: unknown): import('../../src/orchestrator/inject.ts').InjectDeps {
+  function injectDeps(channel: unknown): InjectDeps {
     return {
       // REAL dispatch → REAL gate list (threshold → dailyCostCapGate).
       dispatch: pipelineMod.dispatch,
@@ -96,7 +97,7 @@ maybe('OEE-06 e2e — daily cost cap holds on the real orchestrator inject path'
       getChannel: ((sid: string) => (sid === h.sessionId ? channel : undefined)) as any,
       // Session is genuinely live (online, real hostname) — never a ghost here.
       isSessionLive: (async (sid: string) => sid === h.sessionId) as any,
-    }
+    } as Partial<InjectDeps> as InjectDeps
   }
 
   // Count messages rows for this session (the prompt persists ONLY on a real send).

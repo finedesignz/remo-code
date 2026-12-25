@@ -1009,10 +1009,6 @@ ALTER TABLE sessions ADD COLUMN IF NOT EXISTS github_repo TEXT;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS superseded_by TEXT
   REFERENCES sessions(id) ON DELETE SET NULL;
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_user_repo_key
-  ON sessions(user_id, repo_key)
-  WHERE repo_key IS NOT NULL AND is_rootless = false AND deleted_at IS NULL;
-
 -- MSESS-01: a session's identity is its handle, not its directory. NULL = the
 -- PRIMARY session of a directory/repo (what a client that sends no handle binds
 -- to; still at most one per directory and per repo). Non-NULL = an additional
@@ -1034,14 +1030,17 @@ DO $$ BEGIN
     CHECK (session_handle IS NULL OR concurrent_writes_acknowledged IS NOT NULL) NOT VALID;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
--- Expand step: the primary-only twin of idx_sessions_user_repo_key. The older,
--- stricter index stays until every running hub uses the session_handle predicate
--- in its ON CONFLICT; dropping it sooner would break upserts in an older hub
--- during a rolling deploy or a rollback.
+-- One PRIMARY session per repo. Backs the ON CONFLICT in findOrCreateAgentSessionV2.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_user_repo_key_primary
   ON sessions(user_id, repo_key)
   WHERE repo_key IS NOT NULL AND is_rootless = false AND deleted_at IS NULL
     AND session_handle IS NULL;
+
+-- Its predecessor also covered additional sessions, so it allowed one row per repo.
+-- A hub older than b63f3f87 (#582) needs it back before a rollback:
+-- docs/github-session-keying.md "Index rollout".
+-- schema-lint: allow idempotent DDL — IF EXISTS drop of a superseded index; no-op on every boot after the first
+DROP INDEX IF EXISTS idx_sessions_user_repo_key;
 
 CREATE INDEX IF NOT EXISTS idx_sessions_superseded
   ON sessions(superseded_by) WHERE superseded_by IS NOT NULL;
@@ -1399,19 +1398,17 @@ CREATE INDEX IF NOT EXISTS idx_auth_handoff_tokens_user
 -- Restored per REVIEW.md BL-04 + BL-05 (Wave 5 over-reverted these alongside
 -- the orchestrator removal — they are unrelated to the orchestrator).
 --
--- Partial unique index on (user_id, project_dir) for non-rootless, live rows.
+-- Partial unique index on (user_id, project_dir) for non-rootless, live PRIMARY rows.
 -- Backs the atomic ON CONFLICT in findOrCreateAgentSession (dal.ts) so two
 -- concurrent agent reconnects for the same project_dir converge on ONE row
 -- instead of racing into a duplicate.
-CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_user_project_unique
-  ON sessions(user_id, project_dir)
-  WHERE deleted_at IS NULL AND is_rootless = false;
-
--- MSESS-01 expand step: primary-only twin of the index above (same rationale as
--- idx_sessions_user_repo_key_primary).
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_user_project_primary
   ON sessions(user_id, project_dir)
   WHERE deleted_at IS NULL AND is_rootless = false AND session_handle IS NULL;
+
+-- Same rollback note as idx_sessions_user_repo_key above.
+-- schema-lint: allow idempotent DDL — IF EXISTS drop of a superseded index; no-op on every boot after the first
+DROP INDEX IF EXISTS idx_sessions_user_project_unique;
 
 -- Monotonic per-row sequence to disambiguate same-millisecond inserts in
 -- ORDER BY created_at queries. Nullable + DEFAULT nextval via BIGSERIAL so

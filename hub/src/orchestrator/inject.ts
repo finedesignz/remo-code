@@ -134,7 +134,7 @@ export interface InjectDeps {
 /** Is at least one supervisor that could host this user's sessions online? */
 async function defaultSupervisorOnlineForUser(userId: string): Promise<boolean> {
   try {
-    const sups = (await listSupervisorsForUser(userId)) as Array<{ id: string }>
+    const sups = (await listSupervisorsForUser(userId)) as unknown as Array<{ id: string }>
     return sups.some((s) => isSupervisorOnline(s.id))
   } catch {
     return false

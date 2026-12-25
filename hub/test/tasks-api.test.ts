@@ -50,7 +50,7 @@ describe('GET /api/tasks/upcoming', () => {
   test('happy path returns { tasks }', async () => {
     const res = await app.request('/api/tasks/upcoming')
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(Array.isArray(body.tasks)).toBe(true)
     expect(body.tasks[0].id).toBe('t1')
   })
@@ -72,7 +72,7 @@ describe('GET /api/tasks/activity', () => {
   test('no params → 200', async () => {
     const res = await app.request('/api/tasks/activity')
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(Array.isArray(body.runs)).toBe(true)
     // next_cursor is the last-row started_at (present in stub).
     expect(typeof body.next_cursor).toBe('string')
@@ -99,7 +99,7 @@ describe('GET /api/tasks/schedule', () => {
   test('default group_by=repo', async () => {
     const res = await app.request('/api/tasks/schedule')
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = (await res.json()) as any
     expect(body.group_by).toBe('repo')
     expect(Array.isArray(body.groups)).toBe(true)
   })

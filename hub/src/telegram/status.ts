@@ -20,7 +20,7 @@ const SUPERVISOR_STALE_MS = 60 * 1000
 
 async function safeSay(chatId: number | bigint | string, text: string): Promise<void> {
   try {
-    await sendMessage(chatId, text)
+    await sendMessage(typeof chatId === 'bigint' ? String(chatId) : chatId, text)
   } catch (err: any) {
     console.warn('[telegram-status] sendMessage failed:', err?.status ?? '?', err?.message)
   }
@@ -91,7 +91,7 @@ export async function runStatus(opts: StatusOpts): Promise<{ outcome: StatusOutc
     }
 
     // Supervisor liveness
-    const sups = (await listSupervisorsForUser(user.id)) as Array<{
+    const sups = (await listSupervisorsForUser(user.id)) as unknown as Array<{
       id: string
       hostname: string
       last_seen_at: string | Date

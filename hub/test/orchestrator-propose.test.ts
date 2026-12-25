@@ -57,7 +57,7 @@ mock.module('../src/scheduler/post-run/telegram.ts', () => ({
 }))
 
 // Import AFTER the mocks so propose.ts binds the fakes. Cache-bust the import.
-const mod = await import('../src/orchestrator/propose.ts?p28')
+const mod = (await import('../src/orchestrator/propose.ts?p28' as string)) as typeof import('../src/orchestrator/propose.ts')
 const { proposeToChat, notifyChatSurface, composeProposalMessage } = mod
 const { PROPOSE_COMMANDS } = await import('../src/orchestrator/waves.ts')
 
@@ -165,7 +165,7 @@ describe('tiered-autonomy boundary', () => {
   test('flag-OFF dormancy: STUB_SEAMS.proposeToChat sends nothing', async () => {
     const prev = process.env.REMO_ORCHESTRATOR_ENABLED
     delete process.env.REMO_ORCHESTRATOR_ENABLED
-    const { STUB_SEAMS } = await import('../src/orchestrator/wave-runner.ts?p28stub')
+    const { STUB_SEAMS } = (await import('../src/orchestrator/wave-runner.ts?p28stub' as string)) as typeof import('../src/orchestrator/wave-runner.ts')
     await STUB_SEAMS.proposeToChat(unit('ship'), ctx)
     expect(emailCalls.length).toBe(0)
     expect(telegramCalls.length).toBe(0)
