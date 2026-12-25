@@ -1,8 +1,8 @@
 /** MSESS-07 (WT-01, WT-04): session.worktree_ensure / worktree_remove against real temp git repos. */
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { nativeSupervisorCommands } from '../src/commands/index'
 import {
   __setSessionWorktreeRootsForTest, runSessionWorktreeEnsure, runSessionWorktreeRemove,
@@ -147,6 +147,25 @@ describe('session.worktree_remove', () => {
     mkdirSync(join(wt.path, 'node_modules'))
     writeFileSync(join(wt.path, 'node_modules', 'dep.js'), 'x')
     expect(await remove(wt.path)).toMatchObject({ removed: true })
+  })
+
+  test('an ignored file is kept however its folder or name looks like build output', async () => {
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), '*.env\n*.local\ncoverage\n')
+    for (const [branch, file] of [['c1', 'out/prod.env'], ['c2', 'src/build/signing.local'], ['c3', 'coverage']]) {
+      const wt = await ensure(repo, branch!)
+      mkdirSync(dirname(join(wt.path, file!)), { recursive: true })
+      writeFileSync(join(wt.path, file!), 'x')
+      expect(await remove(wt.path)).toEqual({ error: 'worktree_dirty' })
+    }
+  })
+
+  test('a failed add leaves a worktree the user moved away still working', async () => {
+    const wt = await ensure(repo, 'moved')
+    // On another branch by now, so the hub's branch is free to ask for again.
+    sh(wt.path, 'checkout', '-b', 'kept')
+    renameSync(wt.path, join(root, 'elsewhere'))
+    expect((await ensure(repo, 'moved')).error).toBe('git_worktree_add_failed')
+    expect(sh(repo, 'worktree', 'list')).toContain('app-moved')
   })
 
   test('a failing post-checkout hook leaves no folder behind, so a retry can work', async () => {

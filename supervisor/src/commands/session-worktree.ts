@@ -172,8 +172,9 @@ async function ensure(args: string[]): Promise<CommandResult> {
   }
   if (!(await git(cwd, ['worktree', 'add', ...add], GIT_TREE_TIMEOUT_MS)).ok) {
     // A failing post-checkout hook leaves the new folder behind, which would block every retry. It did not exist
-    // before this call, so removing it discards nothing of the user's. A no-op when git made nothing.
-    await git(cwd, ['worktree', 'remove', '--force', path], GIT_TREE_TIMEOUT_MS)
+    // before this call, so removing it discards nothing of the user's. A path git already had registered (a folder
+    // the user moved away) is left alone: removing that would break the moved folder.
+    if (!existing) await git(cwd, ['worktree', 'remove', '--force', path], GIT_TREE_TIMEOUT_MS)
     return fail('git_worktree_add_failed')
   }
   const marker = await markerPath(path)
@@ -207,12 +208,14 @@ async function remove(args: string[]): Promise<CommandResult> {
   if (!target || !marker || !existsSync(marker)) return fail('not_a_session_worktree')
 
   if (!force) {
-    const status = await git(path, [...SHOW_UNTRACKED, 'status', '--porcelain', '--ignored=traditional', '-z'])
+    const status = await git(path, [...SHOW_UNTRACKED, 'status', '--porcelain', '--ignored=matching', '-z'])
     if (!status.ok) return fail('git_status_failed')
     // Ignored files (.env, uploads) are deleted with the worktree too, so they count as unsaved work.
     const unsaved = status.out.split('\0').filter(Boolean).filter((entry) => {
       if (!entry.startsWith('!! ')) return true
-      return !DISPOSABLE.has(entry.slice(3).replace(/\/+$/, '').split('/').pop()!)
+      // Only a folder that is itself ignored (it ends in '/') is exempt: `matching` lists ignored files one by one,
+      // and a file that merely happens to be named `out` is not build output.
+      return !(entry.endsWith('/') && DISPOSABLE.has(entry.slice(3, -1).split('/').pop()!))
     })
     if (unsaved.length > 0) return fail('worktree_dirty')
     // Git refuses to remove these without --force, which would also drop commits made inside a submodule.
