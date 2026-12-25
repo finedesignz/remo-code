@@ -85,7 +85,7 @@ Everything above describes the **primary** session of a repo or directory: the r
 A row with a non-NULL `session_handle` (a hub-minted UUID) is an **additional** session on the same repo or directory. It is addressed only by its handle.
 
 - `session.start` carries `session_handle`; the bridge echoes it in its `/ws/agent` auth frame and in its `session_inventory` entry. A supervisor that understands this lists `session_handle` in the `capabilities` of `supervisor.hello`.
-- `launchSessionForUser` (Telegram, `/api/ext/sessions/:id/launch`, scheduler, heal) and `ensureSessionOnline` send the target's handle. On a supervisor without that capability they refuse (`session_handle_unsupported` / no target), because it would start the directory's primary instead. `POST /api/sessions/:id/launch` does not send the handle yet; whatever phase adds the web entry point must.
+- `launchSessionForUser` (Telegram, `/api/ext/sessions/:id/launch`, scheduler, heal) and `ensureSessionOnline` send the target's handle. On a supervisor without that capability they refuse (`session_handle_unsupported` / no target), because it would start the directory's primary instead. `POST /api/sessions/:id/launch` (the web Start buttons) goes through `launchSessionForUser` as a human call when the row has a handle, so it sends the handle and refuses the same way; a primary keeps its own launch path. A caller's `local_path` on an additional session must be that session's own directory.
 - `hub/src/db/session-handle-dal.ts::bindAgentSessionByHandle` binds the socket to that exact row. It never creates a row and never falls back to the primary. Refusals are final and close with 4002: `unknown_session_handle` (also another user's handle), `session_disconnected`, `session_handle_dir_mismatch`.
 - Lookups by directory or repo (`findSessionByProjectDir`, `listSessionIdsForRepoKey`, `findAskSession`, task QC's rebind candidates) return the primary only, so automation never lands in an additional session.
 - Disconnecting an additional session does not trigger the 30 second reconnect refusal for the directory's primary.
@@ -119,6 +119,15 @@ Two primary rows that spell one directory differently predate handles and are no
 - **Removal.** `sessions.hub_worktree_branch` marks a session whose directory the hub made. `DELETE /api/sessions/:id` leaves the worktree on disk and returns it as `hub_worktree: { path, branch }`, and the client offers `POST /api/sessions/:id/worktree/remove`. That refuses while the CLI is still exiting (`session_still_running`, retry after a few seconds) or another session uses the directory (`worktree_in_use`), and refuses uncommitted changes (`worktree_dirty`) and commits no branch holds (`worktree_unreferenced_commits`) unless `force` is true. The branch is always kept.
 - **Never the user's own directory.** The supervisor writes a marker into the worktree's git admin directory when it creates one and removes only directories that have it, whatever the hub asks. A kept worktree is reused when a new session asks for the same branch.
 - **Release.** Needs a supervisor release that carries `session.worktree_ensure` and `session.worktree_remove`. An older one gets `supervisor_update_required`.
+
+**Names.** `PATCH /api/sessions/:id/name` `{ name }` renames any of the caller's sessions (1 to 100 characters, whitespace collapsed) and sets `sessions.name_is_custom`. The flag exists because `name` was already filled in automatically: a primary shows its `owner/repo` until someone renames it, and its chosen name after that. An additional session always shows its own `name`. Whoever creates additional sessions supplies the default (`<repo> #2`, `<repo> #3`), which the web sorts by number.
+
+**In the web app** (`web/src/lib/session-list.ts`):
+
+- `collapseWorktrees` never hides a row with a handle; the duplicate-`repo_key` collapse applies to primaries only.
+- `nestByRepo` puts a repo's sessions under one sidebar heading once it has two or more. A repo with one session keeps its plain row. Cloud sessions are not nested.
+- `sessionTitle` is the label for places that show one session; `siblingLabel` is the shorter one under a repo heading.
+- `repoRowSessions` lists a repo's sessions under its row on the Connections page, for that machine only. The row's own Start and Disconnect stay with the primary; each additional session has its own.
 
 **Index rollout.** Uniqueness covers primaries only: `idx_sessions_user_project_primary` and `idx_sessions_user_repo_key_primary`. The stricter indexes they replaced (`idx_sessions_user_project_unique`, `idx_sessions_user_repo_key`) allowed one session per directory and repo, additional ones included, and are dropped at boot. A hub older than #582 (`b63f3f87`) cannot upsert sessions without them, so rolling back past #582 means recreating both first. That only works while no live additional session shares a directory or repo with another live session; disconnect those first.
 
@@ -172,7 +181,7 @@ Canonical cwd selection (see ARCHITECTURE §15): when multiple local checkouts o
 
 ## Phase 08.6 — one row per repo + worktree picker
 
-`GET /api/sessions` enriches each row with a `local_paths: Array<{ local_path, branch, is_worktree, canonical }>` field, sourced from the per-user inventory cache. The web Sidebar collapses any duplicate `repo_key` rows (defensive — DB dedupe via the partial unique index on `(user_id, repo_key)` is the primary mechanism) and the `LaunchButton` shows a `<select>` next to the button when `local_paths.length > 1` so the user picks a worktree/branch before launching. The selected path is sent as `local_path` in the `POST /api/sessions/:id/launch` body and validated against the inventory cache server-side (no arbitrary cwd injection).
+`GET /api/sessions` enriches each row with a `local_paths: Array<{ local_path, branch, is_worktree, canonical }>` field, sourced from the per-user inventory cache. The web Sidebar collapses any duplicate `repo_key` rows of primary sessions (defensive — DB dedupe via the partial unique index on `(user_id, repo_key)` is the primary mechanism) and the `LaunchButton` shows a `<select>` next to the button when `local_paths.length > 1` so the user picks a worktree/branch before launching. The selected path is sent as `local_path` in the `POST /api/sessions/:id/launch` body and validated against the inventory cache server-side (no arbitrary cwd injection).
 
 To populate `branch`, `supervisor/src/git-introspect.ts` now runs `git symbolic-ref --short HEAD` per scanned repo (null on detached HEAD). The wire field is optional/back-compat — pre-0.5 supervisors that don't ship branch info still work; the picker simply omits the branch suffix.
 
@@ -292,6 +301,17 @@ curl -X POST https://app.remo-code.com/api/sessions/sess_abc/launch \
 #         "suggested_clone_dir": "C:/Users/me/GitHub/widget" }
 ```
 
+### `PATCH /api/sessions/:id/name`
+
+```bash
+curl -X PATCH https://app.remo-code.com/api/sessions/sess_abc/name \
+  -H "Content-Type: application/json" --cookie "$COOKIE" \
+  -d '{"name":"Release branch"}'
+# 200 → { "id": "sess_abc", "name": "Release branch" }
+# 400 → { "error": "invalid_input" }
+# 404 → { "error": "not_found" }
+```
+
 ### `POST /api/sessions/:id/clone-here`
 
 ```bash
@@ -323,6 +343,7 @@ curl -X POST https://app.remo-code.com/api/sessions/sess_abc/create-github-repo 
 
 - Unit: `hub/test/session-keying.test.ts` (parsing + key building).
 - DAL e2e: `hub/test/session-keying-dal.test.ts` — concurrent worktrees, legacy upgrade, sibling supersede, no-git fallback (gated on `REMO_E2E_DB_URL`).
+- Names and additional-session launch: `hub/test/msess-session-naming.test.ts` (gated on `REMO_E2E_DB_URL`); web nesting and rename: `web/test/session-list.test.ts`, `web/test/session-naming.test.tsx`.
 - REST: `hub/test/sessions-launch.test.ts`, `hub/test/sessions-pending.test.ts`.
 - Headline e2e: `hub/test/phase-08.e2e.test.ts` — two supervisor connections from different worktrees of the same repo converge on one session row (gated on `REMO_E2E_DB_URL`).
 - Triage / classifier-adjacent: `hub/test/triage-schema.test.ts`, `hub/test/coolify-webhook-triage-e2e.test.ts` (Phase 06; unrelated but exercises the same DAL).

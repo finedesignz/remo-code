@@ -16,8 +16,10 @@
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import type { CodeSession } from '../hooks/useSessions'
-import { githubOwnerRepo } from '../hooks/useSessions'
-import { sessionLabel, shortId } from './SessionDropdown'
+import { sessionTitle } from '../lib/session-list'
+import { shortId } from './SessionDropdown'
+import { RenameButton } from './RenameButton'
+import { SessionNameInput } from './SessionNameInput'
 import { SessionActionButton } from './SessionActionButton'
 import { Toggle } from './ui/Toggle'
 
@@ -30,6 +32,7 @@ interface Props {
   globalNudgeDefault?: boolean
   onSetAutoNudge?: (id: string, value: boolean | null) => Promise<{ ok: boolean; error?: string }>
   onSetSkipPermissions?: (id: string, enabled: boolean) => Promise<{ ok: boolean; error?: string }>
+  onRenameSession?: (id: string, name: string) => Promise<{ ok: boolean; error?: string }>
 }
 
 export function MobileSessionControls({
@@ -40,13 +43,16 @@ export function MobileSessionControls({
   globalNudgeDefault = true,
   onSetAutoNudge,
   onSetSkipPermissions,
+  onRenameSession,
 }: Props) {
   const [open, setOpen] = useState(false)
   const [anchor, setAnchor] = useState<{ top: number; right: number } | null>(null)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [renaming, setRenaming] = useState(false)
+  const [renameFailed, setRenameFailed] = useState(false)
   const btnRef = useRef<HTMLButtonElement>(null)
 
-  const label = githubOwnerRepo(s) ?? sessionLabel(s)
+  const label = sessionTitle(s)
   const busy = s.status === 'thinking'
 
   const openMenu = () => {
@@ -55,6 +61,8 @@ export function MobileSessionControls({
     const rect = el.getBoundingClientRect()
     setAnchor({ top: rect.bottom + 4, right: window.innerWidth - rect.right })
     setConfirmingDelete(false)
+    setRenaming(false)
+    setRenameFailed(false)
     setOpen(true)
   }
 
@@ -64,6 +72,8 @@ export function MobileSessionControls({
     const onDown = (e: Event) => {
       const t = e.target as HTMLElement | null
       if (t && t.closest('[data-mobile-session-menu]')) return
+      // Unmounting a focused field fires no blur, and blur is what saves a rename.
+      ;(document.activeElement as HTMLElement | null)?.blur()
       setOpen(false)
     }
     window.addEventListener('keydown', onKey)
@@ -111,7 +121,23 @@ export function MobileSessionControls({
           className="bg-[var(--bg-secondary)] ring-1 ring-[var(--border-color)] rounded-xl shadow-xl p-3 space-y-2.5"
         >
           <div className="text-[11px] text-[var(--text-muted)]">
-            <div className="font-medium text-[var(--text-secondary)] truncate" title={label}>{label}</div>
+            {renaming && onRenameSession ? (
+              <SessionNameInput
+                name={label}
+                className="w-full"
+                onDone={() => setRenaming(false)}
+                onSave={(name) => {
+                  setRenameFailed(false)
+                  void onRenameSession(s.id, name).then((r) => setRenameFailed(!r.ok))
+                }}
+              />
+            ) : (
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-medium text-[var(--text-secondary)] truncate" title={label}>{label}</span>
+                {onRenameSession && <RenameButton label={label} onClick={() => setRenaming(true)} />}
+              </div>
+            )}
+            {renameFailed && <div role="alert" className="text-red-400">Rename failed. Try again.</div>}
             <div className="mt-0.5 flex items-center gap-1.5">
               <span>Session</span>
               <span className="font-mono text-[var(--text-primary)]">{shortId(s)}</span>

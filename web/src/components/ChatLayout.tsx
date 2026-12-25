@@ -256,6 +256,7 @@ export function ChatLayout({ token, user, signOut, onNavigate }: Props) {
           globalNudgeDefault={globalNudgeDefault}
           onSetAutoNudge={sessionsHook.setSessionAutoNudge}
           onSetSkipPermissions={sessionsHook.setSessionSkipPermissions}
+          onRenameSession={sessionsHook.renameSession}
         />
       </div>
 
@@ -288,6 +289,7 @@ export function ChatLayout({ token, user, signOut, onNavigate }: Props) {
               globalNudgeDefault={globalNudgeDefault}
               onSetAutoNudge={sessionsHook.setSessionAutoNudge}
               onSetSkipPermissions={sessionsHook.setSessionSkipPermissions}
+              onRenameSession={sessionsHook.renameSession}
             />
           )}
           {/* Desktop (md+): static current-session title — switching happens in
