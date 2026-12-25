@@ -618,6 +618,13 @@ export async function handleClientMessage(ws: ServerWebSocket<ClientWsData>, raw
   if (msg.type === 'send_message') {
     console.log(`[client] send_message session=${msg.session_id} user=${data.userId}`)
 
+    // Verify ownership
+    const session = await getSession(msg.session_id, data.userId!)
+    if (!session) {
+      console.log(`[client] session not found or not owned: ${msg.session_id}`)
+      return
+    }
+
     // Dedupe retries on (session_id, client_msg_id). A duplicate within the
     // 5-min TTL replays the original ack and SKIPS the supervisor forward so
     // the runner doesn't see the same prompt twice.
@@ -625,13 +632,6 @@ export async function handleClientMessage(ws: ServerWebSocket<ClientWsData>, raw
     if (replayed) {
       console.log(`[client] duplicate send_message client_id=${msg.id} — replaying ack`)
       try { ws.send(JSON.stringify(replayed)) } catch {}
-      return
-    }
-
-    // Verify ownership
-    const session = await getSession(msg.session_id, data.userId!)
-    if (!session) {
-      console.log(`[client] session not found or not owned: ${msg.session_id}`)
       return
     }
 

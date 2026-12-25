@@ -7,6 +7,7 @@ import {
   saveGitHubInstallation, listInstallations, getInstallation,
 } from '../db/supervisor-dal'
 import { signJwt, verifyJwt } from '../auth/jwt'
+import { isHubOperator } from '../auth/ownership'
 
 export const github = new Hono()
 
@@ -63,7 +64,9 @@ github.get('/callback', async (c) => {
   } catch (err: any) {
     console.error('[github callback] account lookup failed', err.message)
   }
-  await saveGitHubInstallation({ installationId, userId, accountLogin, accountType })
+  if (!(await saveGitHubInstallation({ installationId, userId, accountLogin, accountType }))) {
+    return c.redirect('/#/supervisor?github=error&msg=installation_in_use')
+  }
   return c.redirect('/#/supervisor?github=connected')
 })
 
@@ -72,17 +75,19 @@ github.get('/callback', async (c) => {
 github.get('/sync', async (c) => {
   if (!isGitHubAppConfigured()) return c.json({ error: 'github app not configured' }, 503)
   const userId = c.get('userId') as string
+  // The App's installation list is hub-wide, so only the operator may adopt from it.
+  if (!(await isHubOperator(userId))) return c.json({ error: 'forbidden', reason: 'operator_only' }, 403)
   try {
     const installs: any[] = await githubAppApiGet('/app/installations')
     let saved = 0
     for (const inst of installs) {
-      await saveGitHubInstallation({
+      const linked = await saveGitHubInstallation({
         installationId: inst.id,
         userId,
         accountLogin: inst.account?.login ?? 'unknown',
         accountType: inst.account?.type ?? 'User',
       })
-      saved++
+      if (linked) saved++
     }
     return c.json({ ok: true, saved })
   } catch (err: any) {
@@ -95,7 +100,7 @@ github.get('/installations', async (c) => {
   let rows = await listInstallations(userId)
   // If we have none but the App is configured, auto-sync from GitHub.
   // Handles the case where the user installed directly via github.com without going through /install_url.
-  if (rows.length === 0 && isGitHubAppConfigured()) {
+  if (rows.length === 0 && isGitHubAppConfigured() && (await isHubOperator(userId))) {
     try {
       const installs: any[] = await githubAppApiGet('/app/installations')
       for (const inst of installs) {

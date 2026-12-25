@@ -246,14 +246,22 @@ export async function endRun(
   runId: string,
   exitCode: number | null,
   exitReason: string,
-  opts: { releaseSlot?: boolean } = {},
+  opts: { releaseSlot?: boolean; supervisorId?: string } = {},
 ) {
-  const rows = await sql<{ supervisor_id: string }[]>`
-    UPDATE session_runs
-    SET ended_at = now(), exit_code = ${exitCode}, exit_reason = ${exitReason}
-    WHERE id = ${runId}
-    RETURNING supervisor_id
-  `
+  // With `supervisorId`, only a run that supervisor holds is closed.
+  const rows = opts.supervisorId
+    ? await sql<{ supervisor_id: string }[]>`
+        UPDATE session_runs
+        SET ended_at = now(), exit_code = ${exitCode}, exit_reason = ${exitReason}
+        WHERE id = ${runId} AND supervisor_id = ${opts.supervisorId}
+        RETURNING supervisor_id
+      `
+    : await sql<{ supervisor_id: string }[]>`
+        UPDATE session_runs
+        SET ended_at = now(), exit_code = ${exitCode}, exit_reason = ${exitReason}
+        WHERE id = ${runId}
+        RETURNING supervisor_id
+      `
   // A run the HUB closes (dispatch_failed, spawn_on_error_timeout) must also
   // free the supervisor slot it was holding — same guarded release the
   // reconcilers use, so a newer run that already took the slot is untouched.
@@ -480,13 +488,17 @@ export async function listRunsForSupervisor(supervisorId: string, userId: string
 
 // ── GitHub installations ──────────────────────────────────────────────────────
 
+/**
+ * Link an installation to an account. A live link held by ANOTHER account is never
+ * moved (returns false); a revoked one may be linked again.
+ */
 export async function saveGitHubInstallation(args: {
   installationId: number
   userId: string
   accountLogin: string
   accountType: string
-}) {
-  await sql`
+}): Promise<boolean> {
+  const rows = await sql`
     INSERT INTO github_installations (id, user_id, account_login, account_type)
     VALUES (${args.installationId}, ${args.userId}, ${args.accountLogin}, ${args.accountType})
     ON CONFLICT (id) DO UPDATE SET
@@ -494,7 +506,11 @@ export async function saveGitHubInstallation(args: {
       account_login = EXCLUDED.account_login,
       account_type = EXCLUDED.account_type,
       revoked_at = NULL
+    WHERE github_installations.user_id = EXCLUDED.user_id
+       OR github_installations.revoked_at IS NOT NULL
+    RETURNING id
   `
+  return rows.length > 0
 }
 
 export async function listInstallations(userId: string) {

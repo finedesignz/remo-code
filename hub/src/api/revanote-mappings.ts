@@ -18,6 +18,7 @@ import {
   deleteRevanoteMapping,
   resolveRevanoteMappingForHost,
 } from '../db/revanote-dal.ts'
+import { getSupervisor } from '../db/supervisor-dal.ts'
 
 export const revanoteMappings = new Hono()
 
@@ -46,6 +47,9 @@ revanoteMappings.post('/', async (c) => {
   try { body = await c.req.json() } catch { return c.json({ error: 'bad_json' }, 400) }
   const parsed = CreateSchema.safeParse(body)
   if (!parsed.success) return c.json({ error: 'invalid_body', detail: parsed.error.flatten() }, 400)
+  if (parsed.data.supervisor_id && !(await getSupervisor(parsed.data.supervisor_id, userId))) {
+    return c.json({ error: 'supervisor_not_found' }, 404)
+  }
   try {
     const row = await createRevanoteMapping({ user_id: userId, ...parsed.data })
     return c.json({ mapping: row }, 201)
@@ -61,6 +65,9 @@ revanoteMappings.patch('/:id', async (c) => {
   try { body = await c.req.json() } catch { return c.json({ error: 'bad_json' }, 400) }
   const parsed = UpdateSchema.safeParse(body)
   if (!parsed.success) return c.json({ error: 'invalid_body', detail: parsed.error.flatten() }, 400)
+  if (parsed.data.supervisor_id && !(await getSupervisor(parsed.data.supervisor_id, userId))) {
+    return c.json({ error: 'supervisor_not_found' }, 404)
+  }
   const row = await updateRevanoteMapping(id, userId, parsed.data)
   if (!row) return c.json({ error: 'not_found' }, 404)
   return c.json({ mapping: row })
