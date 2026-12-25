@@ -173,6 +173,10 @@ maybeDescribe('id ownership e2e', () => {
       globalThis.fetch = answering
     }
     expect(await holder(installationB + 3)).toBeUndefined()
+
+    const anonymous = await app.request(`/api/github/callback?installation_id=${installationB + 4}`)
+    expect(anonymous.headers.get('location')).toContain('msg=no_user_context')
+    expect(await holder(installationB + 4)).toBeUndefined()
   })
 
   test('annotation mappings: another account’s supervisor is refused', async () => {
