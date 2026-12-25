@@ -10,8 +10,15 @@ const row = (detail: string | null): Receipt => ({
 const detailCell = (detail: string | null) => receiptsCsv([row(detail)]).split('\r\n')[1]!.split(',"merged",')[1]!.split(',"",')[0]
 
 describe('receiptsCsv', () => {
-  test('quotes commas, quotes and line breaks', () => {
-    expect(receiptsCsv([row('a,"b"\nc')])).toContain('"a,""b""\nc"')
+  test('quotes commas and quotes, and keeps each row on one line', () => {
+    expect(receiptsCsv([row('a,"b"\nc')])).toContain('"a,""b"" c"')
+  })
+
+  test('nothing after a line break or a semicolon starts a formula', () => {
+    expect(detailCell('Done.\n=40+2;')).toBe('"Done. =40+2;"')
+    expect(detailCell('Done;=40+2; @x')).toBe(`"Done;'=40+2; '@x"`)
+    expect(detailCell('  =1+1')!.startsWith(`"'`)).toBe(true)
+    expect(detailCell('\n=1+1')!.startsWith(`"'`)).toBe(true)
   })
 
   test('defuses cells a spreadsheet would run', () => {

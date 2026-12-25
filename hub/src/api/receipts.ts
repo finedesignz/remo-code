@@ -60,7 +60,11 @@ const CSV_COLUMNS = ['at', 'kind', 'subject', 'status', 'detail', 'repo', 'url',
 /** Quoted per RFC 4180. Agent and task text lands here, so a cell a spreadsheet would run as a formula is defused. */
 function csvCell(value: string | null): string {
   const v = value ?? ''
-  const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v
+  // Line breaks become spaces, and formulas after a ';' are defused too: a spreadsheet set to split on ';'
+  // ignores the quoting and would start a new cell there.
+  const flat = v.replace(/[\r\n\t]+/g, ' ')
+  const risky = /^[\t\r\n]/.test(v) || /^\s*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20]/.test(flat)
+  const safe = (risky ? "'" : '') + flat.replace(/;(\s*)(?=[=+\-@\uFF1D\uFF0B\uFF0D\uFF20])/g, ";$1'")
   return `"${safe.replace(/"/g, '""')}"`
 }
 
