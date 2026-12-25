@@ -81,6 +81,22 @@ maybeDescribe('stop runs in progress e2e', () => {
     expect(cancels).toEqual([])
   })
 
+  test("another account can neither see nor stop these runs", async () => {
+    await run('t1')
+    await engage()
+    const other = crypto.randomUUID()
+    // Their own switch is on too, so only ownership keeps them out.
+    await controls.engageKillSwitch({ scope: 'user', userId: other, sessionId: null, reason: null, engagedBy: other })
+    try {
+      expect(await stop.listRunningRuns(other, fake)).toEqual([])
+      expect(await stop.stopRunningRuns(other, fake)).toEqual({ stopped: [], left: [] })
+      expect(cancels).toEqual([])
+      expect(await stop.listRunningRuns(h.userId, fake)).toHaveLength(1)
+    } finally {
+      await h.sql`DELETE FROM automation_kill_switch WHERE user_id = ${other}`
+    }
+  })
+
   test('a covered run is interrupted, recorded once, and its late reply finishes nothing else', async () => {
     await run('t1')
     await run('t2') // waits behind t1
