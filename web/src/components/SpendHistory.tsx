@@ -1,5 +1,5 @@
 /** Spend ledger over time (GOV-03): tokens and estimated cost per day, newest first. */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { hubFetch } from '../lib/api'
 import { EmptyState } from './ui/EmptyState'
 import { LoadingState } from './ui/LoadingState'
@@ -72,25 +72,24 @@ export function SpendHistory({ token }: { token: string }) {
   const [data, setData] = useState<SpendDay[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const load = useCallback(
-    async (stale: () => boolean) => {
-      setError(null)
-      try {
-        const res = await hubFetch<{ days: SpendDay[] }>(token, `/api/usage/history?days=${window}`)
-        if (!stale()) setData(res.days)
-      } catch (e: any) {
-        if (!stale()) setError(e?.message ?? 'request failed')
-      }
-    },
-    [token, window],
-  )
+  // Every load, retries included, supersedes the one before it: a late answer for another period is dropped.
+  const latest = useRef(0)
+  const load = useCallback(async () => {
+    const mine = ++latest.current
+    setError(null)
+    try {
+      const res = await hubFetch<{ days: SpendDay[] }>(token, `/api/usage/history?days=${window}`)
+      if (mine === latest.current) setData(res.days)
+    } catch (e: any) {
+      if (mine === latest.current) setError(e?.message ?? 'request failed')
+    }
+  }, [token, window])
 
   useEffect(() => {
-    let cancelled = false
     setData(null)
-    void load(() => cancelled)
+    void load()
     return () => {
-      cancelled = true
+      latest.current++
     }
   }, [load])
 
@@ -108,7 +107,7 @@ export function SpendHistory({ token }: { token: string }) {
       {error ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-red-400">
           <span className="min-w-0 break-words">Couldn't load spend: {error}</span>
-          <button type="button" className="min-h-[44px] px-2 text-blue-400 hover:text-blue-300" onClick={() => void load(() => false)}>
+          <button type="button" className="min-h-[44px] px-2 text-blue-400 hover:text-blue-300" onClick={() => void load()}>
             Retry
           </button>
         </div>
