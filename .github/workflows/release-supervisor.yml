@@ -74,11 +74,14 @@ jobs:
       # (injected just below), so the Tauri updater .sig is computed over the already
       # Authenticode-signed MSI. A post-build signtool step would sign AFTER the updater
       # .sig was generated and break updater verification — so we must NOT do that.
-      - name: Install Trusted Signing dlib (Microsoft.Trusted.Signing.Client)
+      - name: Install Artifact Signing dlib (Microsoft.ArtifactSigning.Client)
         if: vars.ENABLE_MSI_SIGNING == 'true'
         shell: pwsh
         run: |
-          $ver = '1.0.60'
+          $ver = '1.0.151'
+          # Microsoft renamed Trusted Signing to Artifact Signing and unlisted the old
+          # Microsoft.Trusted.Signing.Client package on NuGet. From 1.0.147 the dlib needs a
+          # .NET 10 runtime (x64); the windows-latest image ships one.
           $out = Join-Path $env:RUNNER_TEMP 'trusted-signing'
           # nuget.exe ships on windows-latest runners; fall back to a direct install if not.
           # NOTE: no -ExcludeVersion flag. `-ExcludeVersion:$false` is PowerShell's
@@ -88,8 +91,8 @@ jobs:
           # hard-failed and signing was skipped entirely (v0.13.1's first signed build).
           # Omitting it is also what we want: nuget's DEFAULT keeps the version in the
           # folder name, which is exactly what the $dll path below expects.
-          nuget install Microsoft.Trusted.Signing.Client -Version $ver -OutputDirectory $out
-          $dll = Join-Path $out "Microsoft.Trusted.Signing.Client.$ver\bin\x64\Azure.CodeSigning.Dlib.dll"
+          nuget install Microsoft.ArtifactSigning.Client -Version $ver -OutputDirectory $out
+          $dll = Join-Path $out "Microsoft.ArtifactSigning.Client.$ver\bin\x64\Azure.CodeSigning.Dlib.dll"
           if (-not (Test-Path -LiteralPath $dll)) {
             Write-Error "Trusted Signing dlib not found at $dll"
             exit 1
