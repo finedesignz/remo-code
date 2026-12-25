@@ -1,4 +1,19 @@
+import { createContext, useContext, type ReactNode } from 'react'
 import type { Components } from 'react-markdown'
+
+const InLink = createContext(false)
+
+/** An image as a link, or as plain text inside a link: an `<a>` cannot hold another one. */
+function ImageLink({ src, alt }: { src?: unknown; alt?: ReactNode }) {
+  const inLink = useContext(InLink)
+  if (typeof src !== 'string' || !src) return <>{alt}</>
+  if (inLink) return <>{alt || src}</>
+  return (
+    <a href={src} target="_blank" rel="noopener noreferrer">
+      {alt || src}
+    </a>
+  )
+}
 
 /**
  * Element overrides for every Markdown block that renders model output.
@@ -11,15 +26,8 @@ import type { Components } from 'react-markdown'
 export const markdownComponents: Components = {
   a: ({ node: _node, children, ...props }) => (
     <a {...props} target="_blank" rel="noopener noreferrer">
-      {children}
+      <InLink.Provider value={true}>{children}</InLink.Provider>
     </a>
   ),
-  img: ({ src, alt }) =>
-    typeof src === 'string' && src ? (
-      <a href={src} target="_blank" rel="noopener noreferrer">
-        {alt || src}
-      </a>
-    ) : (
-      <>{alt}</>
-    ),
+  img: ({ src, alt }) => <ImageLink src={src} alt={alt} />,
 }
