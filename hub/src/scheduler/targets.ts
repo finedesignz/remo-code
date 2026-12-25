@@ -9,6 +9,7 @@ import type { ServerWebSocket } from 'bun'
 import type { ScheduledTask, TargetKind } from '../db/scheduled-tasks-dal.ts'
 import { sql } from '../db/postgres.ts'
 import { getChannel } from '../ws/registry.ts'
+import { isForeignSession } from '../auth/ownership.ts'
 import {
   getSupervisor,
   listOnlineSupervisorIdsForUser,
@@ -32,6 +33,8 @@ export async function resolveTargets(
     case 'session': {
       const sid = task.target_id || task.session_id
       if (!sid) return []
+      // `target_id` is stored user input: never dispatch into another account's session.
+      if (await isForeignSession(userId, sid)) return []
       const ch = getChannel(sid)
       return [{
         kind: 'session',
@@ -44,6 +47,7 @@ export async function resolveTargets(
       const sup = task.target_id
       if (!sup) return []
       const entry = getSupervisor(sup)
+      if (entry?.userId && entry.userId !== userId) return []
       return [{
         kind: 'supervisor',
         supervisorId: sup,

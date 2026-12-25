@@ -50,6 +50,7 @@ import { listOnlineAgentSessionsForUser } from '../ws/registry.ts'
 import { ipAllowed, sourceIpFromHeaders } from '../lib/cidr.ts'
 import { coolifyConfigFromEnv, fetchAppLogs } from '../lib/coolify-client.ts'
 import { healUnifiedEnabled } from '../heal/config.ts'
+import { isHubOperator } from '../auth/ownership.ts'
 
 export const coolifyWebhookRoutes = new Hono()
 
@@ -151,7 +152,7 @@ async function dispatchTriageViaHeal(
   payload: CoolifyWebhookPayload,
   opts: DispatchTriageHealOptions = {},
 ): Promise<void> {
-  const logSnippet = await (opts.fetchLogSnippet ?? fetchTriageLogSnippet)(payload.application_uuid)
+  const logSnippet = await triageLogsFor(userId, payload.application_uuid, opts.fetchLogSnippet)
   const { buildCoolifyHealEvent } = await import('../heal/sources/coolify.ts')
   const { routeHeal } = await import('../heal/route.ts')
   const event = await buildCoolifyHealEvent(userId, deploymentRunId, payload, {
@@ -238,7 +239,7 @@ async function dispatchTriageLegacy(
     )
   }
 
-  const log_snippet = await fetchTriageLogSnippet(payload.application_uuid)
+  const log_snippet = await triageLogsFor(userId, payload.application_uuid)
 
   const taskId = await ensureInternalTriageTask(userId)
   // fix/disabled-task-dispatch: the internal triage task is created with
@@ -267,6 +268,19 @@ async function dispatchTriageLegacy(
 
 /** Max bytes of deployment log text handed to the triage prompt (tail-biased). */
 export const TRIAGE_LOG_SNIPPET_MAX = 8192
+
+/**
+ * The app id comes from the caller's webhook body while the logs are read with the
+ * hub's deploy token, so only the operator's webhooks get them.
+ */
+export async function triageLogsFor(
+  userId: string,
+  applicationUuid: string,
+  fetchSnippet: (applicationUuid: string) => Promise<string> = fetchTriageLogSnippet,
+): Promise<string> {
+  if (!(await isHubOperator(userId))) return '[log_unavailable: operator_only]'
+  return fetchSnippet(applicationUuid)
+}
 
 /**
  * Fetch the failing application's logs for the triage prompt.
