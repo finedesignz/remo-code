@@ -1812,6 +1812,106 @@ To perform this operation, you must be authenticated by means of one of the foll
 bearerAuth
 </aside>
 
+## List the caller's lifetime automation counters that have a non-zero count
+
+> Code samples
+
+```shell
+# You can also use wget
+curl -X GET https://app.remo-code.com/api/automation/lifetime \
+  -H 'Accept: application/json' \
+  -H 'Authorization: Bearer {access-token}'
+
+```
+
+```javascript
+
+const headers = {
+  'Accept':'application/json',
+  'Authorization':'Bearer {access-token}'
+};
+
+fetch('https://app.remo-code.com/api/automation/lifetime',
+{
+  method: 'GET',
+
+  headers: headers
+})
+.then(function(res) {
+    return res.json();
+}).then(function(body) {
+    console.log(body);
+});
+
+```
+
+`GET /api/automation/lifetime`
+
+> Example responses
+
+> 200 Response
+
+```json
+{
+  "cap": 0,
+  "total": 0,
+  "counters": [
+    {
+      "counter_key": "string",
+      "kind": "task",
+      "name": "string",
+      "used": 0,
+      "last_inject_at": "string"
+    }
+  ]
+}
+```
+
+<h3 id="list-the-caller's-lifetime-automation-counters-that-have-a-non-zero-count-responses">Responses</h3>
+
+|Status|Meaning|Description|Schema|
+|---|---|---|---|
+|200|[OK](https://tools.ietf.org/html/rfc7231#section-6.3.1)|The cap, and up to 100 counters with the highest count first. used is what the lifetime gate counts since the key's last reset. total also counts keys past the list limit.|Inline|
+|401|[Unauthorized](https://tools.ietf.org/html/rfc7235#section-3.1)|Missing or invalid JWT|Inline|
+
+<h3 id="list-the-caller's-lifetime-automation-counters-that-have-a-non-zero-count-responseschema">Response Schema</h3>
+
+Status Code **200**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» cap|number|true|none|none|
+|» total|integer|true|none|none|
+|» counters|[object]|true|none|none|
+|»» counter_key|string|true|none|none|
+|»» kind|string|true|none|none|
+|»» name|string¦null|true|none|none|
+|»» used|integer|true|none|none|
+|»» last_inject_at|string|true|none|none|
+
+#### Enumerated Values
+
+|Property|Value|
+|---|---|
+|kind|task|
+|kind|session|
+|kind|heal|
+|kind|triage|
+|kind|task_qc|
+|kind|corch|
+|kind|other|
+
+Status Code **401**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+<aside class="warning">
+To perform this operation, you must be authenticated by means of one of the following methods:
+bearerAuth
+</aside>
+
 ## Append a lifetime-counter reset marker (requires a login under 15 minutes old)
 
 > Code samples

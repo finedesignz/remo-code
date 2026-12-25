@@ -722,6 +722,7 @@ break-glass that engages global regardless of the database (a restart is needed 
 | `GET /api/automation/kill-switch` | session | env flag, global row (a non-admin sees only `{engaged: true}`), caller's user row, session rows (with `session_name` and `session_deleted`) |
 | `POST /api/automation/kill-switch/engage` | session, NO step-up, ACTIVE license | row only; never stops a running session or cancels an in-flight turn |
 | `POST /api/automation/kill-switch/release` | session + login under 15 min old | fires the event-driven resume of deferred work for that scope |
+| `GET /api/automation/lifetime` | session | the cap, `total`, and up to 100 of the caller's counters with a non-zero count, highest first; `used` is what the gate counts since the last reset |
 | `POST /api/automation/lifetime/reset` | session + login under 15 min old | appends a reset marker; answers `{ok, counter_key}`; 404 with no ledger rows |
 
 **Web control (Milestone GOV).** Settings > Usage opens with an Automation card

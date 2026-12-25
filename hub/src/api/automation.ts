@@ -5,6 +5,7 @@
 //   GET  /api/automation/kill-switch          - env flag + the caller's engaged rows (+ global)
 //   POST /api/automation/kill-switch/engage   - {scope, session_id?, reason?}; NO step-up (emergency stop)
 //   POST /api/automation/kill-switch/release  - same body; step-up applied at mount time (index.ts)
+//   GET  /api/automation/lifetime             - the caller's lifetime counters and the cap; read only
 //   POST /api/automation/lifetime/reset       - {counter_key}; step-up applied at mount time (index.ts)
 //
 // Tenancy: user scope is always the caller's own id (a body user_id is never read);
@@ -21,8 +22,10 @@ import {
   releaseKillSwitch,
   getKillSwitchState,
   resetLifetimeCounter,
+  lifetimeInjectCap,
   type KillScope,
 } from '../dispatch/automation-controls'
+import { listLifetimeCounters } from '../db/automation-counters-dal'
 
 type Env = { Variables: { userId: string; userRole?: string } }
 
@@ -195,6 +198,12 @@ automationApi.post('/kill-switch/release', async (c) => {
     void resumeDeferredWork(r.scope, userId)
   }
   return c.json({ released: out.released, scope: r.scope })
+})
+
+automationApi.get('/lifetime', async (c) => {
+  const userId = c.get('userId') as string
+  const list = await listLifetimeCounters(userId)
+  return c.json({ cap: lifetimeInjectCap(), ...list })
 })
 
 automationApi.post('/lifetime/reset', async (c) => {
