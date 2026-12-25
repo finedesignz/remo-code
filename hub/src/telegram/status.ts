@@ -14,6 +14,7 @@ import { getChannel } from '../ws/registry.ts'
 import { listSupervisorsForUser } from '../db/supervisor-dal.ts'
 import { isSupervisorOnline } from '../ws/supervisor-registry.ts'
 import { getTodayTokenCostUsd } from '../db/token-usage-dal.ts'
+import { automationStatusLine } from './halt.ts'
 import type { TelegramUserRow } from '../db/dal.ts'
 
 const SUPERVISOR_STALE_MS = 60 * 1000
@@ -121,6 +122,8 @@ export async function runStatus(opts: StatusOpts): Promise<{ outcome: StatusOutc
         lines.push('⚪ Session: offline (run `/doctor` to launch)')
       }
     }
+
+    lines.push(await automationStatusLine(user.id, sessionRowExists ? user.telegram_default_session_id : null))
 
     // Cost
     try {

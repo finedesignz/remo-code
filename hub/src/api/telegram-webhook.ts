@@ -88,6 +88,7 @@ import { dispatchToSession } from "../telegram/dispatch.ts";
 import { captureApprovalReply } from "../scheduler/post-run/propose-notify.ts";
 import { runDoctor, bufferReplay, hasBufferedReplay } from "../telegram/doctor.ts";
 import { runStatus } from "../telegram/status.ts";
+import { handleHalt } from "../telegram/halt.ts";
 import { renderQueueSummary } from "../corch/queue-telegram.ts";
 import { buildQueueSnapshot, realQueueViewDeps } from "../corch/queue-view.ts";
 
@@ -1094,9 +1095,9 @@ telegramWebhookRoutes.post("/webhook/:secret", async (c) => {
     const text = msg.text ?? msg.caption ?? "";
     const hasAttachment = !!(msg.photo || msg.document || msg.voice || msg.video || msg.sticker || msg.animation || msg.video_note);
 
-    // Commands only when there's no attachment AND text begins with `/`.
-    if (!hasAttachment && text.startsWith("/")) {
-      const cmd = parseCommand(text);
+    // Commands only when there's no attachment AND text begins with `/`. /halt also works as a caption.
+    const cmd = parseCommand(text);
+    if (cmd.kind === "halt" || (!hasAttachment && text.startsWith("/"))) {
       switch (cmd.kind) {
         case "help": {
           await safeSend(chatId, HELP_TEXT);
@@ -1129,6 +1130,11 @@ telegramWebhookRoutes.post("/webhook/:secret", async (c) => {
         }
         case "status": {
           const r = await runStatus({ user, chatId });
+          return c.json({ ok: true, outcome: r.outcome });
+        }
+        case "halt": {
+          const r = await handleHalt({ user });
+          await safeSend(chatId, r.reply);
           return c.json({ ok: true, outcome: r.outcome });
         }
         case "queue": {

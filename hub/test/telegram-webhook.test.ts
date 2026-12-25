@@ -53,6 +53,9 @@ const state: {
   editTextCalls: [],
 };
 
+// Kill-switch writes seen by the sql mock, and browser broadcasts.
+const haltState = { rows: [] as any[][], conflict: false, fail: false, broadcasts: [] as any[] };
+
 // ── Mocks ──────────────────────────────────────────────────────────────────
 
 const realDalTW = await import(`../src/db/dal.ts?real=${Date.now()}`);
@@ -95,6 +98,11 @@ mock.module("../src/db/dal.ts", () => ({
 mock.module("../src/db/postgres.ts", () => ({
   sql: async (strings: TemplateStringsArray, ..._values: any[]) => {
     const text = strings.join("?");
+    if (text.includes("INTO automation_kill_switch")) {
+      if (haltState.fail) throw new Error("db down");
+      haltState.rows.push(_values);
+      return haltState.conflict ? [] : [{ id: "ks-1" }];
+    }
     // Doctor's session SELECT — return a session row so check 3 passes when autoheal fires.
     if (text.includes("FROM sessions")) {
       if (state.user?.telegram_default_session_id) {
@@ -128,6 +136,7 @@ mock.module("../src/ws/registry.ts", () => ({
   getChannel: (sessionId: string) =>
     state.channelSends ? { ws: { send: (s: string) => state.channelSends!.push({ sessionId, frame: s }) } } : undefined,
   broadcastToSubscribers: () => {},
+  broadcastToUser: (userId: string, message: object) => { haltState.broadcasts.push({ userId, message }); },
 }));
 mock.module("../src/sessions/budget.ts", () => ({
   reserveSessionSlot: async () => ({ ok: true }),
@@ -612,5 +621,79 @@ describe("stop — inline 🛑 button + /stop command", () => {
     expect(body.outcome).toBe("cmd_stop_ok");
     expect(state.channelSends).toHaveLength(1);
     expect(JSON.parse(state.channelSends![0]!.frame)).toEqual({ type: "cancel", session_id: "sess_live" });
+  });
+});
+
+describe("/halt - account automation kill switch", () => {
+  const linked = () => ({ id: LINKED_USER_ID, email: LINKED_EMAIL, telegram_chat_id: LINKED_CHAT, telegram_default_session_id: null }) as any;
+  const send = async (update_id: number, text: string, chatId = LINKED_CHAT) =>
+    (await (await post(app, `/api/telegram/webhook/${TEST_SECRET}`, mkUpdate({ update_id, chatId, text }))).json()) as any;
+  const replies = () => state.sentMessages.map((m) => m.text).join("\n");
+
+  beforeEach(() => {
+    Object.assign(haltState, { rows: [], conflict: false, fail: false, broadcasts: [] });
+    state.user = linked();
+    state.sentMessages = [];
+  });
+
+  test("engages the sender's user scope only, tells browsers, and dispatches nothing", async () => {
+    const before = state.dispatchCalls.length;
+    expect((await send(840, "/halt")).outcome).toBe("cmd_halt_ok");
+    expect(haltState.rows).toEqual([["user", LINKED_USER_ID, null, "Telegram /halt", LINKED_USER_ID]]);
+    expect(haltState.broadcasts).toEqual([{ userId: LINKED_USER_ID, message: { type: "automation_switch_changed", scope: "user" } }]);
+    expect(replies()).toContain("Automation is stopped for your account");
+    expect(state.dispatchCalls.length).toBe(before);
+  });
+
+  test("an argument never widens or narrows the scope", async () => {
+    await send(841, "/halt global");
+    expect(haltState.rows[0]!.slice(0, 3)).toEqual(["user", LINKED_USER_ID, null]);
+  });
+
+  test("near misses still halt and never reach the session", async () => {
+    const before = state.dispatchCalls.length;
+    const near = ["/halt!", "/halt.", "/HALT", "/halt@remo_bot", "/halt@remo_bot now", "/ halt", "//halt", "\u200b/halt", "/\u200bhalt", "\uff0fhalt", "@remo_bot /halt"];
+    for (const [i, t] of near.entries()) {
+      expect((await send(850 + i, t)).outcome).toBe("cmd_halt_ok");
+    }
+    const u = mkUpdate({ update_id: 880, chatId: LINKED_CHAT, text: "" }) as any;
+    delete u.message.text;
+    Object.assign(u.message, { caption: "/halt", photo: [{ file_id: "f", file_unique_id: "f", width: 1, height: 1 }] });
+    expect(((await (await post(app, `/api/telegram/webhook/${TEST_SECRET}`, u)).json()) as any).outcome).toBe("cmd_halt_ok");
+    expect(haltState.rows).toHaveLength(near.length + 1);
+    expect(state.dispatchCalls.length).toBe(before);
+  });
+
+  test("already stopped: says so and does not broadcast", async () => {
+    haltState.conflict = true;
+    expect((await send(842, "/halt")).outcome).toBe("cmd_halt_already");
+    expect(haltState.broadcasts).toHaveLength(0);
+    expect(replies()).toContain("already stopped");
+  });
+
+  test("a failed write never claims automation stopped", async () => {
+    haltState.fail = true;
+    expect((await send(843, "/halt")).outcome).toBe("cmd_halt_failed");
+    expect(replies()).toContain("NOT stopped");
+    expect(haltState.broadcasts).toHaveLength(0);
+  });
+
+  test("a code comment or a question about halting is not the stop command", async () => {
+    const { parseCommand } = await import("../src/telegram/commands.ts");
+    for (const t of ["// halt the polling loop when the tab is hidden", "// Halt on first error\nfor (;;) {}", "/ halt endpoint returns 500, can you fix it", "please halt"]) {
+      expect(parseCommand(t).kind).not.toBe("halt");
+    }
+  });
+
+  test("an unlinked chat cannot halt anything", async () => {
+    expect((await send(844, "/halt", UNLINKED_CHAT)).outcome).toBe("silent_drop_unlinked");
+    expect(haltState.rows).toHaveLength(0);
+  });
+
+  test("Telegram offers no resume", async () => {
+    for (const [i, t] of ["/resume", "/release", "/unhalt"].entries()) {
+      expect((await send(845 + i, t)).outcome).toBe("cmd_unknown");
+    }
+    expect(haltState.rows).toHaveLength(0);
   });
 });
