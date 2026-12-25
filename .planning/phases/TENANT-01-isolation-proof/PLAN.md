@@ -11,3 +11,5 @@
 **Not here:** WebSocket messages (TENANT-02), hub-held credentials (TENANT-03), routes whose path carries a
 secret (webhooks).
 **Done when:** the test passes on `main` and runs in CI with the other e2e tests.
+
+**Status:** done, not merged. The ownership checks are in #612; the sweep test is in #615, stacked on it.
