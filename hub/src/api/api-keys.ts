@@ -19,11 +19,12 @@ import { hashToken } from '../lib/crypto'
 import { generateToken } from '../utils/token'
 import { normalizeScopes, hasScope, SCOPE_AGENT } from '../auth/scopes'
 import { pushKeyRotatedToUser } from '../ws/supervisor-registry'
+import { sourceIpFromHeaders } from '../lib/cidr.ts'
 
 const apiKeys = new Hono()
 
 function ipOf(c: any): string | null {
-  return c.req.header('cf-connecting-ip') || c.req.header('x-real-ip') || c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || null
+  return sourceIpFromHeaders(c.req.raw.headers)
 }
 
 /**

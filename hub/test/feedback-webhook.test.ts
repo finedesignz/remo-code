@@ -67,7 +67,7 @@ const TINY_PNG =
 function post(token: string, body: any, ip = '203.0.113.1') {
   return app.request(`/api/feedback/${token}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip },
+    headers: { 'content-type': 'application/json', 'x-real-ip': ip },
     body: JSON.stringify(body),
   })
 }
@@ -157,7 +157,7 @@ describe('feedback intake — validation + size caps', () => {
   test('non-JSON body → 400', async () => {
     const res = await app.request('/api/feedback/fb_validtoken', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.9' },
+      headers: { 'content-type': 'application/json', 'x-real-ip': '203.0.113.9' },
       body: 'not json',
     })
     expect(res.status).toBe(400)
