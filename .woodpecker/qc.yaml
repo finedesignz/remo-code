@@ -56,6 +56,11 @@ steps:
       - bun run orchestrator:e2e
       # web/ tests, one process per file (check-baseline covers hub/test only).
       - bun run tools/web-tests.ts
+      # supervisor/ tests. Its node-pty is not a workspace dependency and builds from source on
+      # Linux; the terminal-host tests run it under node.
+      - apt-get install -y git nodejs python3 make g++
+      - (cd supervisor && bun install --no-save)
+      - bun run tools/supervisor-tests.ts
 
   # Fast lane: dependabot PRs (branch prefix dependabot/, opened faster than the heavy
   # gate can drain — 2026-09-10, ~30 opened at once jammed the queue). A dependency-version
