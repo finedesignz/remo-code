@@ -22,11 +22,11 @@ import { disconnectSession } from '../sessions/disconnect.ts'
 import { listSessionsForUserEnriched } from '../sessions/enrich.ts'
 import { probeGithubAppScope } from '../lib/github-scope.ts'
 import { enqueueCreateGithubRepoJob } from '../lib/github-repo-job.ts'
+import { isHubOperator } from '../auth/ownership.ts'
 import { randomUUID } from 'node:crypto'
 import { isAutomationHalted, haltBeforeMachineSend, reserveInject, releaseInject } from '../dispatch/automation-controls.ts'
 import { linkCloudSession, normalizeCloudSessionId } from '../db/cloud-sessions-dal.ts'
 import path from 'node:path'
-import { isHubOperator } from '../auth/ownership.ts'
 
 const CreateSessionBody = z.object({
   name: z.string().min(1).max(100).trim(),
