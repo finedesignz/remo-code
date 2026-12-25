@@ -86,7 +86,9 @@ export async function recordError(
     error_id: row.id,
     project_id: project.id,
     fingerprint: fields.fingerprint,
-    received_at: row.received_at,
+    // postgres.js returns timestamptz as a Date although ErrorRow says string;
+    // the event schema wants a string, and a raw Date gets the event dropped.
+    received_at: new Date(row.received_at).toISOString(),
   })
 
   // 2. Dedupe — match any earlier row in the window (excluding the one we just
