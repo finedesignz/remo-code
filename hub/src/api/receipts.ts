@@ -1,11 +1,12 @@
 // hub/src/api/receipts.ts
 // GET /api/receipts - read-only feed of what automation did for the caller (Milestone GOV).
-// Query: kinds (comma list), days (1..90, default 30), before (cursor), limit (1..200, default 50).
+// Query: kinds (comma list), days (default 30, cut to the audit retention), before (cursor), limit (1..200, default 50).
 // The first page also carries `counts` per kind for the same window.
 
 import { Hono } from 'hono'
 import { z } from 'zod'
 import {
+  auditRetentionDays,
   countReceipts,
   listReceipts,
   RECEIPT_KINDS,
@@ -34,7 +35,8 @@ const Query = z.object({
     .transform((s) => s.split(','))
     .pipe(z.array(z.enum(RECEIPT_KINDS)))
     .optional(),
-  days: z.coerce.number().int().min(1).max(RECEIPTS_MAX_DAYS).default(30),
+  days: z.coerce.number().int().min(1).max(RECEIPTS_MAX_DAYS).default(30)
+    .transform((d) => Math.min(d, auditRetentionDays())),
   before: z
     .string()
     .transform((s, ctx) => {
@@ -47,12 +49,12 @@ const Query = z.object({
 })
 
 /** Audit export (GOV-01): one CSV file, newest first. */
-export const RECEIPTS_EXPORT_MAX_DAYS = 366
 export const RECEIPTS_EXPORT_MAX_ROWS = 10_000
 
 const ExportQuery = z.object({
   kinds: Query.shape.kinds,
-  days: z.coerce.number().int().min(1).max(RECEIPTS_EXPORT_MAX_DAYS).default(90),
+  days: z.coerce.number().int().min(1).max(RECEIPTS_MAX_DAYS).default(90)
+    .transform((d) => Math.min(d, auditRetentionDays())),
 })
 
 const CSV_COLUMNS = ['at', 'kind', 'subject', 'status', 'detail', 'repo', 'url', 'session_name', 'task_name', 'id'] as const

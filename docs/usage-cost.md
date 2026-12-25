@@ -833,3 +833,10 @@ Release: hub/web `0.1.0`. The supervisor half is a PENDING release: PTYCAP-01, -
 `supervisor/` after the last tag `supervisor-v0.14.5`, and `tauri.conf.json` is already at `0.15.1`
 (the corrected PTY usage emitter). It reaches installed hosts only when a signed `supervisor-v0.15.1`
 tag is cut. Every PTYCAP flag ships OFF; flipping any of them in prod is an owner-only cutover.
+
+## Spend history (GOV-03)
+
+`GET /api/usage/history?days=` (1 to 366, default 30) returns tokens (all four buckets) and estimated cost per
+day in the account's time zone, newest first, read from `token_usage` (no job deletes it). The Activity page's
+Spend tab (`#/activity?tab=spend`, `web/src/components/SpendHistory.tsx`) shows it. Per organization waits for
+milestone TENANT.

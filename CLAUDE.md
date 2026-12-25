@@ -449,7 +449,7 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   **`REMO_HEAL_DEDUPE_WINDOW_MS`** (900000), **`REMO_HEAL_SPAWN_TIMEOUT_MS`** (25000, deadline for a launched
   session to connect), **`REMO_HEAL_MAX_CLAIMS_PER_USER_HOUR`** (30), **`REMO_HEAL_MAX_PER_REPO_HOUR`** (4,
   per-repo hourly dispatch bound), **`REMO_HEAL_MAX_PER_TASK_DAY`** (3, per scheduled-task daily ceiling),
-  **`REMO_HEAL_RETENTION_HOURS`** (48, floored at 24). **Arming:** heal autospawn needs the heal flag AND
+  **`REMO_HEAL_RETENTION_HOURS`** (2160 = 90 days, floored at 24). **Arming:** heal autospawn needs the heal flag AND
   `REMO_ORCHESTRATOR_AUTOSPAWN`, never `REMO_ORCHESTRATOR_ENABLED`; the allowlist
   (`orchestrator_autospawn_allowlist`) is shared with the orchestrator and EMPTY by default, so a default
   configuration spawns nothing. The `heal_events` ledger (atomic advisory-lock claim, unique-index backstop,

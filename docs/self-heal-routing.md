@@ -190,7 +190,7 @@ falls back to the default and never disables a bound.
 | `REMO_HEAL_MAX_CLAIMS_PER_USER_HOUR` | 30 | per-user cap on new claims per hour |
 | `REMO_HEAL_MAX_PER_REPO_HOUR` | 4 | per-repo hourly dispatch bound |
 | `REMO_HEAL_MAX_PER_TASK_DAY` | 3 | per-scheduled-task daily heal ceiling |
-| `REMO_HEAL_RETENTION_HOURS` | 48 | ledger retention, floor 24 |
+| `REMO_HEAL_RETENTION_HOURS` | 2160 (90 days) | ledger retention, floor 24 |
 
 Arming for the autospawn branch needs the heal flag AND `REMO_ORCHESTRATOR_AUTOSPAWN`
 (`healAutospawnArmed`). It does NOT depend on `REMO_ORCHESTRATOR_ENABLED`. The allowlist
