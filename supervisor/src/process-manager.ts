@@ -151,7 +151,7 @@ export type BridgeFactory = (opts: SessionBridgeOptions, cb: SessionBridgeCallba
  * while a different session on the same directory gets its own.
  */
 function sessionKey(spec: Pick<RunSpec, 'repoPath' | 'sessionHandle'>): string {
-  return spec.sessionHandle ? `handle:${spec.sessionHandle}` : `repo:${spec.repoPath}`
+  return spec.sessionHandle ? `handle:${spec.sessionHandle}` : `repo:${dirKey(spec.repoPath)}`
 }
 
 /** One key per directory, whatever the spelling: the hub may send one host path with either slash. */
