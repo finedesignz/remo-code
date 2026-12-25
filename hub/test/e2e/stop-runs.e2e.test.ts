@@ -1,0 +1,151 @@
+// STOP-01 on real Postgres and the real dispatch pipeline: only automated runs the stop switch covers
+// are interrupted, a session a person is using is left running, the interrupted turn's late reply
+// cannot finish the next run, and every stopped run is a receipt.
+// Skips only when REMO_E2E_DB_URL is unset.
+import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test'
+import { maybeDescribe, setupHarness, teardownHarness, type Harness } from './orchestrator-harness.ts'
+
+maybeDescribe('stop runs in progress e2e', () => {
+  let h: Harness
+  let pipeline: typeof import('../../src/dispatch/pipeline.ts')
+  let stop: typeof import('../../src/dispatch/stop-runs.ts')
+  let receipts: typeof import('../../src/db/receipts-dal.ts')
+  let controls: typeof import('../../src/dispatch/automation-controls.ts')
+  let insertMessage: typeof import('../../src/db/dal.ts').insertMessage
+
+  const finalized: string[] = []
+  const failed: string[] = []
+  let cancels: string[] = []
+  const fake = {
+    isOnline: () => true,
+    cancel: (id: string) => {
+      cancels.push(id)
+      return true
+    },
+  }
+
+  async function run(token: string, opts: { machine?: boolean } = {}) {
+    return pipeline.dispatch(
+      { userId: h.userId, sessionId: h.sessionId, token, prompt: 'p' },
+      {
+        gates: opts.machine === false ? [] : [controls.automationKillSwitchGate],
+        store: {
+          markSkipped: async () => {},
+          onFinalize: async (t) => void finalized.push(t),
+          markFailed: async (t, why) => void failed.push(`${t}:${why}`),
+        },
+        isOnline: () => true,
+        replay: async () => {},
+        send: async (req) => void (await insertMessage(req.sessionId, 'user', req.prompt)),
+      },
+    )
+  }
+  const engage = () =>
+    controls.engageKillSwitch({ scope: 'user', userId: h.userId, sessionId: null, reason: null, engagedBy: h.userId })
+  const release = () =>
+    controls.releaseKillSwitch({ scope: 'user', userId: h.userId, sessionId: null, releasedBy: h.userId })
+
+  beforeAll(async () => {
+    process.env.DATABASE_URL = process.env.REMO_E2E_DB_URL!
+    h = await setupHarness()
+    pipeline = await import('../../src/dispatch/pipeline.ts')
+    stop = await import('../../src/dispatch/stop-runs.ts')
+    receipts = await import('../../src/db/receipts-dal.ts')
+    controls = await import('../../src/dispatch/automation-controls.ts')
+    insertMessage = (await import('../../src/db/dal.ts')).insertMessage
+  }, 60_000)
+
+  beforeEach(async () => {
+    pipeline._reset()
+    finalized.length = 0
+    failed.length = 0
+    cancels = []
+    await release()
+    await h.sql`DELETE FROM messages WHERE session_id = ${h.sessionId}`
+    await h.sql`DELETE FROM automation_stopped_runs WHERE user_id = ${h.userId}`
+  })
+
+  afterAll(async () => {
+    if (!h) return
+    pipeline._reset()
+    // no FK to users
+    await h.sql`DELETE FROM automation_kill_switch WHERE user_id = ${h.userId}`
+    await h.sql`DELETE FROM automation_stopped_runs WHERE user_id = ${h.userId}`
+    await teardownHarness(h)
+  })
+
+  test('nothing is listed or stopped while the switch is off', async () => {
+    expect((await run('t1')).kind).toBe('dispatched')
+    expect(await stop.listRunningRuns(h.userId, fake)).toEqual([])
+    expect(await stop.stopRunningRuns(h.userId, fake)).toEqual({ stopped: [], left: [] })
+    expect(cancels).toEqual([])
+  })
+
+  test('a covered run is interrupted, recorded once, and its late reply finishes nothing else', async () => {
+    await run('t1')
+    await run('t2') // waits behind t1
+    await engage()
+    expect((await stop.listRunningRuns(h.userId, fake)).map((r) => r.left)).toEqual([null])
+
+    const out = await stop.stopRunningRuns(h.userId, fake)
+    expect(out.stopped).toHaveLength(1)
+    expect(cancels).toEqual([h.sessionId])
+    expect(failed).toEqual([`t1:${stop.STOP_REASON}`])
+
+    await pipeline.onSessionReply(h.sessionId, 'partial reply of the interrupted turn')
+    expect(finalized).toEqual([])
+    // the waiter was re-checked by the gates and refused; it never ran
+    expect(pipeline.isTokenLive(h.sessionId, 't2')).toBe(false)
+    expect((await stop.stopRunningRuns(h.userId, fake)).stopped).toEqual([])
+
+    const rows = await receipts.listReceipts({ userId: h.userId, kinds: ['switch'], days: 1, limit: 50 })
+    const stoppedRows = rows.filter((r) => r.status === 'run_stopped')
+    expect(stoppedRows).toHaveLength(1)
+    expect(stoppedRows[0]!.session_id).toBe(h.sessionId)
+  })
+
+  test('a prompt a person typed is never a candidate', async () => {
+    await run('tg', { machine: false })
+    await engage()
+    expect(await stop.stopRunningRuns(h.userId, fake)).toEqual({ stopped: [], left: [] })
+    expect(cancels).toEqual([])
+  })
+
+  test('a session a person wrote to after the run started is left running', async () => {
+    await run('t1')
+    await insertMessage(h.sessionId, 'user', 'my own message')
+    await engage()
+    const out = await stop.stopRunningRuns(h.userId, fake)
+    expect(out.stopped).toEqual([])
+    expect(out.left.map((r) => r.left)).toEqual(['in_use'])
+    expect(cancels).toEqual([])
+  })
+
+  test('a session still answering a person when the run started is left running', async () => {
+    await h.sql`INSERT INTO messages (session_id, role, content, created_at)
+      VALUES (${h.sessionId}, 'user', 'mine, unanswered', now() - interval '1 minute')`
+    await run('t1')
+    await engage()
+    expect((await stop.stopRunningRuns(h.userId, fake)).left.map((r) => r.left)).toEqual(['in_use'])
+    expect(cancels).toEqual([])
+  })
+
+  test('a terminal session, and one whose cancel cannot be sent, are left running', async () => {
+    await run('t1')
+    await engage()
+    const terminal = await stop.stopRunningRuns(h.userId, { ...fake, runnerType: async () => 'pty-interactive' })
+    expect(terminal.left.map((r) => r.left)).toEqual(['terminal'])
+    const dropped = await stop.stopRunningRuns(h.userId, { ...fake, cancel: () => false })
+    expect(dropped.left.map((r) => r.left)).toEqual(['offline'])
+    expect(failed).toEqual([])
+    expect(pipeline.isTokenLive(h.sessionId, 't1')).toBe(true)
+  })
+
+  test('the slot is freed when the interrupted turn never replies', async () => {
+    await run('t1')
+    await pipeline.stopArmedRun({ sessionId: h.sessionId, token: 't1' }, 'stopped_by_owner', () => true, 10)
+    await new Promise((r) => setTimeout(r, 100))
+    expect(pipeline.isTokenLive(h.sessionId, 't1')).toBe(false)
+    expect(finalized).toEqual([])
+  })
+})

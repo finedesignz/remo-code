@@ -139,6 +139,10 @@ export async function sendTriage(
       await finalizeRun(token, 'failed', `agent_send_failed: ${errMsg}`)
       removeRunContext(token)
     },
+    async markStopped(token, reason) {
+      await finalizeRun(token, 'cancelled', reason, { only_if_active: true })
+      removeRunContext(token)
+    },
   }
 
   const deps: PipelineDeps = {

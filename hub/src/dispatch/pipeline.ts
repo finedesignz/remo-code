@@ -78,6 +78,8 @@ export interface RunStore {
   /** called when the agent's next assistant_message lands on this session */
   onFinalize(token: string, content: string): Promise<void>
   markFailed(token: string, error: string): Promise<void>
+  /** STOP-01: the owner stopped this run mid-turn. Absent = `markFailed(token, reason)`. */
+  markStopped?(token: string, reason: string): Promise<void>
   /**
    * Optional narration filter. A subsystem's agent turn may emit MULTIPLE
    * assistant_message events before the one that actually carries the result
@@ -217,6 +219,10 @@ interface ActiveHook {
   req: DispatchRequest
   deps: PipelineDeps
   startedAt: number
+  /** STOP-01: the send has happened, so a turn may really be running. */
+  sent?: boolean
+  /** STOP-01: the owner stopped this run and it is already recorded; never finalize it again. */
+  stopped?: boolean
 }
 const activeBySession = new Map<string, ActiveHook>()
 
@@ -285,6 +291,62 @@ function observeCapSkip(req: DispatchRequest, reason: string): void {
   } catch {
     /* never let observation affect dispatch */
   }
+}
+
+// ── STOP-01: stopping runs already in progress (hub/src/dispatch/stop-runs.ts) ──
+
+/** How long a stopped run keeps its slot while waiting for the interrupted turn's last reply. */
+export const STOP_REPLY_GRACE_MS = 30_000
+
+export interface ArmedRun {
+  sessionId: string
+  userId: string
+  token: string
+  counterKey: string | null
+  startedAt: number
+}
+
+/** The user's automated runs that have been sent and not yet answered. Human turns are never listed. */
+export function listArmedMachineRuns(userId: string): ArmedRun[] {
+  const out: ArmedRun[] = []
+  for (const [sessionId, a] of activeBySession) {
+    // A list with the kill-switch gate is a MACHINE list (see KILL_SWITCH_GATE_NAME).
+    if (a.req.userId !== userId || !a.sent || a.stopped) continue
+    if (!a.deps.gates.some((g) => g.name === KILL_SWITCH_GATE_NAME)) continue
+    out.push({ sessionId, userId, token: a.token, counterKey: a.req.counterKey ?? null, startedAt: a.startedAt })
+  }
+  return out
+}
+
+/**
+ * Stop one armed run. `interrupt` must send the cancel frame and report whether it went out;
+ * it runs synchronously with the check, so a run that just finished is never interrupted.
+ * The hook stays armed, so the interrupted turn's late reply lands on this run and never on a
+ * successor; the slot is freed after `graceMs` when no reply comes.
+ */
+export async function stopArmedRun(
+  run: Pick<ArmedRun, 'sessionId' | 'token'>,
+  reason: string,
+  interrupt: () => boolean,
+  graceMs: number = STOP_REPLY_GRACE_MS,
+): Promise<'stopped' | 'finished' | 'send_failed'> {
+  const hook = activeBySession.get(run.sessionId)
+  if (!hook || hook.token !== run.token || hook.stopped) return 'finished'
+  if (!interrupt()) return 'send_failed'
+  hook.stopped = true
+  setTimeout(() => {
+    if (activeBySession.get(run.sessionId) !== hook) return
+    void finalizeAndPromote(run.sessionId, hook, '')
+  }, graceMs).unref?.()
+  const store = hook.deps.store
+  if (store) {
+    try {
+      await (store.markStopped ? store.markStopped(hook.token, reason) : store.markFailed(hook.token, reason))
+    } catch (err: any) {
+      console.error(`[dispatch] recording a stopped run failed token=${hook.token}: ${err?.message ?? err}`)
+    }
+  }
+  return 'stopped'
 }
 
 /**
@@ -496,6 +558,7 @@ export async function dispatch(req: DispatchRequest, deps: PipelineDeps): Promis
       }
     }
     await deps.send(req)
+    hook.sent = true
   } catch (err: any) {
     const owner = ownsHook()
     if (owner) activeBySession.delete(req.sessionId)
@@ -526,6 +589,9 @@ export async function dispatch(req: DispatchRequest, deps: PipelineDeps): Promis
 export async function onSessionReply(sessionId: string, content: string): Promise<void> {
   const active = activeBySession.get(sessionId)
   if (!active) return
+
+  // STOP-01: the interrupted turn's late reply ends the stopped run, narration or not.
+  if (active.stopped) return finalizeAndPromote(sessionId, active, content)
 
   // IR-7 narration tolerance: a store may defer finalize until a message
   // actually carries its expected result (e.g. revanote's envelope). Buffer
@@ -598,7 +664,7 @@ export async function releaseClosedRun(
   if (!active) return false
   if (opts.token !== undefined && active.token !== opts.token && active.req.token !== opts.token) return false
   activeBySession.delete(sessionId)
-  if (opts.markFailed !== false && active.deps.store) {
+  if (opts.markFailed !== false && !active.stopped && active.deps.store) {
     try {
       await active.deps.store.markFailed(active.token, reason)
     } catch (err: any) {
@@ -644,8 +710,8 @@ export function startHookReaper(intervalMs: number = 60_000): void {
 async function finalizeAndPromote(sessionId: string, active: ActiveHook, content: string): Promise<void> {
   activeBySession.delete(sessionId)
 
-  // Finalize the head-of-queue run.
-  if (active.deps.store) {
+  // Finalize the head-of-queue run. A stopped run was already recorded.
+  if (active.deps.store && !active.stopped) {
     try {
       await active.deps.store.onFinalize(active.token, content)
     } catch (err: any) {

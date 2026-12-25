@@ -1,7 +1,7 @@
 # Receipts
 
-One read-only feed of what automation did for an account (Milestone GOV). It records nothing: every
-row is read from a ledger another subsystem already writes.
+One read-only feed of what automation did for an account (Milestone GOV). Every row is read from a
+ledger another subsystem writes; the one table that exists only for it is `automation_stopped_runs`.
 
 - API: `GET /api/receipts` (`hub/src/api/receipts.ts`, SQL in `hub/src/db/receipts-dal.ts`)
 - Web: Activity page, `#/activity` (`web/src/components/ReceiptsFeed.tsx`, wording in `web/src/lib/receipts.ts`).
@@ -17,7 +17,7 @@ row is read from a ledger another subsystem already writes.
 | `site_work` | `work_runs` | Client-site work. A finished run shows the hub's own `deploy_status`, not `completed`. The request text, prompt and sender are never returned |
 | `task_check` | `task_qc_findings` | A scheduled-task problem found or fixed |
 | `limit` | ledger `page` and `reset` rows, `cap_hit_events`, `token_cap_alarms` | A limit warned about, reached or reset |
-| `switch` | `automation_kill_switch` | Automation stopped or resumed (one receipt each) |
+| `switch` | `automation_kill_switch`, `automation_stopped_runs` | Automation stopped or resumed (one receipt each), and each run in progress that was stopped ([usage-cost.md](usage-cost.md), STOP-01) |
 
 ## Rules
 

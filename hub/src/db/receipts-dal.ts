@@ -11,6 +11,7 @@
  *   task_check task_qc_findings                    scheduled-task problems found or fixed
  *   limit      ledger page/reset rows, cap_hit_events, token_cap_alarms
  *   switch     automation_kill_switch              stops and resumes
+ *              automation_stopped_runs             runs in progress that the owner stopped
  *
  * Every branch filters on the caller's user id AND the time window, so the feed is bounded and
  * tenant-scoped at the source. A global stop shows as such, never who did it or why.
@@ -113,6 +114,11 @@ function feed(userId: string, days: number) {
       FROM automation_kill_switch k
       CROSS JOIN LATERAL (VALUES ('stopped', k.engaged_at), ('resumed', k.released_at)) AS e(status, at)
      WHERE (k.scope = 'global' OR k.user_id = ${userId}) AND e.at >= ${since}
+    UNION ALL
+    SELECT 'stoprun:' || x.id, 'switch', x.stopped_at, 'run', 'run_stopped', NULL::text,
+           NULL::text, NULL::text, x.session_id, x.task_id
+      FROM automation_stopped_runs x
+     WHERE x.user_id = ${userId} AND x.stopped_at >= ${since}
   `
 }
 

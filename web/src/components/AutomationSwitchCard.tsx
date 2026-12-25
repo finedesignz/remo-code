@@ -2,12 +2,13 @@
  * The automation stop switch in Settings > Usage (Milestone GOV; API: hub/src/api/automation.ts).
  *
  * Stopping refuses every new automated prompt and launch in that scope. It never ends a running session or
- * turn, and it never affects prompts a person types. `AutomationSwitchView` is data-only so it can be rendered
+ * turn (that is the separate step in `StopRunningRuns`), and it never affects prompts a person types. `AutomationSwitchView` is data-only so it can be rendered
  * in tests; `AutomationSwitchCard` wires it to the hub.
  */
 import { useState, type ReactNode } from 'react'
 import { Button, Card, InfoTip } from './ui'
 import { Modal } from './ui/Modal'
+import { StopRunningRuns } from './StopRunningRuns'
 import { Tooltip } from './ui/Tooltip'
 import { useWebSocketContext } from '../hooks/useWebSocket'
 import { useAutomationSwitch, type EngagedRow, type SwitchState, type SwitchTarget } from '../hooks/useAutomationSwitch'
@@ -97,9 +98,10 @@ export interface AutomationSwitchViewProps {
   isAdmin: boolean
   onStop: (target: SwitchTarget) => void
   onResume: (target: SwitchTarget) => void
+  children?: ReactNode
 }
 
-export function AutomationSwitchView({ state, loadError, actionError, busy, isAdmin, onStop, onResume }: AutomationSwitchViewProps) {
+export function AutomationSwitchView({ state, loadError, actionError, busy, isAdmin, onStop, onResume, children }: AutomationSwitchViewProps) {
   const rows = switchRows(state, isAdmin)
   return (
     <Card className="space-y-1">
@@ -134,6 +136,7 @@ export function AutomationSwitchView({ state, loadError, actionError, busy, isAd
           )
         })}
       </ul>
+      {children}
       {(actionError ?? loadError) && (
         <p role="alert" className="text-xs text-red-400">{actionError ?? `Couldn't read the current state: ${loadError}`}</p>
       )}
@@ -157,7 +160,9 @@ export function AutomationSwitchCard({ token, isAdmin }: { token: string; isAdmi
         isAdmin={isAdmin}
         onStop={setConfirm}
         onResume={(t) => void act('release', t)}
-      />
+      >
+        <StopRunningRuns token={token} state={state} subscribe={subscribe} />
+      </AutomationSwitchView>
       <Modal
         open={confirm !== null}
         onClose={() => setConfirm(null)}

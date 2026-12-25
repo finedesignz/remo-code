@@ -160,6 +160,10 @@ export function describeReceipt(r: Receipt): ReceiptText {
       if (r.subject === 'daily_token_alarm') return { title: `Daily tokens passed ${s} of the limit`, state: 'warning', tone: 'warn' }
       return { title: LIMIT[r.subject ?? ''] ?? words(r.subject), state: s === 'qc_enqueued' ? 'check started' : 'turns refused', tone: 'warn' }
     case 'switch': {
+      if (s === 'run_stopped') {
+        const who = r.task_name ?? r.session_name
+        return { title: `Stopped a run in progress${who ? ` for ${who}` : ''}`, state: 'stopped', tone: 'bad' }
+      }
       const stopped = s === 'stopped'
       return {
         title: `Automation ${stopped ? 'stopped' : 'resumed'} ${SCOPE[r.subject ?? ''] ?? ''}`.trim(),

@@ -2265,6 +2265,208 @@
         }
       }
     },
+    "/api/automation/running": {
+      "get": {
+        "summary": "The caller's automated runs in progress that the stop switch covers",
+        "tags": [
+          "automation"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Runs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "runs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "session_id": {
+                            "type": "string"
+                          },
+                          "session_name": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "task_name": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "left": {
+                            "type": "string",
+                            "nullable": true,
+                            "enum": [
+                              "in_use",
+                              "terminal",
+                              "offline"
+                            ],
+                            "description": "Why the run is left running; null = it can be stopped"
+                          }
+                        },
+                        "required": [
+                          "session_id",
+                          "session_name",
+                          "task_name",
+                          "left"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "runs"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/automation/running/stop": {
+      "post": {
+        "summary": "Interrupt those runs (own account only; a session a person is using is left running)",
+        "tags": [
+          "automation"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was stopped and what was left running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "stopped": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "session_id": {
+                            "type": "string"
+                          },
+                          "session_name": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "task_name": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "left": {
+                            "type": "string",
+                            "nullable": true,
+                            "enum": [
+                              "in_use",
+                              "terminal",
+                              "offline"
+                            ],
+                            "description": "Why the run is left running; null = it can be stopped"
+                          }
+                        },
+                        "required": [
+                          "session_id",
+                          "session_name",
+                          "task_name",
+                          "left"
+                        ]
+                      }
+                    },
+                    "left": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "session_id": {
+                            "type": "string"
+                          },
+                          "session_name": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "task_name": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "left": {
+                            "type": "string",
+                            "nullable": true,
+                            "enum": [
+                              "in_use",
+                              "terminal",
+                              "offline"
+                            ],
+                            "description": "Why the run is left running; null = it can be stopped"
+                          }
+                        },
+                        "required": [
+                          "session_id",
+                          "session_name",
+                          "task_name",
+                          "left"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "stopped",
+                    "left"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/orchestrator/proof": {
       "get": {
         "summary": "Read the caller's throwaway-repo proof run (latest plus up to 5 earlier runs)",

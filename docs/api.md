@@ -1924,6 +1924,202 @@ To perform this operation, you must be authenticated by means of one of the foll
 bearerAuth
 </aside>
 
+## The caller's automated runs in progress that the stop switch covers
+
+> Code samples
+
+```shell
+# You can also use wget
+curl -X GET https://app.remo-code.com/api/automation/running \
+  -H 'Accept: application/json' \
+  -H 'Authorization: Bearer {access-token}'
+
+```
+
+```javascript
+
+const headers = {
+  'Accept':'application/json',
+  'Authorization':'Bearer {access-token}'
+};
+
+fetch('https://app.remo-code.com/api/automation/running',
+{
+  method: 'GET',
+
+  headers: headers
+})
+.then(function(res) {
+    return res.json();
+}).then(function(body) {
+    console.log(body);
+});
+
+```
+
+`GET /api/automation/running`
+
+> Example responses
+
+> 200 Response
+
+```json
+{
+  "runs": [
+    {
+      "session_id": "string",
+      "session_name": "string",
+      "task_name": "string",
+      "left": "in_use"
+    }
+  ]
+}
+```
+
+<h3 id="the-caller's-automated-runs-in-progress-that-the-stop-switch-covers-responses">Responses</h3>
+
+|Status|Meaning|Description|Schema|
+|---|---|---|---|
+|200|[OK](https://tools.ietf.org/html/rfc7231#section-6.3.1)|Runs|Inline|
+|401|[Unauthorized](https://tools.ietf.org/html/rfc7235#section-3.1)|Missing or invalid JWT|Inline|
+
+<h3 id="the-caller's-automated-runs-in-progress-that-the-stop-switch-covers-responseschema">Response Schema</h3>
+
+Status Code **200**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» runs|[object]|true|none|none|
+|»» session_id|string|true|none|none|
+|»» session_name|string¦null|true|none|none|
+|»» task_name|string¦null|true|none|none|
+|»» left|string¦null|true|none|Why the run is left running; null = it can be stopped|
+
+#### Enumerated Values
+
+|Property|Value|
+|---|---|
+|left|in_use|
+|left|terminal|
+|left|offline|
+
+Status Code **401**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+<aside class="warning">
+To perform this operation, you must be authenticated by means of one of the following methods:
+bearerAuth
+</aside>
+
+## Interrupt those runs (own account only; a session a person is using is left running)
+
+> Code samples
+
+```shell
+# You can also use wget
+curl -X POST https://app.remo-code.com/api/automation/running/stop \
+  -H 'Accept: application/json' \
+  -H 'Authorization: Bearer {access-token}'
+
+```
+
+```javascript
+
+const headers = {
+  'Accept':'application/json',
+  'Authorization':'Bearer {access-token}'
+};
+
+fetch('https://app.remo-code.com/api/automation/running/stop',
+{
+  method: 'POST',
+
+  headers: headers
+})
+.then(function(res) {
+    return res.json();
+}).then(function(body) {
+    console.log(body);
+});
+
+```
+
+`POST /api/automation/running/stop`
+
+> Example responses
+
+> 200 Response
+
+```json
+{
+  "stopped": [
+    {
+      "session_id": "string",
+      "session_name": "string",
+      "task_name": "string",
+      "left": "in_use"
+    }
+  ],
+  "left": [
+    {
+      "session_id": "string",
+      "session_name": "string",
+      "task_name": "string",
+      "left": "in_use"
+    }
+  ]
+}
+```
+
+<h3 id="interrupt-those-runs-(own-account-only;-a-session-a-person-is-using-is-left-running)-responses">Responses</h3>
+
+|Status|Meaning|Description|Schema|
+|---|---|---|---|
+|200|[OK](https://tools.ietf.org/html/rfc7231#section-6.3.1)|What was stopped and what was left running|Inline|
+|401|[Unauthorized](https://tools.ietf.org/html/rfc7235#section-3.1)|Missing or invalid JWT|Inline|
+
+<h3 id="interrupt-those-runs-(own-account-only;-a-session-a-person-is-using-is-left-running)-responseschema">Response Schema</h3>
+
+Status Code **200**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» stopped|[object]|true|none|none|
+|»» session_id|string|true|none|none|
+|»» session_name|string¦null|true|none|none|
+|»» task_name|string¦null|true|none|none|
+|»» left|string¦null|true|none|Why the run is left running; null = it can be stopped|
+|» left|[object]|true|none|none|
+|»» session_id|string|true|none|none|
+|»» session_name|string¦null|true|none|none|
+|»» task_name|string¦null|true|none|none|
+|»» left|string¦null|true|none|Why the run is left running; null = it can be stopped|
+
+#### Enumerated Values
+
+|Property|Value|
+|---|---|
+|left|in_use|
+|left|terminal|
+|left|offline|
+|left|in_use|
+|left|terminal|
+|left|offline|
+
+Status Code **401**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+<aside class="warning">
+To perform this operation, you must be authenticated by means of one of the following methods:
+bearerAuth
+</aside>
+
 ## What automation did for the caller, newest first
 
 > Code samples

@@ -364,6 +364,11 @@ export async function sendAgentTask(task: ScheduledTask, ctx: RunCtxLike): Promi
       await finalizeRun(token, 'failed', `agent_send_failed: ${errMsg}`)
       clearActive(sessionId, token)
     },
+    async markStopped(token, reason) {
+      await finalizeRun(token, 'cancelled', reason, { only_if_active: true })
+      removeRunContext(token)
+      clearActive(sessionId, token)
+    },
   }
 
   const deps: PipelineDeps = {

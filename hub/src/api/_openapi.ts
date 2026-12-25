@@ -512,6 +512,37 @@ openapi.openapi(dismissLocalRoute, async (c) => {
       404: { description: "No ledger rows for this counter key and caller", ...json(Err) },
     },
   });
+  const RunningRun = z.object({
+    session_id: z.string(),
+    session_name: z.string().nullable(),
+    task_name: z.string().nullable(),
+    left: z.enum(["in_use", "terminal", "offline"]).nullable().openapi({
+      description: "Why the run is left running; null = it can be stopped",
+    }),
+  });
+  register({
+    method: "get",
+    path: "/api/automation/running",
+    summary: "The caller's automated runs in progress that the stop switch covers",
+    ...base,
+    responses: {
+      200: { description: "Runs", ...json(z.object({ runs: z.array(RunningRun) })) },
+      401: { description: "Missing or invalid JWT", ...json(Err) },
+    },
+  });
+  register({
+    method: "post",
+    path: "/api/automation/running/stop",
+    summary: "Interrupt those runs (own account only; a session a person is using is left running)",
+    ...base,
+    responses: {
+      200: {
+        description: "What was stopped and what was left running",
+        ...json(z.object({ stopped: z.array(RunningRun), left: z.array(RunningRun) })),
+      },
+      401: { description: "Missing or invalid JWT", ...json(Err) },
+    },
+  });
 }
 // ── Throwaway-repo proof status (PTYCAP-05-04) ──────────────────────────────
 // Spec-only registration. The plain-Hono router in `./orchestrator-proof.ts` serves traffic.
