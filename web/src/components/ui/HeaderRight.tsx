@@ -165,6 +165,8 @@ function ProfileMenu({ user, onNavigate, signOut, token }: { user: AuthUser; onN
               </div>
             )}
           </div>
+          {/* Phones only: the top bar has no room for a sixth icon, so Activity is here. */}
+          <button role="menuitem" onClick={() => go("#/activity")} className="md:hidden w-full text-left px-3 py-2.5 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]/40 hover:text-[var(--text-primary)] transition-colors">Activity</button>
           <button role="menuitem" onClick={() => go("#/settings?tab=profile")} className="w-full text-left px-3 py-2 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]/40 hover:text-[var(--text-primary)] transition-colors">Profile</button>
           <a
             role="menuitem"
