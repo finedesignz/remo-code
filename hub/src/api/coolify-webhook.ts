@@ -278,7 +278,8 @@ export async function triageLogsFor(
   applicationUuid: string,
   fetchSnippet: (applicationUuid: string) => Promise<string> = fetchTriageLogSnippet,
 ): Promise<string> {
-  if (!(await isHubOperator(userId))) return '[log_unavailable: operator_only]'
+  // A failed lookup withholds the logs; it must not stop the triage itself.
+  if (!(await isHubOperator(userId).catch(() => false))) return '[log_unavailable: operator_only]'
   return fetchSnippet(applicationUuid)
 }
 
