@@ -38,20 +38,14 @@ github.get('/callback', async (c) => {
   const installationId = Number(installationIdStr)
   if (!Number.isFinite(installationId)) return c.redirect('/#/supervisor?github=error&msg=bad_installation_id')
 
-  // Resolve user: prefer state JWT, fall back to single-user lookup.
+  // Only the signed state from /install_url says who is asking. With none (an install
+  // started on github.com) the operator's Machines page or /sync picks it up.
   let userId: string | null = null
   if (state) {
-    try { userId = verifyJwt(state).sub } catch {}
-  }
-  if (!userId) {
-    // Single-tenant fallback: only safe when there's exactly one user in the DB.
-    const { countUsers } = await import('../db/dal')
-    const { sql } = await import('../db/postgres')
-    const count = await countUsers()
-    if (count === 1) {
-      const rows = await sql`SELECT id FROM users LIMIT 1`
-      userId = rows[0]?.id ?? null
-    }
+    try {
+      const claims = verifyJwt(state)
+      if (claims.role === 'install') userId = claims.sub
+    } catch {}
   }
   if (!userId) return c.redirect('/#/supervisor?github=error&msg=no_user_context')
   // The installation id comes from the URL and nothing proves the caller controls
