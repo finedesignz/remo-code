@@ -21,6 +21,7 @@ import {
 } from '../db/scheduled-tasks-dal.ts'
 import { boundReason, type ScheduleRule } from './schedule-rules.ts'
 import { isOverCostCap } from '../dispatch/gates.ts'
+import { accountTokenCapCheck } from '../dispatch/account-caps.ts'
 import { isAutomationHalted } from '../dispatch/automation-controls.ts'
 import { resolveTargets, type ResolvedTarget } from './targets.ts'
 import * as registry from './registry.ts'
@@ -134,6 +135,12 @@ export async function fire(taskId: string): Promise<void> {
     const preHalt = await isAutomationHalted({ userId: task.user_id, sessionId: taskSessionId(task) })
     if (preHalt.halted) {
       log.warn('scheduler.dispatcher.once_not_claimed_halted', { task_id: taskId, scope: preHalt.scope })
+      return
+    }
+    // Same for the account's own daily cap: unclaimed, the task runs once the day rolls over.
+    const preCap = await accountTokenCapCheck(task.user_id)
+    if (!preCap.ok) {
+      log.warn('scheduler.dispatcher.once_not_claimed_capped', { task_id: taskId, reason: preCap.reason })
       return
     }
     let claimed = false
@@ -452,6 +459,31 @@ async function fireTask(task: ScheduledTask, opts: FireOpts): Promise<{ runIds: 
     } catch (err: any) {
       void finalizeRun(run.id, 'failed', err?.message || 'triage_import_failed')
     }
+    if (!opts.skipCronUpdate) updateFireTimestamps(task.id, now)
+    runIds.push(run.id)
+    return { runIds }
+  }
+
+  // GOV-05: the account's own daily token cap. Here as well as in the machine gate so task types
+  // that never reach a gate list (teab) are refused too.
+  const own = await accountTokenCapCheck(userId)
+  if (!own.ok) {
+    log.warn('scheduler.dispatcher.skipped_account_cap', { task_id: task.id, user_id: userId, reason: own.reason })
+    const run = await insertRunV2({
+      task_id: task.id,
+      user_id: userId,
+      status: 'skipped',
+      scheduled_for: now,
+      target_kind: task.target_kind,
+      target_id: task.target_id,
+      triggered_by_run_id: opts.triggeredByRunId ?? null,
+      error: own.reason,
+    })
+    broadcastScheduledRun(userId, {
+      type: 'scheduled_run_finished',
+      run_id: run.id, task_id: task.id, status: 'skipped', error: own.reason,
+    })
+    void onRunFinalized(task, run.id, 'skipped', own.reason)
     if (!opts.skipCronUpdate) updateFireTimestamps(task.id, now)
     runIds.push(run.id)
     return { runIds }

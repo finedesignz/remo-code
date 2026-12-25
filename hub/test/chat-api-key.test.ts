@@ -54,6 +54,16 @@ mock.module('../src/dispatch/gates.ts', () => ({
   dailyTokenCapGate: blockable(realGates.dailyTokenCapGate),
 }));
 
+// The stop switch and the account cap are read from the database; here the gate is a switch of its own.
+const realControls = await import('../src/dispatch/automation-controls');
+mock.module('../src/dispatch/automation-controls.ts', () => ({
+  ...realControls,
+  automationKillSwitchGate: {
+    ...realControls.automationKillSwitchGate,
+    check: async () => (gateBlock === 'kill' ? { ok: false, reason: 'automation_halted:user' } : { ok: true }),
+  },
+}));
+
 const { chatApiKeyMiddleware } = await import('../src/auth/chat-api-key');
 const { chat, chatSseConfig, __chatStreamCountForTests, __resetChatSendLedgerForTests } = await import('../src/api/chat');
 const { authMiddleware } = await import('../src/auth/middleware');
@@ -158,6 +168,14 @@ describe('send path', () => {
     expect(sent.length).toBe(0);
     expect(inserted.length).toBe(0);
   });
+  test('the stop switch refuses a chat key send, nothing forwarded', async () => {
+    gateBlock = 'kill';
+    const res = await buildApp().request('/api/chat/sessions/s1/messages', post({ content: 'go' }));
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ error: 'send_refused', reason: 'automation_halted:user' });
+    expect(sent).toEqual([]);
+  });
+
   test('pty-interactive session refused (automation never drives a PTY)', async () => {
     registerChannel('spty', 'u1', fakeWs as any);
     const r = await buildApp().request('/api/chat/sessions/spty/messages', post({ content: 'x' }));

@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { accountTokenCapCheck } from '../dispatch/account-caps.ts'
 import { z } from 'zod'
 import { createSession, getSession, deleteSession, updateSessionToken, markSessionDisconnected, getPendingPrompts, dismissLocalSession, setSessionAutoNudge, setSessionRunnerType, getSessionPtyIdentity, setSessionSkipPermissions, getSessionSkipPermissions, getSessionSkipPermissionsByRepo, getCoolifyAppByRepoKey } from '../db/dal'
 import { parseGitRemote } from '../lib/repo-key.ts'
@@ -381,6 +382,9 @@ sessions.post('/heal', async (c) => {
   if (halt.halted) {
     return c.json({ error: 'automation_halted', reason: `automation_halted:${halt.scope}` }, 503)
   }
+  // GOV-05: this route starts work outside every gate list, so the account's daily cap is read here.
+  const ownCap = await accountTokenCapCheck(userId)
+  if (!ownCap.ok) return c.json({ error: 'account_cap', reason: ownCap.reason }, 503)
   // QC M2: scoped by user - `repo` is caller-supplied and two users must never share (or exhaust) one budget.
   const healCounterKey = `heal:${userId}:${repo}`
   const healToken = `heal:${randomUUID()}`

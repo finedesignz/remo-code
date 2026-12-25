@@ -12,8 +12,8 @@ Source: `../PROJECT.md` item 4 ("org spend ledger, policy caps, audit, kill swit
 | CAPS-01 | See and reset the lifetime turn counters | draft #607 |
 | AUD-01 | Download the audit trail | GOV-01, draft #608 |
 | AUD-02 | Keep the audit trail for a stated time | GOV-02, built (default in GOV-ROADMAP.md) |
-| CAPS-02 | Set policy caps per account, not only by hub env | open |
-| CAPS-03 | A counter policy for the `taskqc:` and cap-hit QC keys | open (default in GOV-ROADMAP.md) |
+| CAPS-02 | Set policy caps per account, not only by hub env | GOV-05, built |
+| CAPS-03 | A counter policy for the `taskqc:` and cap-hit QC keys | closed: no change, owner-only reset stays |
 | STOP-01 | Opt-in: a stop also cancels turns already running | open, needs automation ownership per run first |
 | SPEND-01 | Spend ledger over time, per account | GOV-03, built |
 | SPEND-02 | The same per organization | blocked: there are no organizations until milestone TENANT |

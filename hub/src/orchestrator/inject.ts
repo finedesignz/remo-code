@@ -464,7 +464,8 @@ async function maybeAutospawnOffline(
       const isCostCap =
         reason.startsWith('over_daily_cost_cap') ||
         reason.startsWith('programmatic_credit_halt') ||
-        reason.startsWith('over_daily_token_cap')
+        reason.startsWith('over_daily_token_cap') ||
+        reason.startsWith('over_account_token_cap')
       return isCostCap ? { kind: 'refused_cost_cap', reason } : { kind: 'refused', reason }
     }
     case 'failed':

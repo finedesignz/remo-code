@@ -2238,6 +2238,210 @@ To perform this operation, you must be authenticated by means of one of the foll
 bearerAuth
 </aside>
 
+## The caller's own automation caps
+
+> Code samples
+
+```shell
+# You can also use wget
+curl -X GET https://app.remo-code.com/api/automation/caps \
+  -H 'Accept: application/json' \
+  -H 'Authorization: Bearer {access-token}'
+
+```
+
+```javascript
+
+const headers = {
+  'Accept':'application/json',
+  'Authorization':'Bearer {access-token}'
+};
+
+fetch('https://app.remo-code.com/api/automation/caps',
+{
+  method: 'GET',
+
+  headers: headers
+})
+.then(function(res) {
+    return res.json();
+}).then(function(body) {
+    console.log(body);
+});
+
+```
+
+`GET /api/automation/caps`
+
+daily_tokens refuses new automated work once today's tokens reach it (over_account_token_cap); lifetime_injects lowers the lifetime counter cap. null = not set. They only lower the hub's limits and never stop running work.
+
+> Example responses
+
+> 200 Response
+
+```json
+{
+  "daily_tokens": 1,
+  "lifetime_injects": 1,
+  "today_tokens": 0,
+  "hub": {
+    "daily_tokens": 1,
+    "lifetime_injects": 0
+  }
+}
+```
+
+<h3 id="the-caller's-own-automation-caps-responses">Responses</h3>
+
+|Status|Meaning|Description|Schema|
+|---|---|---|---|
+|200|[OK](https://tools.ietf.org/html/rfc7231#section-6.3.1)|Caps|Inline|
+|400|[Bad Request](https://tools.ietf.org/html/rfc7231#section-6.5.1)|invalid_input or above_hub_cap|Inline|
+|401|[Unauthorized](https://tools.ietf.org/html/rfc7235#section-3.1)|Missing or invalid session|Inline|
+
+<h3 id="the-caller's-own-automation-caps-responseschema">Response Schema</h3>
+
+Status Code **200**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» daily_tokens|integer¦null|true|none|none|
+|» lifetime_injects|integer¦null|true|none|none|
+|» today_tokens|number|true|none|none|
+|» hub|object|true|none|none|
+|»» daily_tokens|integer¦null|true|none|none|
+|»» lifetime_injects|number|true|none|none|
+
+Status Code **400**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+Status Code **401**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+<aside class="warning">
+To perform this operation, you must be authenticated by means of one of the following methods:
+bearerAuth
+</aside>
+
+## Set the caller's own automation caps
+
+> Code samples
+
+```shell
+# You can also use wget
+curl -X PUT https://app.remo-code.com/api/automation/caps \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json' \
+  -H 'Authorization: Bearer {access-token}'
+
+```
+
+```javascript
+const inputBody = '{
+  "daily_tokens": 1,
+  "lifetime_injects": 1
+}';
+const headers = {
+  'Content-Type':'application/json',
+  'Accept':'application/json',
+  'Authorization':'Bearer {access-token}'
+};
+
+fetch('https://app.remo-code.com/api/automation/caps',
+{
+  method: 'PUT',
+  body: inputBody,
+  headers: headers
+})
+.then(function(res) {
+    return res.json();
+}).then(function(body) {
+    console.log(body);
+});
+
+```
+
+`PUT /api/automation/caps`
+
+daily_tokens refuses new automated work once today's tokens reach it (over_account_token_cap); lifetime_injects lowers the lifetime counter cap. null = not set. They only lower the hub's limits and never stop running work.
+
+> Body parameter
+
+```json
+{
+  "daily_tokens": 1,
+  "lifetime_injects": 1
+}
+```
+
+<h3 id="set-the-caller's-own-automation-caps-parameters">Parameters</h3>
+
+|Name|In|Type|Required|Description|
+|---|---|---|---|---|
+|body|body|object|false|none|
+|» daily_tokens|body|integer¦null|true|none|
+|» lifetime_injects|body|integer¦null|true|none|
+
+> Example responses
+
+> 200 Response
+
+```json
+{
+  "daily_tokens": 1,
+  "lifetime_injects": 1,
+  "today_tokens": 0,
+  "hub": {
+    "daily_tokens": 1,
+    "lifetime_injects": 0
+  }
+}
+```
+
+<h3 id="set-the-caller's-own-automation-caps-responses">Responses</h3>
+
+|Status|Meaning|Description|Schema|
+|---|---|---|---|
+|200|[OK](https://tools.ietf.org/html/rfc7231#section-6.3.1)|Caps|Inline|
+|400|[Bad Request](https://tools.ietf.org/html/rfc7231#section-6.5.1)|invalid_input or above_hub_cap|Inline|
+|401|[Unauthorized](https://tools.ietf.org/html/rfc7235#section-3.1)|Missing or invalid session|Inline|
+
+<h3 id="set-the-caller's-own-automation-caps-responseschema">Response Schema</h3>
+
+Status Code **200**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» daily_tokens|integer¦null|true|none|none|
+|» lifetime_injects|integer¦null|true|none|none|
+|» today_tokens|number|true|none|none|
+|» hub|object|true|none|none|
+|»» daily_tokens|integer¦null|true|none|none|
+|»» lifetime_injects|number|true|none|none|
+
+Status Code **400**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+Status Code **401**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+<aside class="warning">
+To perform this operation, you must be authenticated by means of one of the following methods:
+bearerAuth
+</aside>
+
 <h1 id="remo-code-hub-orchestrator">orchestrator</h1>
 
 ## Read the caller's throwaway-repo proof run (latest plus up to 5 earlier runs)

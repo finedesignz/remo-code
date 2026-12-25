@@ -992,6 +992,34 @@ openapi.openAPIRegistry.registerPath({
   },
 });
 
+const accountCap = z.number().int().positive().nullable();
+const accountCapsView = z.object({
+  daily_tokens: accountCap,
+  lifetime_injects: accountCap,
+  today_tokens: z.number(),
+  hub: z.object({ daily_tokens: accountCap, lifetime_injects: z.number() }),
+});
+for (const method of ["get", "put"] as const) {
+  openapi.openAPIRegistry.registerPath({
+    method,
+    path: "/api/automation/caps",
+    tags: ["automation"],
+    summary: method === "get" ? "The caller's own automation caps" : "Set the caller's own automation caps",
+    description:
+      "daily_tokens refuses new automated work once today's tokens reach it (over_account_token_cap); " +
+      "lifetime_injects lowers the lifetime counter cap. null = not set. They only lower the hub's limits and never stop running work.",
+    security: [{ bearerAuth: [] }],
+    ...(method === "put"
+      ? { request: { body: { content: { "application/json": { schema: z.object({ daily_tokens: accountCap, lifetime_injects: accountCap }) } } } } }
+      : {}),
+    responses: {
+      200: { description: "Caps", content: { "application/json": { schema: accountCapsView } } },
+      400: { description: "invalid_input or above_hub_cap", content: { "application/json": { schema: z.object({ error: z.string() }) } } },
+      401: { description: "Missing or invalid session", content: { "application/json": { schema: z.object({ error: z.string() }) } } },
+    },
+  });
+}
+
 // ── Orchestrator run-log (OBSRV-01 / RUNLOG-01/02) ──────────────────────────
 // Spec-only registration — the plain-Hono router in `./orchestrator.ts` serves
 // traffic. This contributes to the OpenAPI spec without duplicating handler logic.
