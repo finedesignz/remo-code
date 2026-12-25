@@ -9,7 +9,7 @@ const React = await import('react')
 const { act } = React
 const { createRoot } = await import('react-dom/client')
 const { NewSessionModal, newSessionError } = await import('../src/components/NewSessionModal')
-const { repoBaseSession } = await import('../src/lib/session-list')
+const { repoBaseSession, remoteIsRepo } = await import('../src/lib/session-list')
 
 const REPO = { repo_key: 'github://acme/app', status: 'offline', last_activity: null, created_at: '', hostname: 'box' }
 const primary: any = { id: 'p', name: 'app', session_handle: null, project_dir: 'C:/gh/app', ...REPO }
@@ -58,5 +58,21 @@ describe('NewSessionModal', () => {
   test('refusals read as plain words', () => {
     expect(newSessionError('at_capacity', { scope: 'repo', cap: 4 })).toContain('limit of 4')
     expect(newSessionError('something_new')).toBe('Could not create the session.')
+  })
+})
+
+describe('another clone of the same repo', () => {
+  const base = { id: 'a', project_dir: 'D:\\a\\app', hostname: null, repo_key: 'github://o/app', session_handle: null, kind: 'repo' } as any
+  const ref = { ident: 'github://o/app', path: 'D:\\b\\app', hostname: null }
+  test('does not lend its session to this folder', () => {
+    expect(repoBaseSession([base], ref, ['D:\\a\\app', 'D:\\b\\app'])).toBeNull()
+  })
+  test('a primary in an unlisted folder is still used', () => {
+    expect(repoBaseSession([base], ref, ['D:\\b\\app'])?.id).toBe('a')
+  })
+  test('a remote matches only its exact repo', () => {
+    expect(remoteIsRepo('https://github.com/o/app-web.git', 'o/app')).toBe(false)
+    expect(remoteIsRepo('git@github.com:o/app.git', 'o/app')).toBe(true)
+    expect(remoteIsRepo('https://github.com/O/App/', 'o/app')).toBe(true)
   })
 })

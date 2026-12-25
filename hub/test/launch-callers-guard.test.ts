@@ -160,6 +160,18 @@ describe('MSESS-11: every session start goes through the session caps', () => {
     expect(src.indexOf('INSERT INTO session_runs')).toBeGreaterThan(check)
   })
 
+  test('no new session.start appears unreviewed, also in a file that already reserves', () => {
+    const counts = Object.fromEntries(rel()
+      .map((f) => [f, code(f).match(/['"`]session\.start['"`]/g)?.length ?? 0] as const)
+      .filter(([, n]) => n > 0))
+    // A new one must reserve a run (reserveSessionSlot) before it sends, then be counted here.
+    expect(counts).toEqual({
+      'api/sessions.ts': 2, 'api/supervisors.ts': 1, 'dispatch/spawn-on-error.ts': 1,
+      'orchestrator/auto-launch.ts': 1, 'orchestrator/orphan-resume.ts': 1, 'telegram/launch.ts': 1,
+      'ws/supervisor-protocol.ts': 1,
+    })
+  })
+
   test('every session.start sender reserves a run first', () => {
     // The orchestrator launcher is the exception named above.
     const senders = rel().filter((f) =>
