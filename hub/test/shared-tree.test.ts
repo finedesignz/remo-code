@@ -56,9 +56,6 @@ maybe('shared working tree (real Postgres, isolated schema)', () => {
     const { runMigrations } = await import('../src/db/migrate.ts')
     await runMigrations()
     await runMigrations()
-    // Kept in schema.sql until the second MSESS-01 deploy; they forbid a second row.
-    await sql`DROP INDEX IF EXISTS idx_sessions_user_project_unique`
-    await sql`DROP INDEX IF EXISTS idx_sessions_user_repo_key`
     tree = await import('../src/sessions/shared-tree.ts')
   }, 120_000)
 
