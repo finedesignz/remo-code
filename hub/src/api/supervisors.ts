@@ -211,6 +211,7 @@ supervisors.post('/:id/start', async (c) => {
     }
     return c.json({
       error: 'at_capacity',
+      scope: reservation.scope,
       running: reservation.running,
       cap: reservation.cap,
     }, 429)
