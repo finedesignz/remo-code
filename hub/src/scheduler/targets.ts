@@ -9,7 +9,7 @@ import type { ServerWebSocket } from 'bun'
 import type { ScheduledTask, TargetKind } from '../db/scheduled-tasks-dal.ts'
 import { sql } from '../db/postgres.ts'
 import { getChannel } from '../ws/registry.ts'
-import { isForeignSession } from '../auth/ownership.ts'
+import { isForeignSession, isForeignSupervisor } from '../auth/ownership.ts'
 import {
   getSupervisor,
   listOnlineSupervisorIdsForUser,
@@ -48,6 +48,7 @@ export async function resolveTargets(
       if (!sup) return []
       const entry = getSupervisor(sup)
       if (entry?.userId && entry.userId !== userId) return []
+      if (!entry && (await isForeignSupervisor(userId, sup))) return []
       return [{
         kind: 'supervisor',
         supervisorId: sup,
