@@ -142,7 +142,7 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   (step-up / recent-auth gated; `re_auth_required` surfaces the fresh-magic-link hint inline),
   then the supervisor rescans. The first-run wizard still seeds the initial root (hub URL + API
   key + ≥1 root).
-- **Usage** — the automation stop switch (`AutomationSwitchCard`), then a single "Claude Usage and Cost Controls" card (thresholds + daily cost cap merged);
+- **Usage** — the automation stop switch (`AutomationSwitchCard`), the automation run limits with reset (`AutomationCountersCard`, hidden until something is counted), then a single "Claude Usage and Cost Controls" card (thresholds + daily cost cap merged);
   token counts under the `$` figures; autosave.
 - **Profile** — display name + timezone (autosave); no Telegram card (the hub `/api/telegram/*`
   bridge still runs — see telegram-bridge.md). Default session falls back to the orchestrator
@@ -306,7 +306,7 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   garbage or non-positive becomes 60 with a warning, never "off"; clamped to 100) is the percent of the daily
   token ceiling at which the owner is emailed once per local day. Routes (all under `/api/automation`,
   `hub/src/api/automation.ts`): `GET /kill-switch`, `POST /kill-switch/engage`, `POST /kill-switch/release`,
-  `POST /lifetime/reset`. Details: [docs/usage-cost.md](docs/usage-cost.md) "PTYCAP Phase 4".
+  `GET /lifetime` (counter list), `POST /lifetime/reset`. Details: [docs/usage-cost.md](docs/usage-cost.md) "PTYCAP Phase 4".
 - **Task QC auditor (milestone PTYCAP Phase 8)** - four env vars, all read at call time in
   `hub/src/task-qc/flags.ts`. **`REMO_TASK_QC_ENABLED`** (`1|true|yes|on`; default **OFF**): OFF is a true
   no-op (no seed DB calls, a left-behind `task_qc` row is never armed, no email). **`REMO_TASK_QC_AUTOFIX`**

@@ -2130,6 +2130,102 @@
         }
       }
     },
+    "/api/automation/lifetime": {
+      "get": {
+        "summary": "List the caller's lifetime automation counters that have a non-zero count",
+        "tags": [
+          "automation"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The cap, and up to 100 counters with the highest count first. used is what the lifetime gate counts since the key's last reset. total also counts keys past the list limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "cap": {
+                      "type": "number"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "counters": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "counter_key": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "task",
+                              "session",
+                              "heal",
+                              "triage",
+                              "task_qc",
+                              "corch",
+                              "other"
+                            ]
+                          },
+                          "name": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "used": {
+                            "type": "integer"
+                          },
+                          "last_inject_at": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "counter_key",
+                          "kind",
+                          "name",
+                          "used",
+                          "last_inject_at"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "cap",
+                    "total",
+                    "counters"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/automation/lifetime/reset": {
       "post": {
         "summary": "Append a lifetime-counter reset marker (requires a login under 15 minutes old)",

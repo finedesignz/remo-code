@@ -499,6 +499,35 @@ openapi.openapi(dismissLocalRoute, async (c) => {
     },
   });
   register({
+    method: "get",
+    path: "/api/automation/lifetime",
+    summary: "List the caller's lifetime automation counters that have a non-zero count",
+    ...base,
+    responses: {
+      200: {
+        description:
+          "The cap, and up to 100 counters with the highest count first. used is what the lifetime gate counts since " +
+          "the key's last reset. total also counts keys past the list limit.",
+        ...json(
+          z.object({
+            cap: z.number(),
+            total: z.number().int(),
+            counters: z.array(
+              z.object({
+                counter_key: z.string(),
+                kind: z.enum(["task", "session", "heal", "triage", "task_qc", "corch", "other"]),
+                name: z.string().nullable(),
+                used: z.number().int(),
+                last_inject_at: z.string(),
+              }),
+            ),
+          }),
+        ),
+      },
+      401: { description: "Missing or invalid JWT", ...json(Err) },
+    },
+  });
+  register({
     method: "post",
     path: "/api/automation/lifetime/reset",
     summary: "Append a lifetime-counter reset marker (requires a login under 15 minutes old)",
