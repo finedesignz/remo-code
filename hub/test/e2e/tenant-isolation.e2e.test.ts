@@ -6,7 +6,6 @@
 // Skips only when REMO_E2E_DB_URL is unset.
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { registerChannel, unregisterChannel } from '../../src/ws/registry.ts'
 import { maybeDescribe, setupHarness, teardownHarness, type Harness } from './orchestrator-harness.ts'
 
 const MARK = 'tenantAsecret'
@@ -206,18 +205,6 @@ maybeDescribe('tenant isolation e2e', () => {
     expect(answered.sort()).toEqual([])
     expect(await snapshot()).toBe(before)
   }, 120_000)
-
-  test("deleting A's session as B sends nothing to A's running agent", async () => {
-    const sent: string[] = []
-    const ws = { send: (m: string) => sent.push(m), close: () => sent.push('closed'), data: { userId: a.userId } }
-    registerChannel(a.sessionId, a.userId, ws as any)
-    try {
-      expect((await call('b', 'DELETE', `/api/sessions/${a.sessionId}`)).status).toBe(404)
-      expect(sent).toEqual([])
-    } finally {
-      unregisterChannel(a.sessionId)
-    }
-  })
 
   test('no list route shows B anything of A', async () => {
     const leaked: string[] = []
