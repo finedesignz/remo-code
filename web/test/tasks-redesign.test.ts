@@ -19,12 +19,12 @@ import { isInternalTask } from '../src/components/SchedulesPage'
 
 describe('canonicalizeHash — Activity parked + sub-tab collapse', () => {
   test('#/tasks?tab=activity redirects to the parked #/activity route', () => {
-    expect(canonicalizeHash('#/tasks?tab=activity')).toBe('#/activity')
-    expect(canonicalizeHash('#/tasks?foo=1&tab=activity')).toBe('#/activity')
+    expect(canonicalizeHash('#/tasks?tab=activity')).toBe('#/activity?tab=runs')
+    expect(canonicalizeHash('#/tasks?foo=1&tab=activity')).toBe('#/activity?tab=runs')
   })
 
   test('legacy #/error-capture lands on the parked Activity route', () => {
-    expect(canonicalizeHash('#/error-capture')).toBe('#/activity')
+    expect(canonicalizeHash('#/error-capture')).toBe('#/activity?tab=runs')
   })
 
   test('other Tasks sub-tab deep links collapse to the single #/tasks page', () => {

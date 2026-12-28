@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "../../lib/ui/cn";
 import { MobileTopBar } from "./MobileTopBar";
-import { HomeIcon, SettingsIcon, TasksIcon } from "./NavIcons";
+import { ActivityIcon, HomeIcon, SettingsIcon, TasksIcon } from "./NavIcons";
 import { useVisualViewportHeight } from "../../hooks/useVisualViewportHeight";
 
 export interface AppShellSubTab {
@@ -31,7 +31,7 @@ export interface AppShellProps {
   children: ReactNode;
   /** Brand block (logo + name) rendered on the left of the header. */
   brand?: ReactNode;
-  /** Primary nav links (e.g. Home, Tasks, Settings). */
+  /** Primary nav links (e.g. Home, Tasks, Activity, Settings). */
   nav?: AppShellNavItem[];
   /** Right-side header slot — theme toggle, quota, profile menu, etc. */
   headerRight?: ReactNode;
@@ -78,26 +78,32 @@ function DesktopNavItem({ item }: { item: AppShellNavItem }) {
   const icon =
     item.key === "home" ? <HomeIcon size={16} />
     : item.key === "tasks" ? <TasksIcon size={16} />
+    : item.key === "activity" ? <ActivityIcon size={16} />
     : item.key === "settings" ? <SettingsIcon size={16} />
     : null;
 
   const linkClass = cn(
-    "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm transition-colors",
+    "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm transition-colors max-lg:justify-center max-lg:min-w-11 max-lg:min-h-11",
     item.active
       ? "bg-blue-600/20 ring-1 ring-blue-500/30 text-blue-300"
       : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)]/40"
   );
 
+  // md to lg shows icons only: the labelled links do not fit beside the header cluster.
+  const label = <span className="hidden lg:inline">{item.label}</span>;
+
   if (!hasMenu) {
     return (
-      <a href={item.href} className={linkClass}>
+      <a href={item.href} className={linkClass} aria-label={item.label} title={item.label}>
         {icon}
-        {item.label}
+        {label}
       </a>
     );
   }
 
   const activeSubLabel = item.subTabs!.find((t) => t.key === item.activeSubTab)?.label;
+
+  const name = activeSubLabel ? `${item.label} · ${activeSubLabel}` : item.label;
 
   return (
     <div ref={ref} className="relative">
@@ -105,13 +111,15 @@ function DesktopNavItem({ item }: { item: AppShellNavItem }) {
         type="button"
         onClick={() => setOpen((v) => !v)}
         className={linkClass}
+        aria-label={name}
+        title={name}
         aria-expanded={open}
         aria-haspopup="true"
       >
         {icon}
-        <span>{item.label}</span>
+        {label}
         {activeSubLabel && (
-          <span className="text-[var(--text-secondary)]/70">· {activeSubLabel}</span>
+          <span className="hidden lg:inline text-[var(--text-secondary)]/70">· {activeSubLabel}</span>
         )}
         <svg
           width="12" height="12" viewBox="0 0 12 12" fill="none"
@@ -159,13 +167,13 @@ function DesktopNavItem({ item }: { item: AppShellNavItem }) {
 }
 
 /**
- * AppShell — header + main + (desktop-only) footer scaffold for the 3 new top-level pages.
+ * AppShell — header + main + (desktop-only) footer scaffold for the top-level pages.
  *
  * Header items: nav links highlight when `item.active` is true. The "Settings" nav link
  * IS the gear/settings entrypoint (no separate icon — relocated from PR #88).
  *
- * Mobile (`< md`): the Home / Tasks / Settings nav collapses behind a hamburger
- * button that opens a left slide-over flyout. Desktop keeps the inline nav.
+ * Mobile (`< md`): the same nav renders as the row of icon buttons in
+ * `MobileTopBar`. Desktop keeps the inline nav.
  */
 export function AppShell({
   children,

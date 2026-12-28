@@ -13,7 +13,7 @@
  */
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-at-least-32-chars-long-aaaaaaaa'
 
-import { describe, test, expect, beforeEach, afterAll } from 'bun:test'
+import { describe, test, expect, beforeEach, afterAll, mock } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { resolve as resolvePath } from 'node:path'
 import { dispatchTriage } from '../src/api/coolify-webhook.ts'
@@ -24,6 +24,12 @@ import { sinkFor } from '../src/heal/sinks/index.ts'
 import type { CoolifyDeps } from '../src/heal/sinks/coolify.ts'
 import type { HealDeps, AutospawnDeps } from '../src/heal/route.ts'
 import { reapStaleRuns } from '../src/scheduler/run-reaper.ts'
+// The account under test is the hub operator; who may not is covered by e2e/id-ownership.
+mock.module('../src/auth/ownership.ts', () => ({
+  isHubOperator: async () => true,
+  isForeignSession: async () => false,
+}))
+
 
 const pad = (short: string, len: number) => short.padEnd(len, '0')
 const padUuid = (short: string) => `${short}-0000-4000-8000-000000000000`

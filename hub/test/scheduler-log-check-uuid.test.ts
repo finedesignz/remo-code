@@ -23,6 +23,12 @@ const SESSION_NOREPO = 'sess_norepo'
 const finals: { runId: string; status: string; error: string | null }[] = []
 
 const realDal = await import(`../src/db/dal.ts?real=${Date.now()}`)
+// The account under test is the hub operator; who may not is covered by e2e/id-ownership.
+mock.module('../src/auth/ownership.ts', () => ({
+  isHubOperator: async () => true,
+  isForeignSession: async () => false,
+}))
+
 mock.module('../src/db/dal.ts', () => ({
   ...realDal,
   getSession: async (id: string, userId: string) => {

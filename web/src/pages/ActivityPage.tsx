@@ -1,21 +1,20 @@
 /**
- * Parked Activity route (`#/activity`).
+ * Activity (`#/activity`): two read-only feeds.
+ *   Receipts  - everything automation did for the account (`GET /api/receipts`).
+ *   Task runs - every scheduled-task run with its output (`GET /api/tasks/activity`), `?tab=runs`.
  *
- * The Tasks page collapsed to a single page and dropped its sub-tabs. Activity
- * is NOT deleted — it is parked here standalone (the `GET /api/tasks/activity`
- * endpoint + `ActivityTab` component are unchanged). This is the seed for a
- * future GLOBAL activity log (all activity, not just scheduled-task runs); the
- * data source will widen later. Do not delete.
- *
- * `#/tasks?tab=activity` redirects here for back-compat (see TasksPage).
+ * `#/tasks?tab=activity` redirects here for old links (see App.tsx).
  */
+import { useState } from "react";
 import type { AuthUser } from "../lib/auth";
 import { AppShell } from "../components/ui/AppShell";
 import { Brand } from "../components/ui/Brand";
 import { ErrorBoundary } from "../components/ui/ErrorBoundary";
 import { HeaderRight } from "../components/ui/HeaderRight";
+import { Tabs } from "../components/ui/Tabs";
+import { ReceiptsFeed } from "../components/ReceiptsFeed";
 import { useWebSocketContext } from "../hooks/useWebSocket";
-import { activeTopRoute, buildTopNav } from "../lib/ui/nav";
+import { activeTopRoute, buildTopNav, readTabParam, writeTabParam } from "../lib/ui/nav";
 import { ActivityTab } from "./tasks/ActivityTab";
 
 interface Props {
@@ -27,29 +26,43 @@ interface Props {
 
 export function ActivityPage({ token, user, signOut, onNavigate }: Props) {
   const { subscribe } = useWebSocketContext();
-  // Not a top-level nav target yet — Activity is parked pending the global
-  // activity-log repurpose. Nav highlights none of Home/Tasks/Settings.
-  const nav = buildTopNav(activeTopRoute());
+  const [tab, setTab] = useState(() => (readTabParam() === "runs" ? "runs" : "receipts"));
 
   return (
     <AppShell
       brand={<Brand />}
-      nav={nav}
+      nav={buildTopNav(activeTopRoute())}
       headerRight={<HeaderRight token={token} user={user} signOut={signOut} onNavigate={onNavigate} subscribe={subscribe} />}
     >
       <div className="px-4 md:px-6 py-6 space-y-4">
-        <div className="flex items-center gap-3 flex-wrap">
-          <h1 className="text-lg font-semibold text-[var(--text-primary)]">Activity</h1>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-blue-600/20 text-blue-300 ring-1 ring-blue-500/30">
-            Moving soon — becoming a global activity log
-          </span>
-          <a href="#/tasks" className="text-xs text-blue-400 hover:text-blue-300 underline ml-auto">
-            ← Back to Tasks
-          </a>
-        </div>
-        <ErrorBoundary tabKey="activity">
-          <ActivityTab token={token} />
-        </ErrorBoundary>
+        <h1 className="text-lg font-semibold text-[var(--text-primary)]">Activity</h1>
+        <Tabs
+          activeKey={tab}
+          onChange={(key) => {
+            setTab(key);
+            writeTabParam(key);
+          }}
+          tabs={[
+            {
+              key: "receipts",
+              label: "Receipts",
+              content: (
+                <ErrorBoundary tabKey="receipts">
+                  <ReceiptsFeed token={token} />
+                </ErrorBoundary>
+              ),
+            },
+            {
+              key: "runs",
+              label: "Task runs",
+              content: (
+                <ErrorBoundary tabKey="activity">
+                  <ActivityTab token={token} />
+                </ErrorBoundary>
+              ),
+            },
+          ]}
+        />
       </div>
     </AppShell>
   );
