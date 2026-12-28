@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import {
   listSupervisorsForUser, getSupervisor, listRunsForSupervisor,
-  setSupervisorOverride, setPreferredSupervisor, setSupervisorRoots,
+  setSupervisorOverride, setPreferredSupervisor, setSupervisorRoots, getInstallation,
 } from '../db/supervisor-dal'
 import { validateRoots } from '../lib/roots-validate'
 import { getSessionSkipPermissionsByRepo } from '../db/dal'
@@ -164,6 +164,10 @@ supervisors.post('/:id/clone', async (c) => {
   const root = (a.row.roots && a.row.roots[0]) as string | undefined
   if (!root) return c.json({ error: 'supervisor has no configured roots' }, 400)
   const target = `${root.replace(/[/\\]+$/, '')}/${body.data.target_dir_name}`
+  // The installation id comes from the body: it must be one linked to this account.
+  if (!(await getInstallation(Number(body.data.installation_id), a.userId))) {
+    return c.json({ error: 'installation_not_found' }, 404)
+  }
   const cloneUrl = await mintTokenizedCloneUrl(body.data.installation_id, body.data.owner, body.data.repo)
   try {
     const res: any = await sendRequest(a.supervisorId, {
