@@ -80,6 +80,12 @@ const PROJECT = {
 // Module mocks (real modules cache-busted + spread)
 // ---------------------------------------------------------------------------
 const realDal = await import(`../src/db/dal.ts?bust=${Date.now()}`)
+// The account under test is the hub operator; who may not is covered by e2e/id-ownership.
+mock.module('../src/auth/ownership.ts', () => ({
+  isHubOperator: async () => true,
+  isForeignSession: async () => false,
+}))
+
 mock.module('../src/db/dal.ts', () => ({
   ...realDal,
   claimDeployFailure: async (...a: unknown[]) => {

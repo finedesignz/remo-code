@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { CodeSession } from '../hooks/useSessions'
 import { githubOwnerRepo } from '../hooks/useSessions'
 import { sessionLabel } from './SessionDropdown'
+import { sessionTitle } from '../lib/session-list'
 
 /**
  * SessionAvatar — a square per-project icon used in the COLLAPSED sidebar rail
@@ -44,7 +45,9 @@ interface Props {
 export function SessionAvatar({ session, size = 28, className = '' }: Props) {
   const [imgFailed, setImgFailed] = useState(false)
   const ownerRepo = githubOwnerRepo(session)
+  // Glyph and hue follow the repo; the accessible name follows the session.
   const label = ownerRepo ?? sessionLabel(session)
+  const title = sessionTitle(session)
   const owner = session.github_owner ?? null
   const avatarUrl = owner ? `https://github.com/${encodeURIComponent(owner)}.png?size=64` : null
 
@@ -58,8 +61,8 @@ export function SessionAvatar({ session, size = 28, className = '' }: Props) {
     return (
       <img
         src={avatarUrl}
-        alt={label}
-        title={label}
+        alt={title}
+        title={title}
         width={size}
         height={size}
         style={box}
@@ -78,8 +81,8 @@ export function SessionAvatar({ session, size = 28, className = '' }: Props) {
   }
   return (
     <span
-      aria-label={label}
-      title={label}
+      aria-label={title}
+      title={title}
       style={mono}
       className={`inline-flex items-center justify-center font-semibold leading-none shrink-0 select-none ${className}`}
     >
