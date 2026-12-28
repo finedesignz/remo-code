@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
-import { useSessions } from '../hooks/useSessions'
+import { useSessions, type CodeSession } from '../hooks/useSessions'
 import { useSupervisors } from '../hooks/useSupervisors'
 import { useWebSocketContext } from '../hooks/useWebSocket'
 import { Modal, Button, Tooltip } from './ui'
 import { SessionActionButton } from './SessionActionButton'
-import { isWorktreeOrNonCanonicalRepo } from '../lib/session-list'
+import { RepoSessionList } from './RepoSessionList'
+import { isSessionOnline, isWorktreeOrNonCanonicalRepo, repoRowSessions } from '../lib/session-list'
 import { repoIdent as computeRepoIdent } from '../lib/repo-ident'
 import { useRepoGroups } from '../hooks/useRepoGroups'
 import { partitionIntoGroups } from '../lib/group-partition'
@@ -73,6 +74,7 @@ interface ActiveRun {
   started_at: string
   restart_count: number
   state?: string
+  session_id?: string | null
 }
 
 type FilterKey = 'all' | 'running' | 'idle'
@@ -94,6 +96,7 @@ interface Row {
   run?: ActiveRun
   status: 'running' | 'idle' | 'starting' | 'error'
   lastSeen: number     // ms since epoch (run started_at or local last_commit) — for sort
+  sessions: CodeSession[]   // every session of the repo once it has more than its primary one
   repoIdent: string | null  // github://owner/repo or path://<abs>; null = ungroupable
 }
 
@@ -272,7 +275,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
   }, [searchOpen])
   const [sortKey, setSortKey] = useState<SortKey>('repo')
   const [sortDir, setSortDir] = useState<SortDir>('asc')
-  const { sessions } = useSessions(token, subscribe, connectionId)
+  const { sessions, launchSession, disconnectSession } = useSessions(token, subscribe, connectionId)
   const lastActivityByPath = useMemo(() => {
     const m = new Map<string, number>()
     // Guard: `sessions` is set from a fetch body in useSessions; a non-array
@@ -442,7 +445,10 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
     const seen = new Set<string>()
 
     // helper: locate run by repo_path
-    const runByPath = (p: string | null | undefined) => activeRuns.find((r) => r.repo_path === p)
+    // The row's run is the primary session's; additional sessions have their own nested rows.
+    const additional = new Set(sessions.filter((s) => s.session_handle).map((s) => s.id))
+    const runByPath = (p: string | null | undefined) =>
+      activeRuns.find((r) => r.repo_path === p && !(r.session_id && additional.has(r.session_id)))
     // helper: locate run by github full_name (matches via repo_path basename or local mapping)
     const runByLocal = (l: LocalRepo | undefined) => (l ? runByPath(l.path) : undefined)
 
@@ -490,6 +496,9 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
       const sessionLast = lastActivityByPath.get(l.path) || 0
       const runStart = run ? Date.parse(run.started_at) : 0
       const lastSeen = Math.max(sessionLast, runStart)
+      const repoIdent = matchedGh
+        ? computeRepoIdent({ owner: matchedGh.owner, repo: matchedGh.name })
+        : computeRepoIdent({ path: l.path })
       out.push({
         key,
         name: matchedGh?.full_name || l.name,
@@ -504,9 +513,8 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
         run,
         status,
         lastSeen,
-        repoIdent: matchedGh
-          ? computeRepoIdent({ owner: matchedGh.owner, repo: matchedGh.name })
-          : computeRepoIdent({ path: l.path }),
+        sessions: repoRowSessions(sessions, { ident: repoIdent, path: l.path, hostname: activeSupervisor?.hostname ?? null }),
+        repoIdent,
       })
     }
 
@@ -527,6 +535,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
         github: g,
         status: 'idle',
         lastSeen: 0,
+        sessions: [],
         repoIdent: computeRepoIdent({ owner: g.owner, repo: g.name }),
       })
     }
@@ -536,8 +545,9 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
     let filtered = q ? out.filter((r) => r.name.toLowerCase().includes(q) || (r.path || '').toLowerCase().includes(q)) : out
 
     // Filter chip
-    if (filter === 'running') filtered = filtered.filter((r) => r.status === 'running')
-    else if (filter === 'idle') filtered = filtered.filter((r) => r.status !== 'running')
+    const isRunning = (r: Row) => r.status === 'running' || r.sessions.some(isSessionOnline)
+    if (filter === 'running') filtered = filtered.filter(isRunning)
+    else if (filter === 'idle') filtered = filtered.filter((r) => !isRunning(r))
 
     // Type filter: repos = GitHub-keyed, folders = local-only
     if (typeFilter === 'repos') filtered = filtered.filter((r) => r.hasGithub)
@@ -559,7 +569,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
     })
 
     return filtered
-  }, [localRepos, githubRepos, activeRuns, selectedInstallationId, search, filter, typeFilter, sortKey, sortDir, lastActivityByPath])
+  }, [localRepos, githubRepos, activeRuns, selectedInstallationId, search, filter, typeFilter, sortKey, sortDir, lastActivityByPath, sessions, activeSupervisor?.hostname])
 
   // Partition the ALREADY-filtered rows into group sections (filter → partition,
   // so worktree-hidden rows never resurface as members). A repo in N groups
@@ -590,6 +600,22 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
       setInfo(`Chat for ${row.name} — session ${row.run.id.slice(0, 8)}`)
       setTimeout(() => setInfo(null), 2500)
     }
+  }
+
+  const showError = (msg: string) => { setError(msg); setTimeout(() => setError(null), 6000) }
+  const launchAdditional = async (s: CodeSession) => {
+    const r = await launchSession(s.id)
+    if (r.ok) return
+    showError(
+      r.error === 'session_handle_unsupported' ? 'Update the supervisor on this machine to start more than one session per repo.' :
+      r.error === 'at_capacity' ? 'Session limit reached. Disconnect a session first.' :
+      r.error === 'supervisor_offline' ? 'The machine this session runs on is offline.' :
+      `Could not start ${s.name}.`,
+    )
+  }
+  const disconnectAdditional = async (s: CodeSession) => {
+    const r = await disconnectSession(s.id)
+    if (!r.ok) showError(`Could not disconnect ${s.name}.`)
   }
 
   const startRow = (row: Row) => {
@@ -1011,6 +1037,8 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
                       onRowClick={() => handleRowClick(row)}
                       onStart={() => startRow(row)}
                       onStop={() => row.run && stopRun(row.run.id)}
+                      onLaunchSession={launchAdditional}
+                      onDisconnectSession={disconnectAdditional}
                       groups={groupsApi.groups}
                       memberGroupIds={row.repoIdent ? (groupsApi.identToGroupIds.get(row.repoIdent) ?? []) : []}
                       onToggleMembership={groupsApi.toggleMembership}
@@ -1031,6 +1059,8 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
                 onRowClick={() => handleRowClick(row)}
                 onStart={() => startRow(row)}
                 onStop={() => row.run && stopRun(row.run.id)}
+                onLaunchSession={launchAdditional}
+                onDisconnectSession={disconnectAdditional}
                 groups={groupsApi.groups}
                 memberGroupIds={row.repoIdent ? (groupsApi.identToGroupIds.get(row.repoIdent) ?? []) : []}
                 onToggleMembership={groupsApi.toggleMembership}
@@ -1126,7 +1156,7 @@ function RowActions({ row, online, onStart, onStop }: { row: Row; online: boolea
 
 /* ─────────────────────────── Repo row (single responsive renderer) ─────────────────────────── */
 
-function RepoRow({ row, online, selectable, selected, onToggleSelect, onRowClick, onStart, onStop, groups, memberGroupIds, onToggleMembership }: {
+function RepoRow({ row, online, selectable, selected, onToggleSelect, onRowClick, onStart, onStop, onLaunchSession, onDisconnectSession, groups, memberGroupIds, onToggleMembership }: {
   row: Row
   online: boolean
   selectable: boolean
@@ -1135,60 +1165,65 @@ function RepoRow({ row, online, selectable, selected, onToggleSelect, onRowClick
   onRowClick: () => void
   onStart: () => void
   onStop: () => void
+  onLaunchSession: (session: CodeSession) => void
+  onDisconnectSession: (session: CodeSession) => void
   groups: import('../lib/repo-groups').RepoGroup[]
   memberGroupIds: string[]
   onToggleMembership: (groupId: string, repoIdent: string, member: boolean) => void | Promise<void>
 }) {
   return (
-    <div
-      onClick={onRowClick}
-      className={`flex items-center gap-3 px-3 py-2 hover:bg-[var(--bg-tertiary)]/40 ${row.run ? 'cursor-pointer' : ''}`}
-    >
-      <span className="w-3.5 shrink-0 flex justify-center" onClick={(e) => e.stopPropagation()}>
-        {selectable ? (
-          <input
-            type="checkbox"
-            checked={selected}
-            onChange={onToggleSelect}
-            aria-label={`Select ${row.name}`}
-            className="w-3.5 h-3.5 accent-blue-600 cursor-pointer"
+    <div>
+      <div
+        onClick={onRowClick}
+        className={`flex items-center gap-3 px-3 py-2 hover:bg-[var(--bg-tertiary)]/40 ${row.run ? 'cursor-pointer' : ''}`}
+      >
+        <span className="w-3.5 shrink-0 flex justify-center" onClick={(e) => e.stopPropagation()}>
+          {selectable ? (
+            <input
+              type="checkbox"
+              checked={selected}
+              onChange={onToggleSelect}
+              aria-label={`Select ${row.name}`}
+              className="w-3.5 h-3.5 accent-blue-600 cursor-pointer"
+            />
+          ) : (
+            <span className="w-3.5 h-3.5" aria-hidden />
+          )}
+        </span>
+        <span className="w-3 shrink-0 flex justify-center"><StatusDot status={row.status} online={online} /></span>
+        {/* Metadata cell: name + icon, with branch · status · last-seen and the path as a truncated subline. */}
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {row.hasGithub
+              ? <Icon.Github className="text-[var(--text-muted)] shrink-0" />
+              : <Icon.Folder className="text-[var(--text-muted)] shrink-0" />}
+            <span className="text-sm font-medium text-[var(--text-primary)] truncate">{row.name}</span>
+          </div>
+          <div className="text-xs text-[var(--text-muted)] truncate">
+            {row.branch || 'default branch'}
+            {row.dirty && <span className="text-amber-400"> · dirty</span>}
+            {row.hasGithub && !row.hasLocal && <span> · not cloned</span>}
+            {/* Last-seen folds inline below sm where the dedicated column is hidden. */}
+            {row.lastSeen > 0 && <span className="md:hidden"> · {timeAgo(row.lastSeen)}</span>}
+            {row.path && <span className="font-mono"> · <span title={row.path}>{truncateMiddle(row.path, 48)}</span></span>}
+          </div>
+        </div>
+        <span className="hidden sm:flex shrink-0 items-center max-w-[180px]" onClick={(e) => e.stopPropagation()}>
+          <RepoGroupChips
+            repoIdent={row.repoIdent}
+            groups={groups}
+            memberGroupIds={memberGroupIds}
+            onToggleMembership={onToggleMembership}
           />
-        ) : (
-          <span className="w-3.5 h-3.5" aria-hidden />
-        )}
-      </span>
-      <span className="w-3 shrink-0 flex justify-center"><StatusDot status={row.status} online={online} /></span>
-      {/* Metadata cell: name + icon, with branch · status · last-seen and the path as a truncated subline. */}
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-1.5 min-w-0">
-          {row.hasGithub
-            ? <Icon.Github className="text-[var(--text-muted)] shrink-0" />
-            : <Icon.Folder className="text-[var(--text-muted)] shrink-0" />}
-          <span className="text-sm font-medium text-[var(--text-primary)] truncate">{row.name}</span>
-        </div>
-        <div className="text-xs text-[var(--text-muted)] truncate">
-          {row.branch || 'default branch'}
-          {row.dirty && <span className="text-amber-400"> · dirty</span>}
-          {row.hasGithub && !row.hasLocal && <span> · not cloned</span>}
-          {/* Last-seen folds inline below sm where the dedicated column is hidden. */}
-          {row.lastSeen > 0 && <span className="md:hidden"> · {timeAgo(row.lastSeen)}</span>}
-          {row.path && <span className="font-mono"> · <span title={row.path}>{truncateMiddle(row.path, 48)}</span></span>}
-        </div>
+        </span>
+        <span className="hidden md:block w-24 shrink-0 text-xs text-[var(--text-muted)] truncate">
+          {row.lastSeen > 0 ? timeAgo(row.lastSeen) : <span className="opacity-60">—</span>}
+        </span>
+        <span className="w-20 shrink-0 flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
+          <RowActions row={row} online={online} onStart={onStart} onStop={onStop} />
+        </span>
       </div>
-      <span className="hidden sm:flex shrink-0 items-center max-w-[180px]" onClick={(e) => e.stopPropagation()}>
-        <RepoGroupChips
-          repoIdent={row.repoIdent}
-          groups={groups}
-          memberGroupIds={memberGroupIds}
-          onToggleMembership={onToggleMembership}
-        />
-      </span>
-      <span className="hidden md:block w-24 shrink-0 text-xs text-[var(--text-muted)] truncate">
-        {row.lastSeen > 0 ? timeAgo(row.lastSeen) : <span className="opacity-60">—</span>}
-      </span>
-      <span className="w-20 shrink-0 flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
-        <RowActions row={row} online={online} onStart={onStart} onStop={onStop} />
-      </span>
+      <RepoSessionList repoName={row.name} sessions={row.sessions} online={online} onLaunch={onLaunchSession} onDisconnect={onDisconnectSession} />
     </div>
   )
 }
