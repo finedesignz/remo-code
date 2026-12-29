@@ -39,6 +39,10 @@ scoped by `user_id`). Each tab carries a `layout` mode (`3x3`, `4x3`, or
 `auto-fit`) and an integer `position` for tab-bar ordering. Cell ordering
 inside a tab is a separate integer `position` on the membership row.
 
+Cell headers, the session dropdown and the mobile accordion show each session's
+own name, read from the live session list, so several sessions of one repo can be
+told apart and a rename shows up without a reload.
+
 Streaming text inside each cell is RAF-coalesced (one React state update
 per frame); message lists are virtualized with `@tanstack/react-virtual`.
 This is what makes 12 cells × 5 msg/sec feasible.

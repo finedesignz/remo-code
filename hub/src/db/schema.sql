@@ -1483,6 +1483,11 @@ CREATE INDEX IF NOT EXISTS idx_token_usage_daily_user_day ON token_usage_daily(u
 --   unconditionally (NULL means inherit the per-user default, not "always on").
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS auto_nudge BOOLEAN;
 
+-- MSESS-09: TRUE once the user renamed the session. Until then `name` of a primary
+--   session is only the folder name it was created with, and the web shows its
+--   owner/repo instead. Additional sessions (session_handle set) always show `name`.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS name_is_custom BOOLEAN NOT NULL DEFAULT false;
+
 -- sessions.dangerously_skip_permissions: per-session toggle to bypass the CLI's
 --   tool-permission prompts (--dangerously-skip-permissions). NULL or FALSE means
 --   OFF; only TRUE requests skip. NEW sessions now DEFAULT ON (SET DEFAULT TRUE
@@ -1723,6 +1728,9 @@ CREATE INDEX IF NOT EXISTS idx_automation_inject_ledger_key_seq
   ON automation_inject_ledger(counter_key, seq DESC);
 CREATE INDEX IF NOT EXISTS idx_automation_inject_ledger_session_created
   ON automation_inject_ledger(session_id, created_at);
+-- GET /api/receipts reads one user's window.
+CREATE INDEX IF NOT EXISTS idx_automation_inject_ledger_user_created
+  ON automation_inject_ledger(user_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS automation_kill_switch (
   id          TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,

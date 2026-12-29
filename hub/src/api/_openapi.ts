@@ -14,6 +14,7 @@ import { Scalar } from "@scalar/hono-api-reference";
 import { authMiddleware } from "../auth/middleware.ts";
 import { getTodayTokenCostUsd } from "../db/token-usage-dal.ts";
 import { sql } from "../db/postgres.ts";
+import { RECEIPT_KINDS, RECEIPTS_MAX_DAYS } from "../db/receipts-dal.ts";
 import { getUserLicenseFields, getPendingPrompts, dismissLocalSession } from "../db/dal.ts";
 import { TASK_TEMPLATES } from "../scheduler/task-templates.ts";
 
@@ -879,6 +880,62 @@ openapi.use("/api/tasks/*", authMiddleware);
 openapi.openapi(taskTemplatesRoute, (c) => {
   return c.json({ templates: TASK_TEMPLATES }, 200);
 });
+
+// ── Receipts (Milestone GOV) ─────────────────────────────────────────────────
+// Spec-only registration; `./receipts.ts` serves traffic.
+{
+  const Err = { content: { "application/json": { schema: z.object({ error: z.string() }) } } };
+  openapi.openAPIRegistry.registerPath({
+    method: "get",
+    path: "/api/receipts",
+    tags: ["automation"],
+    summary: "What automation did for the caller, newest first",
+    description:
+      "Read-only feed over the existing automation ledgers: automated turns, auto-dev runs, self-heal attempts, " +
+      "client-site work, scheduled-task checks, limits reached, and automation stops and resumes. " +
+      "A global stop never says who engaged it or why.",
+    security: [{ bearerAuth: [] }],
+    request: {
+      query: z.object({
+        kinds: z.string().optional().openapi({ description: `Comma list of: ${RECEIPT_KINDS.join(", ")} (default all)` }),
+        days: z.coerce.number().int().min(1).max(RECEIPTS_MAX_DAYS).optional().openapi({ description: "Window in days (default 30)" }),
+        before: z.string().optional().openapi({ description: "`next_cursor` of the previous page" }),
+        limit: z.coerce.number().int().min(1).max(200).optional().openapi({ description: "Page size (default 50)" }),
+      }),
+    },
+    responses: {
+      200: {
+        description: "One page. `counts` (receipts per kind in the window) is on the first page only.",
+        content: {
+          "application/json": {
+            schema: z.object({
+              receipts: z.array(
+                z.object({
+                  id: z.string(),
+                  kind: z.enum(RECEIPT_KINDS),
+                  at: z.string(),
+                  subject: z.string().nullable(),
+                  status: z.string().nullable(),
+                  detail: z.string().nullable(),
+                  repo: z.string().nullable(),
+                  url: z.string().nullable(),
+                  session_id: z.string().nullable(),
+                  session_name: z.string().nullable(),
+                  task_id: z.string().nullable(),
+                  task_name: z.string().nullable(),
+                }),
+              ),
+              next_cursor: z.string().nullable(),
+              counts: z.record(z.string(), z.number()).optional(),
+            }),
+          },
+        },
+      },
+      400: { description: "Invalid query parameters", ...Err },
+      401: { description: "Missing or invalid session", ...Err },
+    },
+  });
+}
 
 // ── Orchestrator run-log (OBSRV-01 / RUNLOG-01/02) ──────────────────────────
 // Spec-only registration — the plain-Hono router in `./orchestrator.ts` serves

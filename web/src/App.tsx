@@ -55,13 +55,13 @@ if (typeof window !== 'undefined' && window.location.pathname !== '/') {
 export function canonicalizeHash(hash: string): string {
   let canonical = hash || '#/'
 
-  // Tasks collapsed to a single page; Activity is parked at #/activity.
-  // #/tasks?tab=activity → #/activity (back-compat for old deep links/bookmarks)
-  if (/^#\/tasks(\?|&).*\btab=activity\b/.test(hash)) canonical = '#/activity'
+  // Tasks collapsed to a single page; the task-run feed is the second tab of #/activity.
+  // #/tasks?tab=activity → #/activity?tab=runs (back-compat for old deep links/bookmarks)
+  if (/^#\/tasks(\?|&).*\btab=activity\b/.test(hash)) canonical = '#/activity?tab=runs'
   // #/schedules → #/tasks (sub-tabs gone)
   else if (hash.startsWith('#/schedules')) canonical = '#/tasks'
-  // #/error-capture → #/activity (the run-feed surface)
-  else if (hash.startsWith('#/error-capture')) canonical = '#/activity'
+  // #/error-capture → #/activity?tab=runs (the run-feed surface)
+  else if (hash.startsWith('#/error-capture')) canonical = '#/activity?tab=runs'
   // #/revanote → #/settings?tab=connections
   else if (hash.startsWith('#/revanote')) canonical = '#/settings?tab=connections'
   // Legacy #/supervisor → #/settings?tab=connections (was supervisor tab)
