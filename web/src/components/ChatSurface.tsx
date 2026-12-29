@@ -174,20 +174,6 @@ export function ChatSurface(props: ChatSurfaceProps) {
     }
   }, [sessionId, isParentOwned, onCancel, props])
 
-  // Per-message Retry/Regenerate (assistant messages only): re-submits the
-  // content of the PRECEDING user message through the same onSend seam used
-  // by the composer, so a host transport needs no new wiring.
-  const handleRegenerate = useCallback((message: ChatMessage) => {
-    const idx = messages.findIndex(m => m.id === message.id)
-    if (idx === -1) return
-    for (let i = idx - 1; i >= 0; i--) {
-      if (messages[i].role === 'user') {
-        onSend(messages[i].content)
-        return
-      }
-    }
-  }, [messages, onSend])
-
   // Self-owned data path
   const selfOwned = useChatSurface({
     sessionId,
@@ -210,6 +196,20 @@ export function ChatSurface(props: ChatSurfaceProps) {
   const onQuestionRespond = isParentOwned
     ? (props as OwnedDataProps).onQuestionRespond
     : selfOwned.respondQuestion
+
+  // Per-message Retry/Regenerate (assistant messages only): re-submits the
+  // content of the PRECEDING user message through the same onSend seam used
+  // by the composer, so a host transport needs no new wiring.
+  const handleRegenerate = useCallback((message: ChatMessage) => {
+    const idx = messages.findIndex(m => m.id === message.id)
+    if (idx === -1) return
+    for (let i = idx - 1; i >= 0; i--) {
+      if (messages[i].role === 'user') {
+        onSend(messages[i].content)
+        return
+      }
+    }
+  }, [messages, onSend])
 
   const [input, setInput] = useState('')
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([])
