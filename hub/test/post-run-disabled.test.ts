@@ -17,6 +17,13 @@ mock.module('../src/scheduler/post-run/email.ts', () => ({
   executeEmail: async (action: any) => { emails.push(action.config.to ?? 'owner') },
 }))
 
+const reports: string[] = []
+mock.module('../src/agentautofix/reporter.ts', () => ({
+  reportSelfErrorToAgentautofix: async () => { reports.push('self-error') },
+  reportTriageFindingToAgentautofix: async () => { reports.push('finding') },
+  scrub: (s: string) => s,
+}))
+
 const { fireWithContext } = await import('../src/scheduler/post-run/dispatcher.ts')
 
 const args = () => ({
@@ -31,6 +38,7 @@ describe('post-run actions of a disabled account', () => {
     disabled = false
     configuredActions = []
     emails.length = 0
+    reports.length = 0
   })
   afterAll(() => mock.restore())
 
@@ -39,6 +47,17 @@ describe('post-run actions of a disabled account', () => {
     await fireWithContext(args())
     await wait(10)
     expect(emails).toEqual([])
+  })
+
+  test('a failed internal triage run reports nothing', async () => {
+    disabled = true
+    await fireWithContext({ ...args(), task: { ...args().task, name: '__internal_triage' }, status: 'failed' as any })
+    await wait(10)
+    expect(reports).toEqual([])
+    disabled = false
+    await fireWithContext({ ...args(), task: { ...args().task, name: '__internal_triage' }, status: 'failed' as any })
+    await wait(10)
+    expect(reports).toEqual(['self-error'])
   })
 
   test('a delayed action is dropped when the account is disabled during the delay', async () => {

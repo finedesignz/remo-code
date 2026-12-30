@@ -1093,7 +1093,7 @@ export async function revokeAllUserCredentials(userId: string): Promise<{ revoke
 // ── Users / Profiles ──────────────────────────────────────────────────────────
 
 export async function getUserById(id: string) {
-  const rows = await sql`SELECT id, email, display_name, avatar_url, role, system_prompt, timezone, daily_cost_cap_usd, programmatic_halt_usd, web_push_enabled, claude_session_threshold_pct, claude_week_threshold_pct, auto_nudge_idle_sessions, notifications, notify_channels, created_at, updated_at FROM users WHERE id = ${id}`;
+  const rows = await sql`SELECT id, email, display_name, avatar_url, role, system_prompt, timezone, daily_cost_cap_usd, programmatic_halt_usd, web_push_enabled, claude_session_threshold_pct, claude_week_threshold_pct, auto_nudge_idle_sessions, notifications, notify_channels, created_at, updated_at, disabled_at FROM users WHERE id = ${id}`;
   return rows[0] ?? null;
 }
 
@@ -1526,7 +1526,7 @@ export async function markUserCoolifyWebhookLegacyHit(userId: string): Promise<v
  */
 export async function getUserCoolifyWebhookSecret(userId: string): Promise<string | null> {
   const rows = await sql<{ coolify_webhook_secret: string | null }[]>`
-    SELECT coolify_webhook_secret FROM users WHERE id = ${userId}
+    SELECT coolify_webhook_secret FROM users WHERE id = ${userId} AND disabled_at IS NULL
   `;
   return rows[0]?.coolify_webhook_secret ?? null;
 }
@@ -1545,7 +1545,7 @@ export async function getUserCoolifyWebhookConfig(
     coolify_auto_triage_enabled: boolean | null;
   }[]>`
     SELECT coolify_webhook_secret, coolify_webhook_allowed_ips, coolify_auto_triage_enabled
-      FROM users WHERE id = ${userId}
+      FROM users WHERE id = ${userId} AND disabled_at IS NULL
   `;
   if (!rows[0]) return { secret: null, allowedIps: [], autoTriageEnabled: true };
   const csv = rows[0].coolify_webhook_allowed_ips;

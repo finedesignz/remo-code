@@ -186,6 +186,49 @@ maybe('admin accounts (real Postgres, isolated schema)', () => {
     expect(closed).toContain('second:4003')
   })
 
+  test('a disabled account takes no webhook or report intake and gets no notifications', async () => {
+    const id = (await add('i@example.com')).body.user.id
+    const [session] = await sql`INSERT INTO sessions (user_id, name, token_hash) VALUES (${id}, 's', ${'tok-' + id}) RETURNING id`
+    const errors = await import('../src/db/error-capture-dal.ts')
+    const feedback = await import('../src/db/feedback-dal.ts')
+    const dal = await import('../src/db/dal.ts')
+    const revanote = await import('../src/db/revanote-dal.ts')
+    const project = await errors.ensureSupervisorProject(id, 'intake-host', session.id)
+    const token = 'fb_intake_' + id
+    const tokenHash = (await import('node:crypto')).createHash('sha256').update(token).digest('hex')
+    await sql`INSERT INTO feedback_keys (token_hash, session_id, user_id, label) VALUES (${tokenHash}, ${session.id}, ${id}, 'l')`
+    await dal.rotateUserCoolifyWebhookSecret(id)
+    await revanote.rotateUserRevanoteWebhookSecret(id)
+    const intake = async () => [
+      !!(await errors.getErrorProjectBySentryKey(project.sentry_key)),
+      !!(await feedback.resolveFeedbackKey(token)),
+      !!(await dal.getUserCoolifyWebhookSecret(id)),
+      !!(await dal.getUserCoolifyWebhookConfig(id)).secret,
+      !!(await revanote.getUserRevanoteWebhookSecret(id)),
+    ]
+    const notified = async () => {
+      const { fanOutNotify } = await import('../src/orchestrator/notify.ts')
+      const sent: string[] = []
+      await fanOutNotify(
+        { userId: id, sessionId: session.id, event: 'blocked', level: 'blocking', detail: 'd', channels: ['email', 'inapp'] } as any,
+        {
+          getUserById: dal.getUserById as any,
+          sendTelegram: async () => { sent.push('telegram') },
+          broadcastToUser: () => { sent.push('inapp') },
+          sendEmail: async () => { sent.push('email'); return true },
+        } as any,
+      )
+      return sent.length > 0
+    }
+    expect(await intake()).toEqual([true, true, true, true, true])
+    expect(await notified()).toBe(true)
+    await call('POST', `/users/${id}/disable`)
+    expect(await intake()).toEqual([false, false, false, false, false])
+    expect(await notified()).toBe(false)
+    await call('POST', `/users/${id}/enable`)
+    expect(await intake()).toEqual([true, true, true, true, true])
+  })
+
   test('two admins disabling each other at once leaves one enabled', async () => {
     const other = (await add('a3@example.com')).body.user.id
     const { setAccountDisabled } = await import('../src/db/accounts-dal.ts')

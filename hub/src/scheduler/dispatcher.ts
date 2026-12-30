@@ -938,6 +938,7 @@ async function healFailedRunHook(
   try {
     const { healUnifiedEnabled } = await import('../heal/config.ts')
     if (!healUnifiedEnabled()) return false
+    if (await isAccountDisabled(task.user_id)) return false
     const { healFailedScheduledRun } = await import('../heal/sources/scheduled-task.ts')
     // Outbox: when the default failure email applies, it is persisted with the heal claim and sent
     // from here, so a crash between the claim and the send cannot lose it (the sweep redelivers).
