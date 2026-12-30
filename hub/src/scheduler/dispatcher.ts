@@ -322,6 +322,28 @@ async function fireTask(task: ScheduledTask, opts: FireOpts): Promise<{ runIds: 
   // null-session task_qc row would otherwise fail resolveTargets as no_targets.
   if (task.task_type === 'task_qc') {
     if (!isTaskQcEnabled()) return { runIds }
+    // GOV-05: the account's own daily cap refuses new automated work, the auditor included.
+    const capped = await accountTokenCapCheck(userId)
+    if (!capped.ok) {
+      log.warn('scheduler.dispatcher.skipped_account_cap', { task_id: task.id, user_id: userId, reason: capped.reason })
+      const run = await insertRunV2({
+        task_id: task.id,
+        user_id: userId,
+        status: 'skipped',
+        scheduled_for: now,
+        target_kind: 'session',
+        target_id: null,
+        triggered_by_run_id: opts.triggeredByRunId ?? null,
+        error: capped.reason,
+      })
+      broadcastScheduledRun(userId, {
+        type: 'scheduled_run_finished',
+        run_id: run.id, task_id: task.id, status: 'skipped', error: capped.reason,
+      })
+      if (!opts.skipCronUpdate) updateFireTimestamps(task.id, now)
+      runIds.push(run.id)
+      return { runIds }
+    }
     const { claimTaskQcRun } = await import('../task-qc/run-claim.ts')
     // the sender's whole-run deadline is anchored here, before the claim (QC round 4)
     const claimedAt = Date.now()
