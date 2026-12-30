@@ -383,6 +383,11 @@ export function matchSessions(rows: TgSessionRow[], rawArg: string): TgSessionRo
   if (exact.length > 0) return exact;
 
   const byName = rows.filter((r) => repoDirName(r)?.toLowerCase() === arg);
+  // No repo folder is called that: it may be the name /list shows, typed by the user or `<repo> #2`.
+  if (byName.length === 0) {
+    const named = rows.filter((r) => r.name?.toLowerCase() === arg);
+    if (named.length > 0) return named;
+  }
   const inNamedRepo = (r: TgSessionRow): boolean =>
     !!r.repo_key &&
     byName.some((n) => n.repo_key === r.repo_key && !!(n.session_handle || r.session_handle));

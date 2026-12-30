@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { hubFetch } from '../lib/api'
 
 export interface AgentInfo {
@@ -28,7 +28,7 @@ export interface CodeSession {
   agent_info?: AgentInfo | null
   cli_kind?: 'claude' | 'codex'
   is_rootless?: boolean
-  /** Set on an additional session of a repo (MSESS); null on the repo's primary session. */
+  /** Set on an additional session of a repo (MSESS); null on the primary session of a directory. */
   session_handle?: string | null
   /** The user renamed this session. */
   name_is_custom?: boolean
@@ -42,6 +42,8 @@ export interface CodeSession {
   // --dangerously-skip-permissions (still ANDed with the supervisor host cap).
   dangerously_skip_permissions?: boolean | null
   hostname?: string | null
+  /** The folder an extra worktree session was made from; null or absent for every other session. */
+  tree_base_dir?: string | null
   /** Other live sessions working in the same directory (derived by the hub). */
   shares_tree_with?: number
   // Cloud sessions — non-null ⇒ this session fronts a claude.ai cloud session
@@ -74,6 +76,13 @@ export function githubOwnerRepo(s: CodeSession): string | null {
 }
 
 type Subscribe = (handler: (msg: any) => void) => () => void
+
+export interface NewSessionInput {
+  mode: 'worktree' | 'same_dir'
+  branch?: string
+  name?: string
+  acknowledge_shared_tree?: boolean
+}
 
 export function useSessions(
   token: string | null,
@@ -174,6 +183,31 @@ export function useSessions(
   // (supervisor dispatch, GH API call, job enqueue) and progress arrives via
   // websocket. These helpers swallow HubFetchError into a small typed result
   // so callers can branch on `error` strings without try/catch noise.
+
+  // Creates with no answer yet, so a retry with the same choices reuses its request_id.
+  const unanswered = useRef(new Map<string, string>())
+
+  // MSESS-09 — creates another session on the repo of `baseId`; launchSession starts it.
+  const createRepoSession = useCallback(async (
+    baseId: string,
+    body: NewSessionInput,
+  ): Promise<{ ok: true; id: string } | { ok: false; error: string; cap?: number; scope?: string }> => {
+    if (!token) return { ok: false, error: 'unauthorized' }
+    const key = `${baseId}:${JSON.stringify(body)}`
+    const request_id = unanswered.current.get(key) ?? crypto.randomUUID()
+    unanswered.current.set(key, request_id)
+    try {
+      const r = await hubFetch<{ session_id: string }>(token, `/api/sessions/${baseId}/additional`, { method: 'POST', json: { ...body, request_id } })
+      unanswered.current.delete(key)
+      return { ok: true, id: r.session_id }
+    } catch (err: any) {
+      const code = err?.body?.error
+      // No refusal from the hub (network, proxy timeout): the session may exist. Show it if so.
+      if (typeof code !== 'string') { void fetchSessions(); return { ok: false, error: 'no_answer' } }
+      unanswered.current.delete(key)
+      return { ok: false, error: code, cap: err.body.cap, scope: err.body.scope }
+    }
+  }, [token, fetchSessions])
 
   const launchSession = useCallback(async (
     id: string,
@@ -325,6 +359,7 @@ export function useSessions(
     sessions, setSessions, loading,
     createSession, deleteSession, disconnectSession, rotateToken, updateSessionStatus,
     refetch: fetchSessions,
+    createRepoSession,
     launchSession, cloneHere, createGithubRepo, setSessionAutoNudge, setSessionSkipPermissions, renameSession,
     linkCloudSession,
   }

@@ -778,7 +778,9 @@ The door reserves after the governors with `{counterKey, turnToken}` supplied on
 - Per-key 1000 lifetime: a 15 minute cron needs an owner reset about every ten days.
 - A halt detected after a once-task claim RE-ARMS the task (no burned client work); the
   once-work sender re-arms and finalizes that attempt as skipped. The once-due sweep
-  cadence is unchanged.
+  cadence is unchanged. A work item's `work_runs` row goes back to `queued` with the re-arm
+  (`deferWork`, also for a grace replay or a promoted waiter), and the work reaper leaves a
+  held item alone until release.
 - Releasing ANY scope resumes the deferred orchestrator orphans in that scope.
 - With the PTY flag ON, the ask, work and Telegram governed lists carry no counter key, so
   the `lifetime_counter` governor refuses `lifetime_counter_key_missing` until Phase 5/7

@@ -29,6 +29,7 @@ mock.module('../src/db/work-dal.ts', () => ({
   finalizeWork: async () => {},
   markWorkDispatched: async () => {},
   markWorkVerifying: async () => {},
+  deferWork: async () => false,
 }))
 
 // The shared dispatch pipeline — a spy. If the guard works, a non-queued work

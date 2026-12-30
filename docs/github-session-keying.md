@@ -120,6 +120,7 @@ Two primary rows that spell one directory differently predate handles and are no
 | `branch` | Worktree: the branch to use or create, else `session/<8 hex>` (the same until a session is recorded for it, so a retry after a lost reply reuses the worktree). Same directory: must be the branch already checked out. |
 | `name` | Else `<repo> #2`, `<repo> #3`, ... |
 | `acknowledge_shared_tree` | Required for `same_dir` when any session uses the directory. |
+| `request_id` | Optional UUID. A repeat with the same value (same user and base, 10 minutes) returns the first create's answer, so a retry after a lost response makes no second session. Refusals are not remembered. |
 
 - **Where.** `<repo>-<branch slug>` next to the repo's main working tree, on the machine that runs session `:id`. The supervisor derives the path; the hub never sends one. It must lie inside a configured root, so a repo that is itself a root is refused with `worktree_outside_roots`.
 - **From what.** An existing local branch, else the same branch on `origin`, else a new branch from the remote's default branch after a best-effort fetch (`HEAD` without a remote). The repo's own checkout is not touched.
@@ -128,6 +129,41 @@ Two primary rows that spell one directory differently predate handles and are no
 - **Removal.** `sessions.hub_worktree_branch` marks a session whose directory the hub made. `DELETE /api/sessions/:id` leaves the worktree on disk and returns it as `hub_worktree: { path, branch }`, and the client offers `POST /api/sessions/:id/worktree/remove`. That refuses while the CLI is still exiting (`session_still_running`, retry after a few seconds), or another session or any open run or reported CLI uses the directory or a folder under it (`worktree_in_use`, also with `force`), and refuses uncommitted, untracked or git-ignored files (`worktree_dirty`; dependency and build folders such as `node_modules` and `dist` don't count), commits no branch holds (`worktree_unreferenced_commits`) and initialized submodules (`worktree_has_submodules`) unless `force` is true. The branch is always kept.
 - **Never the user's own directory.** The supervisor writes a marker into the worktree's git admin directory when it creates one and removes only directories that have it, whatever the hub asks. A kept worktree is reused when a new session asks for the same branch.
 - **Release.** Needs a supervisor release that carries `session.worktree_ensure` and `session.worktree_remove`. An older one gets `supervisor_update_required`.
+
+## What ships when (MSESS-11)
+
+A hub deploy alone does not give anyone a second running session. The supervisor half needs one signed release.
+
+| Change | Hub deploy | Signed supervisor release |
+|---|---|---|
+| 01 schema, 02 handle protocol, 08 shared folders, 09 UI (behind `REMO_MSESS_UI`), 05 caps | yes | |
+| 03 several runners per repo, 04 resume and liveness | | yes |
+| 06 terminal token accounting | | yes |
+| 07 `session.worktree_ensure` and `session.worktree_remove` | yes (route) | yes (commands) |
+| 10 out-of-band addressing | yes | yes (transcript part) |
+
+Order: deploy the hub, release the supervisor, confirm every host reports the new version and the `session_handle`
+capability, then turn on `REMO_MSESS_UI`.
+
+**Fix before turning `REMO_MSESS_UI` on (open).** The "+" picks its base session by `sessions.hostname` (the first
+host that ever connected the repo, never updated), but the hub creates the new session on the host where the base
+session is live (`hostOf` in `hub/src/sessions/worktree.ts`). With one repo on two hosts, a "+" clicked on one
+host's page can start the session on the other, where that page does not list it. The request has to carry the
+clicked host, and the hub has to refuse (or use it) when `hostOf` resolves elsewhere.
+
+Proven before release by `hub/test/e2e/msess-multi-session.e2e.test.ts` (two sessions on one directory stay
+separate; starts, refusals, stops and a disconnect leave no open run) and by the cap guard in
+`hub/test/launch-callers-guard.test.ts`. Still to prove: two CLI processes on one path on a real host.
+
+**Names.** `PATCH /api/sessions/:id/name` `{ name }` renames any of the caller's sessions (1 to 100 characters, whitespace collapsed) and sets `sessions.name_is_custom`. The flag exists because `name` was already filled in automatically: a primary shows its `owner/repo` until someone renames it, and its chosen name after that. An additional session always shows its own `name`. Whoever creates additional sessions supplies the default (`<repo> #2`, `<repo> #3`), which the web sorts by number.
+
+**In the web app** (`web/src/lib/session-list.ts`):
+
+- `collapseWorktrees` never hides a row with a handle; the duplicate-`repo_key` collapse applies to primaries only.
+- `nestByRepo` puts a repo's sessions under one sidebar heading once it has two or more. A repo with one session keeps its plain row. Cloud sessions are not nested.
+- `sessionTitle` is the label for places that show one session; `siblingLabel` is the shorter one under a repo heading.
+- `repoRowSessions` lists a repo's sessions under its row on the Connections page, for that machine only. The row's own Start and Disconnect stay with the primary; each additional session has its own.
+- The "+" on a Connections repo row (`NewSessionModal`) calls `POST /api/sessions/:id/additional` on the repo's primary (`repoBaseSession`) and then launches the new session. It shows only when the hub has `REMO_MSESS_UI` on (`GET /api/client-config` → `multi_session_ui`; default off until MSESS-05 and 06 are live), and only for a repo whose primary session on that machine lives in that row's folder. The web app does not yet offer to remove a session's worktree after the session is deleted.
 
 **Index rollout.** Uniqueness covers primaries only: `idx_sessions_user_project_primary` and `idx_sessions_user_repo_key_primary`. The stricter indexes they replaced (`idx_sessions_user_project_unique`, `idx_sessions_user_repo_key`) allowed one session per directory and repo, additional ones included, and are dropped at boot. A hub older than #582 (`b63f3f87`) cannot upsert sessions without them, so rolling back past #582 means recreating both first. That only works while no live additional session shares a directory or repo with another live session; disconnect those first.
 
