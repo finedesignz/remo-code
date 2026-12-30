@@ -43,6 +43,7 @@ import {
 } from '../error-capture/setup/snippet.ts'
 import { setCoolifyEnv, redeployCoolifyApp } from '../error-capture/setup/coolify-env.ts'
 import { notifyThrottled } from '../error-capture/notify.ts'
+import { isHubOperator } from '../auth/ownership'
 
 export const errorSetup = new Hono()
 
@@ -259,7 +260,11 @@ errorSetup.post('/:project_id', async (c) => {
   let coolifyEnvError: string | null = null
   let redeployed: boolean | null = null
   let redeployError: string | null = null
-  if (body.coolify_app_uuid && commitPushed) {
+  // Env and redeploy use the hub's deploy token on whatever app id the body names.
+  if (body.coolify_app_uuid && commitPushed && !(await isHubOperator(userId))) {
+    coolifyEnvSet = false
+    coolifyEnvError = 'operator_only'
+  } else if (body.coolify_app_uuid && commitPushed) {
     const envRes = await setCoolifyEnv(body.coolify_app_uuid, 'SENTRY_DSN', dsn)
     coolifyEnvSet = envRes.ok
     if (!envRes.ok) coolifyEnvError = envRes.error ?? 'unknown'

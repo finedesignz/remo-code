@@ -16,11 +16,12 @@ import { addAccount, listAccounts, setAccountDisabled } from '../db/accounts-dal
 import { closeClientsForUser, getChannel, listOnlineAgentSessionsForUser } from '../ws/registry';
 import { getSupervisor, listOnlineSupervisorIdsForUser } from '../ws/supervisor-registry';
 import { revokeAllUserCredentials, recordAuthEvent } from '../db/dal';
+import { sourceIpFromHeaders } from '../lib/cidr.ts';
 
 export const adminRouter = new Hono();
 
 function ipOf(c: any): string | null {
-  return c.req.header('cf-connecting-ip') || c.req.header('x-real-ip') || c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || null;
+  return sourceIpFromHeaders(c.req.raw.headers);
 }
 
 adminRouter.post('/users/:id/revoke-sessions', async (c) => {

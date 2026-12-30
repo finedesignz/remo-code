@@ -15,6 +15,12 @@ const events: string[] = []
 // Spread real dal so unmocked exports stay resolvable for sibling files in the
 // full suite (Bun mock.module is process-global). See memory: bun-mock-pollution.
 const realDalGI = await import(`../src/db/dal.ts?real=${Date.now()}`)
+// The account under test is the hub operator; who may not is covered by e2e/id-ownership.
+mock.module('../src/auth/ownership.ts', () => ({
+  isHubOperator: async () => true,
+  isForeignSession: async () => false,
+}))
+
 mock.module('../src/db/dal.ts', () => ({
   ...realDalGI,
   hasOpenIssueForHash: async (userId: string, hash: string, _w: number) => {

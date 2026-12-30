@@ -208,8 +208,9 @@ afterEach(() => {
 })
 
 describe('PTYCAP Phase 2 — chain shape', () => {
-  test('SC-1: automation chain is EXACTLY the ROADMAP order: threshold -> token cap -> cost cap -> inject-rate', () => {
+  test('SC-1: automation chain is EXACTLY shared tree, then the ROADMAP order: threshold -> token cap -> cost cap -> inject-rate', () => {
     expect(PTY_AUTOMATION_TURN_GATES.map((g: { name: string }) => g.name)).toEqual([
+      'shared_tree',
       'threshold',
       'daily_token_cap',
       'daily_cost_cap',
@@ -234,8 +235,8 @@ describe('PTYCAP Phase 2 — chain shape', () => {
     expect(PTY_AUTOMATION_TURN_GATES).toBe(ptyPreflightDispatchConfig.gates)
   })
 
-  test('the human chain is the automation chain minus the inject-rate gate (cannot drift apart)', () => {
-    expect(PTY_HUMAN_TURN_GATES).toEqual(PTY_AUTOMATION_TURN_GATES.filter((g: unknown) => g !== sessionInjectRateGate))
+  test('the human chain is the automation chain minus the inject-rate and shared-tree gates (cannot drift apart)', () => {
+    expect(PTY_HUMAN_TURN_GATES).toEqual(PTY_AUTOMATION_TURN_GATES.filter((g: { name: string }) => g !== sessionInjectRateGate && g.name !== 'shared_tree'))
   })
 })
 
