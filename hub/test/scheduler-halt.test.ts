@@ -21,6 +21,7 @@ const state = {
   haltArgs: [] as Array<{ userId: string; sessionId?: string }>,
   claimCalls: [] as string[],
   rearmCalls: [] as string[],
+  deferCalls: [] as string[],
   rearmThrows: false,
   runsInserted: [] as any[],
   timestampCalls: [] as string[],
@@ -84,6 +85,7 @@ mock.module('../src/scheduler/post-run/dispatcher.ts', () => ({
 mock.module('../src/db/work-dal.ts', () => ({
   getWorkRun: async () => ({ id: 'w1', repo_ident: 'r', site_key: 's', session_id: 'sess-w', nonce: 'n', prompt: 'p', api_key_id: null, branch: null }),
   findWorkSite: async () => ({ site_dir: 'site' }),
+  deferWork: async (workId: string) => { state.deferCalls.push(workId); return true },
 }))
 mock.module('../src/work/dispatch.ts', () => ({
   dispatchWork: async () => ({ kind: state.workDispatchKind, reason: state.workDispatchReason }),
@@ -116,6 +118,7 @@ beforeEach(() => {
   state.haltArgs = []
   state.claimCalls = []
   state.rearmCalls = []
+  state.deferCalls = []
   state.rearmThrows = false
   state.runsInserted = []
   state.timestampCalls = []
@@ -235,14 +238,15 @@ describe('one-time tasks are never burned by a halt (panel F-4)', () => {
   test('the once-work sender re-arms when dispatchWork reports a halt skip, and records the run as skipped (not completed work)', async () => {
     state.task = baseTask({ schedule_kind: 'once', task_type: 'work', payload: { work_id: 'w1' } })
     await sendWorkTask(state.task, { runId: 'run-9', userId: 'user-1', onceClaimed: true })
-    expect(state.rearmCalls).toEqual(['task-1'])
+    // Through deferWork, which re-arms only while the work item is still unsent.
+    expect(state.deferCalls).toEqual(['w1'])
     expect(state.finalized).toEqual([{ status: 'skipped', error: 'automation_halted:global' }])
   })
 
   test('QC R4: the once-work sender does NOT re-arm a halt skip when this run did not claim the task', async () => {
     state.task = baseTask({ schedule_kind: 'once', task_type: 'work', payload: { work_id: 'w1' } })
     await sendWorkTask(state.task, { runId: 'run-9', userId: 'user-1' })
-    expect(state.rearmCalls).toEqual([])
+    expect(state.deferCalls).toEqual([])
     expect(state.finalized).toEqual([{ status: 'skipped', error: 'automation_halted:global' }])
   })
 
@@ -252,6 +256,6 @@ describe('one-time tasks are never burned by a halt (panel F-4)', () => {
     await sendWorkTask(state.task, { runId: 'run-9', userId: 'user-1' })
     state.workDispatchKind = 'dispatched'
     await sendWorkTask(state.task, { runId: 'run-10', userId: 'user-1' })
-    expect(state.rearmCalls).toEqual([])
+    expect(state.deferCalls).toEqual([])
   })
 })

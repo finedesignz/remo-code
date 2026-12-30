@@ -1684,6 +1684,8 @@ CREATE TABLE IF NOT EXISTS work_runs (
 ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS branch TEXT;
 ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS hub_qc JSONB;
 ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS deploy_status TEXT;
+-- When the prompt was sent: the work reaper's ceiling runs from here, not from the claim or the email.
+ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS dispatched_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_work_runs_user_created ON work_runs(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_work_runs_status ON work_runs(status);
 CREATE INDEX IF NOT EXISTS idx_work_runs_published ON work_runs(published, created_at DESC);
