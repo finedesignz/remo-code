@@ -23,6 +23,7 @@ const state = {
 
 // The work_runs status drives the guard. Everything else the sender/pipeline
 // might touch is a no-op — the test only cares whether dispatch() is entered.
+mock.module('../src/db/accounts-dal', () => ({ isAccountDisabled: async () => false }))
 mock.module('../src/db/work-dal.ts', () => ({
   getWorkRun: async () => ({ id: 'work-1', user_id: 'u1', status: state.status, session_id: 's1' }),
   finalizeWork: async () => {},

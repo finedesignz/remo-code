@@ -24,6 +24,7 @@ const state = {
   site: null as any,
 }
 
+mock.module('../src/db/accounts-dal', () => ({ isAccountDisabled: async () => false }))
 mock.module('../src/scheduler/dispatcher.ts', () => ({
   finalizeRun: async (runId: string, status: string, error?: string | null) => {
     state.finalized.push({ runId, status, error: error ?? null })

@@ -85,6 +85,7 @@ export async function resolveFeedbackKey(token: string): Promise<FeedbackKeyRow 
     SELECT token_hash, session_id, user_id, label, enabled, created_at
       FROM feedback_keys
      WHERE token_hash = ${tokenHash}
+       AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id::text = feedback_keys.user_id AND u.disabled_at IS NOT NULL)
      LIMIT 1
   `
   return rows[0] ?? null

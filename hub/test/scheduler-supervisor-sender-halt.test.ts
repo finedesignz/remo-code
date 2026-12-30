@@ -19,6 +19,7 @@ const st = {
   order: [] as string[],
 }
 
+mock.module('../src/db/accounts-dal', () => ({ isAccountDisabled: async () => false }))
 mock.module('../src/db/postgres.ts', () => ({
   sql: async (strings: TemplateStringsArray) => {
     const text = Array.isArray(strings) ? strings.join('?') : ''

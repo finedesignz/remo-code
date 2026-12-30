@@ -40,6 +40,7 @@ const insertMessage = mock(async () => ({ id: 'msg-1' }))
 
 const realDal = await import('../src/db/dal')
 const dalStub = () => ({ ...realDal, getUserLicenseFields, getSession, listSessions, insertMessage })
+mock.module('../src/db/accounts-dal', () => ({ isAccountDisabled: async () => false }))
 mock.module('../src/db/dal', dalStub)
 mock.module('../src/db/dal.ts', dalStub)
 

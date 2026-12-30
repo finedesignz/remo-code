@@ -962,7 +962,9 @@ export async function markStreamingMessagesAsInterrupted() {
 
 export async function verifyApiKey(keyHash: string) {
   const rows = await sql`
-    SELECT user_id FROM api_keys WHERE key_hash = ${keyHash} AND revoked_at IS NULL LIMIT 1
+    SELECT user_id FROM api_keys WHERE key_hash = ${keyHash} AND revoked_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = api_keys.user_id AND u.disabled_at IS NOT NULL)
+    LIMIT 1
   `;
   if (!rows[0]) return null;
   await sql`UPDATE api_keys SET last_used_at = now() WHERE key_hash = ${keyHash} AND revoked_at IS NULL`;
@@ -1000,7 +1002,9 @@ export async function verifyApiKeyFull(
 ): Promise<{ id: string; user_id: string; scopes: string[] | null; purpose: string } | null> {
   const rows = await sql<{ id: string; user_id: string; scopes: string[] | null; purpose: string }[]>`
     SELECT id, user_id, scopes, purpose FROM api_keys
-    WHERE key_hash = ${keyHash} AND revoked_at IS NULL LIMIT 1
+    WHERE key_hash = ${keyHash} AND revoked_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = api_keys.user_id AND u.disabled_at IS NOT NULL)
+    LIMIT 1
   `;
   if (!rows[0]) return null;
   await sql`UPDATE api_keys SET last_used_at = now() WHERE key_hash = ${keyHash} AND revoked_at IS NULL`;
@@ -1089,7 +1093,7 @@ export async function revokeAllUserCredentials(userId: string): Promise<{ revoke
 // ── Users / Profiles ──────────────────────────────────────────────────────────
 
 export async function getUserById(id: string) {
-  const rows = await sql`SELECT id, email, display_name, avatar_url, role, system_prompt, timezone, daily_cost_cap_usd, programmatic_halt_usd, web_push_enabled, claude_session_threshold_pct, claude_week_threshold_pct, auto_nudge_idle_sessions, notifications, notify_channels, created_at, updated_at FROM users WHERE id = ${id}`;
+  const rows = await sql`SELECT id, email, display_name, avatar_url, role, system_prompt, timezone, daily_cost_cap_usd, programmatic_halt_usd, web_push_enabled, claude_session_threshold_pct, claude_week_threshold_pct, auto_nudge_idle_sessions, notifications, notify_channels, created_at, updated_at, disabled_at FROM users WHERE id = ${id}`;
   return rows[0] ?? null;
 }
 
@@ -1522,7 +1526,7 @@ export async function markUserCoolifyWebhookLegacyHit(userId: string): Promise<v
  */
 export async function getUserCoolifyWebhookSecret(userId: string): Promise<string | null> {
   const rows = await sql<{ coolify_webhook_secret: string | null }[]>`
-    SELECT coolify_webhook_secret FROM users WHERE id = ${userId}
+    SELECT coolify_webhook_secret FROM users WHERE id = ${userId} AND disabled_at IS NULL
   `;
   return rows[0]?.coolify_webhook_secret ?? null;
 }
@@ -1541,7 +1545,7 @@ export async function getUserCoolifyWebhookConfig(
     coolify_auto_triage_enabled: boolean | null;
   }[]>`
     SELECT coolify_webhook_secret, coolify_webhook_allowed_ips, coolify_auto_triage_enabled
-      FROM users WHERE id = ${userId}
+      FROM users WHERE id = ${userId} AND disabled_at IS NULL
   `;
   if (!rows[0]) return { secret: null, allowedIps: [], autoTriageEnabled: true };
   const csv = rows[0].coolify_webhook_allowed_ips;
@@ -2213,8 +2217,9 @@ export async function createAuthSession(opts: {
 export async function getAuthSessionByToken(token: string): Promise<AuthSessionRow | null> {
   const id = hashSessionToken(token);
   const rows = await sql<AuthSessionRow[]>`
-    SELECT * FROM auth_sessions
-     WHERE id = ${id} AND expires_at > now()
+    SELECT a.* FROM auth_sessions a
+     WHERE a.id = ${id} AND a.expires_at > now()
+       AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = a.user_id AND u.disabled_at IS NOT NULL)
      LIMIT 1
   `;
   return rows[0] ?? null;
