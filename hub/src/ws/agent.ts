@@ -714,6 +714,8 @@ export async function handleAgentMessage(ws: ServerWebSocket<AgentWsData>, raw: 
     await setSessionStatus(sessionId, dbStatus as any)
     broadcastToSubscribers(sessionId, msg)
     broadcastToUser(ws.data.userId!, { type: 'session_status', session_id: sessionId, status: dbStatus })
+    const { noteSessionStatus } = await import('../dispatch/stop-runs.ts')
+    noteSessionStatus(sessionId, msg.state)
     // STOP-01: an interrupted turn may send no reply, so idle is what frees a stopped run's slot.
     if (msg.state === 'idle') {
       const { onStoppedTurnIdle } = await import('../dispatch/pipeline.ts')

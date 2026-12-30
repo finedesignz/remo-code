@@ -2,7 +2,7 @@
 // are interrupted, a session a person is using is left running, the interrupted turn's late reply
 // cannot finish the next run, and every stopped run is a receipt.
 // Skips only when REMO_E2E_DB_URL is unset.
-import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test'
+import { afterAll, beforeAll, beforeEach, expect, setSystemTime, test } from 'bun:test'
 import { maybeDescribe, setupHarness, teardownHarness, type Harness } from './orchestrator-harness.ts'
 
 maybeDescribe('stop runs in progress e2e', () => {
@@ -57,6 +57,7 @@ maybeDescribe('stop runs in progress e2e', () => {
 
   beforeEach(async () => {
     pipeline._reset()
+    stop._resetQuietSessions()
     finalized.length = 0
     failed.length = 0
     cancels = []
@@ -199,6 +200,48 @@ maybeDescribe('stop runs in progress e2e', () => {
     await say('user', '10 minutes') // a person, queued behind it
     await say('assistant', '1 second')
     await expectLeftInUse()
+  })
+
+  /** A status frame from the agent, as it arrived `minutesAgo` minutes ago. */
+  async function status(state: 'idle' | 'thinking', minutesAgo: number) {
+    const { createAgentWsData, handleAgentMessage } = await import('../../src/ws/agent.ts')
+    const ws = {
+      data: { ...createAgentWsData(), authenticated: true, sessionId: h.sessionId, userId: h.userId },
+      send: () => 1,
+    }
+    setSystemTime(new Date(Date.now() - minutesAgo * 60_000))
+    try {
+      await handleAgentMessage(ws as any, JSON.stringify({ type: 'status', session_id: h.sessionId, state }))
+    } finally {
+      setSystemTime()
+    }
+  }
+
+  async function quietFourHoursAgo() {
+    await status('idle', 240)
+    await status('thinking', 200)
+  }
+
+  test('a person queued behind a run older than an hour is not interrupted', async () => {
+    await quietFourHoursAgo()
+    await say('user', '3 hours') // the long run's prompt
+    await say('user', '2 hours') // a person, queued behind it
+    await say('assistant', '5 minutes') // the long run answers; the person's turn has no text yet
+    await status('idle', 5)
+    await status('thinking', 4.99) // straight on to the queued turn: not a quiet session
+    await expectLeftInUse()
+  })
+
+  test('a cancelled turn from hours ago holds nothing once the session has gone quiet', async () => {
+    await quietFourHoursAgo()
+    await say('user', '3 hours') // cancelled: no reply
+    await status('idle', 170)
+    await status('thinking', 10)
+    await say('user', '10 minutes')
+    await say('assistant', '9 minutes')
+    await run('t1')
+    await engage()
+    expect((await stop.stopRunningRuns(h.userId, fake)).stopped).toHaveLength(1)
   })
 
   test("a report the hub writes does not hide a person's unanswered turn", async () => {

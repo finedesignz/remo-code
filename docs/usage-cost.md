@@ -787,7 +787,10 @@ receipt. The session stays open and work already done stays.
 - Left running: a terminal session; a session that got a second message since the run started; a
   session whose latest reply was still streaming, or that had more prompts than finished replies in
   the hour before the run started (the interrupt could hit a person's turn, so every doubt counts as
-  in use); a session with no open agent socket.
+  in use). Prompts older than the hour, up to 6 hours, count too when they were sent since the session
+  was last idle for a minute, which covers a person queued behind a long run. The hub learns this from
+  status frames in memory, so after a restart only the hour applies until the session is next quiet.
+  Also left running: a session with no open agent socket.
 - Not covered: TEAB builds, anything a supervisor runs outside a session, and runs sent before the
   last hub restart (the hub no longer tracks them).
 - The stopped run keeps its slot until the interrupted turn's last reply arrives, or 5 seconds after

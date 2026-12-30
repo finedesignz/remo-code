@@ -25,6 +25,27 @@ const CLOCK_SLACK_S = 2
 const UNANSWERED_WINDOW_S = 3600
 /** How far back to count when a reply lands just before the run's prompt: the run it answers may be old. */
 const LONG_RUN_WINDOW_S = 6 * 3600
+/** A session idle this long, with no other status, had nothing left queued. */
+const QUIET_IDLE_MS = 60_000
+
+/** Sessions whose last status was idle, and since when. */
+const idleSince = new Map<string, number>()
+/** When each session was last seen idle and quiet: every turn sent before then is over. */
+const quietAt = new Map<string, number>()
+
+/** Every status frame of a session (ws/agent.ts). In memory: after a restart nothing is known. */
+export function noteSessionStatus(sessionId: string, state: string): void {
+  const now = Date.now()
+  const since = idleSince.get(sessionId)
+  if (since !== undefined && now - since >= QUIET_IDLE_MS) quietAt.set(sessionId, since)
+  if (state === 'idle') idleSince.set(sessionId, now)
+  else idleSince.delete(sessionId)
+}
+
+export function _resetQuietSessions(): void {
+  idleSince.clear()
+  quietAt.clear()
+}
 
 export type LeftReason = 'in_use' | 'terminal' | 'offline'
 
@@ -59,11 +80,16 @@ const taskId = (run: ArmedRun): string | null =>
  * started, (b) the latest reply before it is still streaming, however old, or (c) more prompts than
  * finished replies preceded it. Every doubt counts as in use: leaving a run alone is recoverable,
  * interrupting a person is not.
+ *
+ * (c) looks back an hour, because a cancelled turn never gets a reply. A person queued behind a
+ * longer run is older than that, so prompts since the session was last quiet are counted too.
  */
 export async function sessionInUse(run: ArmedRun, now: number = Date.now()): Promise<boolean> {
   const age = (now - run.startedAt) / 1000 + CLOCK_SLACK_S
+  const quiet = quietAt.get(run.sessionId)
+  const quietAge = quiet === undefined ? null : (now - quiet) / 1000
   // Messages up to the last stop are settled: the stopped prompt never gets a finished reply.
-  const rows = await sql<{ role: string; status: string; during: boolean; recent: boolean; latest: boolean | null }[]>`
+  const rows = await sql<{ role: string; status: string; during: boolean; recent: boolean; latest: boolean | null; since_quiet: boolean | null }[]>`
     WITH start AS (SELECT now() - make_interval(secs => ${age}) AS at),
     stopped AS (
       SELECT COALESCE(MAX(stopped_at), '-infinity'::timestamptz) AS at
@@ -78,7 +104,8 @@ export async function sessionInUse(run: ArmedRun, now: number = Date.now()): Pro
     SELECT m.role, m.status,
            m.created_at >= start.at AS during,
            m.created_at > start.at - make_interval(secs => ${UNANSWERED_WINDOW_S}) AS recent,
-           m.id IN (SELECT id FROM latest_reply) AS latest
+           m.id IN (SELECT id FROM latest_reply) AS latest,
+           m.created_at > now() - make_interval(secs => ${quietAge}::float8) AS since_quiet
       FROM messages m, start, stopped
      WHERE m.session_id = ${run.sessionId}
        -- A hub-written report answers no prompt.
@@ -89,27 +116,31 @@ export async function sessionInUse(run: ArmedRun, now: number = Date.now()): Pro
                      OR (m.status = 'streaming' AND m.id IN (SELECT id FROM latest_reply)))))
      ORDER BY m.created_at, m.seq
   `
-  // A reply that precedes every prompt since the start answers the run ahead of this one.
-  const firstSince = rows.find((m) => m.during)
-  const earlyReply = firstSince?.role === 'assistant'
-  let during = 0
-  let unanswered = 0
-  for (const m of rows) {
-    if (!m.during && !m.recent && !m.latest && !earlyReply) continue
-    // A reply landing just before the run's own prompt answers the run ahead of it, even when the
-    // clock slack files it under this one.
-    if (m.during && !(m.role === 'assistant' && during === 0)) {
-      if (m.role === 'user') during += 1
-    } else if (m.role === 'assistant' && m.status === 'streaming' && (m.recent || m.latest)) {
-      // Older than the window it only counts while it is the latest reply.
-      return true
-    } else if (m.role === 'user') {
-      unanswered += 1
-    } else if (m.role === 'assistant' && m.status === 'complete') {
-      unanswered = Math.max(0, unanswered - 1)
+  const count = (sinceQuiet: boolean): boolean => {
+    // A reply that precedes every prompt since the start answers the run ahead of this one.
+    const firstSince = rows.find((m) => m.during)
+    const earlyReply = firstSince?.role === 'assistant'
+    let during = 0
+    let unanswered = 0
+    for (const m of rows) {
+      if (!m.during && !m.recent && !m.latest && !earlyReply && !(sinceQuiet && m.since_quiet)) continue
+      // A reply landing just before the run's own prompt answers the run ahead of it, even when the
+      // clock slack files it under this one.
+      if (m.during && !(m.role === 'assistant' && during === 0)) {
+        if (m.role === 'user') during += 1
+      } else if (m.role === 'assistant' && m.status === 'streaming' && (m.recent || m.latest)) {
+        // Older than the window it only counts while it is the latest reply.
+        return true
+      } else if (m.role === 'user') {
+        unanswered += 1
+      } else if (m.role === 'assistant' && m.status === 'complete') {
+        unanswered = Math.max(0, unanswered - 1)
+      }
     }
+    return during > 1 || unanswered > 0
   }
-  return during > 1 || unanswered > 0
+  // Counting the older prompts may only add caution, never clear a session the hour's count holds.
+  return count(false) || count(true)
 }
 
 const prodDeps: StopRunsDeps = {
