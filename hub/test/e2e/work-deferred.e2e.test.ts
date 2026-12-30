@@ -11,6 +11,9 @@ maybeDescribe('deferred work e2e', () => {
   let claimOnceTask: typeof import('../../src/db/scheduled-tasks-dal.ts').claimOnceTask
   let getGraceBuffer: typeof import('../../src/dispatch/grace.ts').getGraceBuffer
   let verifyingNow: Set<string>
+  let registerChannel: typeof import('../../src/ws/registry.ts').registerChannel
+  let unregisterChannel: typeof import('../../src/ws/registry.ts').unregisterChannel
+  let onSessionReply: typeof import('../../src/dispatch/pipeline.ts').onSessionReply
 
   /** A work_runs row aged `ageMin`, with its one-time task unless `task` is 'none'. */
   async function seed(ageMin: number, task: 'waiting' | 'claimed' | 'none', claimedMinAgo = 0) {
@@ -65,6 +68,8 @@ maybeDescribe('deferred work e2e', () => {
     ;({ claimOnceTask } = await import('../../src/db/scheduled-tasks-dal.ts'))
     ;({ getGraceBuffer } = await import('../../src/dispatch/grace.ts'))
     ;({ verifyingNow } = await import('../../src/work/verifying.ts'))
+    ;({ registerChannel, unregisterChannel } = await import('../../src/ws/registry.ts'))
+    ;({ onSessionReply } = await import('../../src/dispatch/pipeline.ts'))
   }, 60_000)
 
   beforeEach(async () => {
@@ -150,6 +155,23 @@ maybeDescribe('deferred work e2e', () => {
       verifyingNow.delete(workId)
     }
     expect(await reapStaleWork()).toContain(workId)
+  })
+
+  test('a waiter whose item closed while it queued is never sent', async () => {
+    const sent: string[] = []
+    registerChannel(h.sessionId, h.userId, { send: (m: string) => sent.push(m), close() {}, data: {} } as any)
+    try {
+      const head = await seed(5, 'claimed')
+      const waiter = await seed(5, 'claimed')
+      expect(await dispatch(head.workId)).toEqual({ kind: 'dispatched' })
+      expect(await dispatch(waiter.workId)).toEqual({ kind: 'queued' })
+      await h.sql`UPDATE work_runs SET status = 'timeout' WHERE id = ${waiter.workId}`
+      await onSessionReply(h.sessionId, 'done')
+      await new Promise((r) => setTimeout(r, 200))
+      expect(sent.filter((m) => m.includes('user_message'))).toHaveLength(1)
+    } finally {
+      unregisterChannel(h.sessionId)
+    }
   })
 
   test('a halted item with no task to re-arm is still recorded as skipped', async () => {

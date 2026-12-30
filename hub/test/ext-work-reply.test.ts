@@ -14,6 +14,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-at-least-32-char
 import { describe, test, expect } from 'bun:test'
 import type { WorkSite } from '../src/db/work-dal.ts'
 import { finalizeWorkFromReply } from '../src/work/dispatch.ts'
+import { verifyingNow } from '../src/work/verifying.ts'
 
 interface Finalized {
   status: string
@@ -212,6 +213,21 @@ describe('option (a) — the hub pushes the branch; the agent never does', () =>
     } as any)
     expect(calls).toEqual([])
     expect(finalized).toEqual([])
+  })
+
+  test('the item is marked as being published for the whole push, QC and publish', async () => {
+    finalized.length = 0
+    const held: boolean[] = []
+    const note = () => held.push(verifyingNow.has(INPUT.workId))
+    await finalizeWorkFromReply(INPUT, reply({ status: 'proposed', branch: BRANCH, commit_shas: ['a1'] }), {
+      finalizeWork: DB.finalizeWork,
+      markWorkVerifying: DB.markWorkVerifying,
+      pushBranch: async () => { note(); return { ok: true, head_sha: 'abc123' } },
+      runHubQc: async () => { note(); return GREEN_QC },
+      publishWork: async () => { note(); return { published: false, deploy_status: 'not_permitted' } as any },
+    } as any)
+    expect(held).toEqual([true, true, true])
+    expect(verifyingNow.has(INPUT.workId)).toBe(false)
   })
 
   test('the branch IS pushed before QC runs (push precedes diff-scope)', async () => {

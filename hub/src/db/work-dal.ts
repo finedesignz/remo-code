@@ -276,8 +276,12 @@ export async function finalizeWork(
  * Put a work item refused by the kill switch back on the queue: restore its one-time task's claim
  * (same columns as `rearmOnceTask`) and set the row back to `queued`, in one statement. Returns
  * false when there is no such task to drive it again, so the caller records the refusal instead.
+ *
+ * `beforeSend` also takes a `dispatched` row. Only the refusal path may pass it: it knows nothing
+ * was sent. Any other caller could requeue a turn the agent is already running.
  */
-export async function deferWork(workId: string, userId: string): Promise<boolean> {
+export async function deferWork(workId: string, userId: string, beforeSend = false): Promise<boolean> {
+  const from = beforeSend ? ['queued', 'dispatched'] : ['queued']
   const rows = await sql<{ id: string }[]>`
     WITH task AS (
       UPDATE scheduled_tasks
@@ -292,14 +296,14 @@ export async function deferWork(workId: string, userId: string): Promise<boolean
          AND payload->>'work_id' = ${workId}
          AND (enabled = true OR payload->>'completed_reason' = 'once_completed')
          AND EXISTS (SELECT 1 FROM work_runs
-                      WHERE id = ${workId} AND status IN ('queued', 'dispatched'))
+                      WHERE id = ${workId} AND status IN ${sql(from)})
       RETURNING id
     )
     UPDATE work_runs
        SET status = 'queued'
      WHERE id = ${workId}
        AND user_id = ${userId}
-       AND status IN ('queued', 'dispatched')
+       AND status IN ${sql(from)}
        AND EXISTS (SELECT 1 FROM task)
     RETURNING id
   `

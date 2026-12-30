@@ -301,7 +301,7 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
     async markSkipped(_token, reason) {
       // A kill-switch halt defers the client's work, it does not end it. This covers every path
       // that can be refused (first attempt, grace replay, promoted waiter).
-      if (reason.startsWith('automation_halted:') && (await deferWork(workId, userId))) return
+      if (reason.startsWith('automation_halted:') && (await deferWork(workId, userId, true))) return
       await finalizeWork(workId, 'skipped', { reason })
     },
     async markDispatched() {
