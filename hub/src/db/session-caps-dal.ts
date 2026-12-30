@@ -83,6 +83,8 @@ interface SessionRow {
   is_orchestrator: boolean
   /** NULL on the directory's primary session, set on every extra one (MSESS-01). */
   session_handle: string | null
+  /** The folder an additional session was started from (MSESS-07). */
+  tree_base_dir?: string | null
   connected: boolean
 }
 
@@ -100,6 +102,8 @@ interface LiveEntry {
   host: string
   paths: Set<string>
   repoKey: string | null
+  /** Folder shared by a repo's worktrees when it has no repo key. */
+  baseDir?: string
 }
 
 /** Normalized local path -> `github://owner/repo`, from the supervisor's repo inventory. */
@@ -157,6 +161,7 @@ export function collectLiveSessions(
       e = { sessionId: s.id, host, paths: new Set(dir ? [dir] : []), repoKey: sessionRepoKey(s, inventory) }
       live.set(key, e)
     }
+    if (s.tree_base_dir) e.baseDir = normPath(s.tree_base_dir)
     return e
   }
 
@@ -169,9 +174,10 @@ export function collectLiveSessions(
       const before = live.size
       entryFor(s, p, r.supervisor_id ?? '')
       backed.add(s.id)
-      // A CLI only the host reports may be the one an unbound run started: count it once.
+      // A primary CLI only the host reports may be the one an unbound run started: count it once.
+      // A handled start's run carries its session from the outset, so it is never unbound.
       // Run rows come first in `runs`, so every unbound one is already collected.
-      if (r.reported && live.size > before) {
+      if (r.reported && live.size > before && s.session_handle === null) {
         const i = unbound.findIndex((u) => u.host === r.supervisor_id && u.paths.has(p))
         if (i >= 0) unbound.splice(i, 1)
       }
@@ -237,8 +243,11 @@ export function decideSessionCaps(
   // What the target host's scan says is at this path beats the key stored on the row.
   const repoKey = inventory.get(targetPath) ?? (row && sessionRepoKey(row, inventory)) ?? repoKeyFromPath(target.repoPath, inventory)
   if (repoKey || targetPath) {
+    // Worktrees of a repo with no repo key are tied together by the folder they were started from.
+    const baseDir = row?.tree_base_dir ? normPath(row.tree_base_dir) : targetPath
     const sameRepo = others.filter(
-      (e) => (!!repoKey && e.repoKey === repoKey) || (!!targetPath && e.paths.has(targetPath)),
+      (e) => (!!repoKey && e.repoKey === repoKey) || (!!targetPath && e.paths.has(targetPath))
+        || (!!baseDir && (e.paths.has(baseDir) || e.baseDir === baseDir)),
     ).length
     if (sameRepo >= caps.perRepo) return { ok: false, scope: 'repo', running: sameRepo, cap: caps.perRepo }
   }
@@ -258,7 +267,7 @@ export async function checkSessionCaps(
   db: typeof sql = sql,
 ): Promise<SessionCapDecision> {
   const sessions = await db<SessionRow[]>`
-    SELECT id, project_dir, repo_key, is_rootless, is_orchestrator, session_handle,
+    SELECT id, project_dir, repo_key, is_rootless, is_orchestrator, session_handle, tree_base_dir,
            (status = 'online'
              OR (status = 'thinking' AND last_activity > now() - ${THINKING_WINDOW}::interval)) AS connected
     FROM sessions
