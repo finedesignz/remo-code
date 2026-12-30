@@ -174,6 +174,25 @@ maybeDescribe('deferred work e2e', () => {
     }
   })
 
+  test('a halted second attempt leaves an already sent item alone', async () => {
+    const { workId, taskId } = await seed(5, 'claimed')
+    // The second attempt read `queued`; another one sent the item before its gates ran.
+    await h.sql`UPDATE work_runs SET status = 'dispatched' WHERE id = ${workId}`
+    const { deferWork, finalizeWork } = await import('../../src/db/work-dal.ts')
+    expect(await deferWork(workId, h.userId)).toBe(false)
+    expect(await finalizeWork(workId, 'skipped', { reason: 'automation_halted:user' }, 'queued')).toBe(false)
+    expect(await status(workId)).toBe('dispatched')
+    expect(await enabled(taskId!)).toBe(false)
+  })
+
+  test('the reaper does not time out a row that moved on since it was loaded', async () => {
+    const { workId } = await seed(46, 'none')
+    await h.sql`UPDATE work_runs SET status = 'verifying' WHERE id = ${workId}`
+    const stale = [{ id: workId, user_id: h.userId, session_id: h.sessionId, status: 'dispatched', created_at_ms: 0 }]
+    expect(await reapStaleWork(Date.now(), { loadOpenWorkRuns: async () => stale })).toEqual([])
+    expect(await status(workId)).toBe('verifying')
+  })
+
   test('a halted item with no task to re-arm is still recorded as skipped', async () => {
     const { workId } = await seed(5, 'none')
     await engage()

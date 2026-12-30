@@ -292,6 +292,9 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
     return { kind: 'skipped', reason: 'idempotency_check_failed' }
   }
 
+  // True while THIS attempt is the one that marked the row `dispatched` and may undo it. A
+  // refusal of any other attempt says nothing about a turn that was already sent.
+  let marked = false
   const store: RunStore = {
     // The work row already exists (the route inserted it so the caller gets an id
     // immediately), so the pipeline's finalize key IS the work id.
@@ -301,11 +304,13 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
     async markSkipped(_token, reason) {
       // A kill-switch halt defers the client's work, it does not end it. This covers every path
       // that can be refused (first attempt, grace replay, promoted waiter).
-      if (reason.startsWith('automation_halted:') && (await deferWork(workId, userId, true))) return
-      await finalizeWork(workId, 'skipped', { reason })
+      const mine = marked
+      marked = false
+      if (reason.startsWith('automation_halted:') && (await deferWork(workId, userId, mine))) return
+      await finalizeWork(workId, 'skipped', { reason }, mine ? 'dispatched' : 'queued')
     },
     async markDispatched() {
-      await markWorkDispatched(workId)
+      marked = await markWorkDispatched(workId)
     },
     async onFinalize(_token, replyContent) {
       await finalizeWorkFromReply(input, replyContent)

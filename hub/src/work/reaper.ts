@@ -74,7 +74,10 @@ export async function reapStaleWork(
         (await d.isHalted({ userId: row.user_id, sessionId: row.session_id })) &&
         (await d.deferWork(row.id, row.user_id))
       ) continue
-      const won = await d.finalizeWork(row.id, 'timeout', { reason: 'work_timeout' })
+      // Checked again after the awaits above, and the write only applies to the status that was
+      // loaded: a reply that started publishing in between wins.
+      if (verifyingNow.has(row.id)) continue
+      const won = await d.finalizeWork(row.id, 'timeout', { reason: 'work_timeout' }, row.status)
       if (won) reaped.push(row.id)
     } catch (err: any) {
       console.warn(`[work-reaper] reap failed work=${row.id}: ${err?.message ?? err}`)

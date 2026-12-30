@@ -186,8 +186,12 @@ export async function getWorkRun(workId: string, userId: string): Promise<WorkRu
   return rows[0] ?? null
 }
 
-export async function markWorkDispatched(workId: string): Promise<void> {
-  await sql`UPDATE work_runs SET status = 'dispatched' WHERE id = ${workId} AND status = 'queued'`
+/** True when this call is the one that moved the row from `queued` to `dispatched`. */
+export async function markWorkDispatched(workId: string): Promise<boolean> {
+  const rows = await sql<{ id: string }[]>`
+    UPDATE work_runs SET status = 'dispatched' WHERE id = ${workId} AND status = 'queued' RETURNING id
+  `
+  return rows.length > 0
 }
 
 /**
@@ -222,6 +226,8 @@ export async function markWorkVerifying(
  * backstop: no agent claim, and no future caller mistake, can mark an untrusted site
  * published. `files_changed` is the HUB-OBSERVED diff (from `hub_qc`), not the agent's
  * list. `qc` (agent self-report) is advisory; `hub_qc` is the evidence.
+ *
+ * `onlyFrom` narrows the write to one status, for a caller whose view of the row may be stale.
  */
 export async function finalizeWork(
   workId: string,
@@ -245,7 +251,9 @@ export async function finalizeWork(
     reason?: string | null
     raw_reply?: string | null
   } = {},
+  onlyFrom?: string,
 ): Promise<boolean> {
+  const from = onlyFrom ? [onlyFrom] : ['queued', 'dispatched', 'verifying']
   const rows = await sql<{ id: string }[]>`
     UPDATE work_runs
        SET status        = ${status},
@@ -266,7 +274,7 @@ export async function finalizeWork(
            raw_reply     = COALESCE(${patch.raw_reply ?? null}, work_runs.raw_reply),
            finished_at   = now()
      WHERE id = ${workId}
-       AND status IN ('queued', 'dispatched', 'verifying')
+       AND status IN ${sql(from)}
      RETURNING id
   `
   return rows.length > 0
