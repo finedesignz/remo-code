@@ -37,6 +37,8 @@ steps:
       - apt-get update && apt-get install -y postgresql-client
       - 'until pg_isready -h postgres -U remo -d remo_ci; do echo waiting-pg; sleep 2; done'
       - bun install --frozen-lockfile
+      # The deploy image runs this exact build; without it a web type error merges and breaks every deploy.
+      - (cd web && bun run build)
       # Blocking: main has no hub type errors (#584).
       - bunx tsc --noEmit -p hub/tsconfig.json
       # schema.sql re-runs IN FULL on every hub boot — hard-fail any un-pragma'd
@@ -65,5 +67,6 @@ steps:
       JWT_SECRET: ci-placeholder-jwt-secret-min-32-chars-please-do-not-use-in-prod
     commands:
       - bun install --frozen-lockfile
+      - (cd web && bun run build)
       - bunx tsc --noEmit -p hub/tsconfig.json
       - bun run schema-lint

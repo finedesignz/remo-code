@@ -41,20 +41,21 @@
  */
 import type { DispatchGate, DispatchRequest } from './pipeline.ts'
 import { thresholdGate, dailyTokenCapGate, dailyCostCapGate, sessionInjectRateGate } from './gates.ts'
+import { sharedTreeGate } from '../sessions/shared-tree.ts'
 import { log } from '../observability/logger'
 import { governedAutomationEnabled, activeGovernors, automationBlockedReason } from './governed-pty.ts'
 import { reserveInject, releaseInject } from './automation-controls.ts'
 
 export const ptyPreflightDispatchConfig: { gates: DispatchGate[] } = {
-  gates: [thresholdGate, dailyTokenCapGate, dailyCostCapGate, sessionInjectRateGate],
+  gates: [sharedTreeGate, thresholdGate, dailyTokenCapGate, dailyCostCapGate, sessionInjectRateGate],
 }
 
 /** The automation chain — the SAME array object the coverage scan reads. */
 export const PTY_AUTOMATION_TURN_GATES: DispatchGate[] = ptyPreflightDispatchConfig.gates
 
-/** The human chain: every spend ceiling except the trailing inject-rate gate. */
+/** The human chain: every spend ceiling, without the two automation-only gates (inject rate, shared tree). */
 export const PTY_HUMAN_TURN_GATES: DispatchGate[] = PTY_AUTOMATION_TURN_GATES.filter(
-  (g) => g !== sessionInjectRateGate,
+  (g) => g !== sessionInjectRateGate && g !== sharedTreeGate,
 )
 
 export type PtyPreflightActor = 'human' | 'automation'

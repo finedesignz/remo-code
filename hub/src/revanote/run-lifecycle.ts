@@ -153,7 +153,12 @@ export async function finalizeAnnotationReply(
 
       if (repoSlug && repoKind && sandboxDir) {
         const { runMergeGate, applyGateToCallback, defaultMergeOps } = await import('./merge-gate.ts')
-        const installationId: number | undefined = typeof raw.installation_id === 'number' ? raw.installation_id : undefined
+        // The id arrives in the webhook body: use it only when it is linked to this account.
+        let installationId: number | undefined
+        if (typeof raw.installation_id === 'number') {
+          const { getInstallation } = await import('../db/supervisor-dal.ts')
+          if (await getInstallation(raw.installation_id, userId)) installationId = raw.installation_id
+        }
         // Risk classification is heuristic-only. The LLM escalator (which used a
         // raw ANTHROPIC_API_KEY Messages call) was removed — this app runs purely
         // on the Claude subscription and never holds an Anthropic API key.

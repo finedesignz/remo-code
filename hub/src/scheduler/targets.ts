@@ -9,6 +9,7 @@ import type { ServerWebSocket } from 'bun'
 import type { ScheduledTask, TargetKind } from '../db/scheduled-tasks-dal.ts'
 import { sql } from '../db/postgres.ts'
 import { getChannel } from '../ws/registry.ts'
+import { isForeignSession } from '../auth/ownership.ts'
 import {
   getSupervisor,
   listOnlineSupervisorIdsForUser,
@@ -23,6 +24,19 @@ export interface ResolvedTarget {
   online: boolean
 }
 
+/**
+ * True when `supervisorId` belongs to someone other than `userId`, online or not.
+ * Offline matters: work parked for a supervisor id is replayed when it reconnects.
+ * An id that is not a supervisor row (or not a UUID) is not "foreign".
+ */
+async function isForeignSupervisor(userId: string, supervisorId: string): Promise<boolean> {
+  const rows = await sql<{ user_id: string }[]>`
+    SELECT user_id FROM supervisors WHERE id::text = ${supervisorId} LIMIT 1
+  `
+  const owner = rows[0]?.user_id
+  return !!owner && owner !== userId
+}
+
 export async function resolveTargets(
   task: ScheduledTask,
   userId: string,
@@ -32,6 +46,8 @@ export async function resolveTargets(
     case 'session': {
       const sid = task.target_id || task.session_id
       if (!sid) return []
+      // `target_id` is stored user input: never dispatch into another account's session.
+      if (await isForeignSession(userId, sid)) return []
       const ch = getChannel(sid)
       return [{
         kind: 'session',
@@ -44,6 +60,8 @@ export async function resolveTargets(
       const sup = task.target_id
       if (!sup) return []
       const entry = getSupervisor(sup)
+      if (entry?.userId && entry.userId !== userId) return []
+      if (!entry && (await isForeignSupervisor(userId, sup))) return []
       return [{
         kind: 'supervisor',
         supervisorId: sup,
