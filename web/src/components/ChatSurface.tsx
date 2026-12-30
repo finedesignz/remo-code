@@ -248,8 +248,11 @@ export function ChatSurface(props: ChatSurfaceProps) {
 
   // Load synced commands once per host
   useEffect(() => {
+    // The hub host has nothing to ask without a token: keep what is listed.
+    if (!props.host && !token) return
     let stale = false
-    setSlashItems([])
+    // Another app's host never shows the previous host's commands.
+    if (props.host) setSlashItems([])
     setSlashIdx(0)
     Promise.resolve().then(() => host.listCommands())
       .then(items => { if (!stale) { setSlashItems(items); setSlashIdx(0) } })

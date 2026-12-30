@@ -124,6 +124,18 @@ describe('<ChatSurface> host integration', () => {
   })
 
   const commands = (...names: string[]) => names.map(name => ({ kind: 'command' as const, name, description: null, source: 'host' }))
+
+  test('the default host keeps its list when a reload for a new token fails, and on sign-out', async () => {
+    localStorage.setItem('remo:draft:s1', '/')
+    reply = () => Response.json({ commands: commands('kept-command') })
+    await act(async () => { root.render(surface()) })
+    reply = () => new Response('not json', { status: 200 })
+    await act(async () => { root.render(surface(undefined, 'tok2')) })
+    expect(el.textContent).toContain('kept-command')
+    await act(async () => { root.render(surface(undefined, '')) })
+    expect(el.textContent).toContain('kept-command')
+    expect(calls.length).toBe(2)
+  })
   const key = async (key: string) => {
     await act(async () => { el.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })) })
   }
