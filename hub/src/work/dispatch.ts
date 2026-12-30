@@ -35,11 +35,13 @@ import {
   workRepoAllowlistGate,
 } from '../dispatch/gates.ts'
 import { governedAutomationPtyGate } from '../dispatch/governed-pty.ts'
-import { automationKillSwitchGate } from '../dispatch/automation-controls.ts'
+import { automationKillSwitchGate, isAutomationHalted } from '../dispatch/automation-controls.ts'
 import { sharedTreeGate } from '../sessions/shared-tree.ts'
 import { EXT_WORK_ACTOR } from '../auth/ext-api-key-middleware.ts'
 import { finalizeWork, markWorkDispatched, markWorkVerifying, getWorkRun, deferWork, type WorkSite } from '../db/work-dal.ts'
 import { runHubQc } from './verify.ts'
+import { verifyingNow } from './verifying.ts'
+import type { WorkResult } from './result-schema.ts'
 import { publishWork } from './publish.ts'
 import { parseWorkOutput } from './result-schema.ts'
 
@@ -161,6 +163,23 @@ export async function finalizeWorkFromReply(
     return
   }
 
+  verifyingNow.add(workId)
+  try {
+    await verifyAndPublish(input, v, raw, d, supervisorId)
+  } finally {
+    verifyingNow.delete(workId)
+  }
+}
+
+/** The hub's own push, QC and publish for a reply that claims the branch it was given. */
+async function verifyAndPublish(
+  input: DispatchWorkInput,
+  v: WorkResult,
+  raw: string,
+  d: ReplyDeps,
+  supervisorId: string | null,
+): Promise<void> {
+  const { workId, projectDir, site } = input
   // Conditional: false means the row is already terminal (the caller was told it timed out or
   // failed), so nothing may be pushed or published for it now.
   const open = await d.markWorkVerifying(workId, {
@@ -340,9 +359,17 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
       await dispatchWork(input)
     },
     onParkExpire: async () => {
+      // A halted launch parks the item without ever refusing it; keep it for release.
+      const halted = (await isAutomationHalted({ userId, sessionId })).halted
+      if (halted && (await deferWork(workId, userId))) return
       await finalizeWork(workId, 'skipped', { reason: 'session_offline' })
     },
     async send(req) {
+      // A promoted waiter skips the guard at the top of dispatchWork: never send a closed item.
+      const row = await getWorkRun(workId, userId)
+      if (row && row.status !== 'queued' && row.status !== 'dispatched') {
+        throw new Error(`work item already ${row.status}`)
+      }
       const channel = getChannel(req.sessionId)
       if (!channel) throw new Error('agent channel disappeared')
       const msg = await insertMessage(req.sessionId, 'user', req.prompt)

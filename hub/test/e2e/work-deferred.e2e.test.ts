@@ -9,6 +9,8 @@ maybeDescribe('deferred work e2e', () => {
   let reapStaleWork: typeof import('../../src/work/reaper.ts').reapStaleWork
   let dispatchWork: typeof import('../../src/work/dispatch.ts').dispatchWork
   let claimOnceTask: typeof import('../../src/db/scheduled-tasks-dal.ts').claimOnceTask
+  let getGraceBuffer: typeof import('../../src/dispatch/grace.ts').getGraceBuffer
+  let verifyingNow: Set<string>
 
   /** A work_runs row aged `ageMin`, with its one-time task unless `task` is 'none'. */
   async function seed(ageMin: number, task: 'waiting' | 'claimed' | 'none', claimedMinAgo = 0) {
@@ -55,10 +57,14 @@ maybeDescribe('deferred work e2e', () => {
 
   beforeAll(async () => {
     process.env.DATABASE_URL = process.env.REMO_E2E_DB_URL!
+    process.env.REMO_WORK_MAX_PER_HOUR = '0' // the seeded rows would trip the intake rate gate
     h = await setupHarness()
+    await h.sql`INSERT INTO work_repo_allowlist (user_id, repo_ident) VALUES (${h.userId}, 'github://acme/site')`
     ;({ reapStaleWork } = await import('../../src/work/reaper.ts'))
     ;({ dispatchWork } = await import('../../src/work/dispatch.ts'))
     ;({ claimOnceTask } = await import('../../src/db/scheduled-tasks-dal.ts'))
+    ;({ getGraceBuffer } = await import('../../src/dispatch/grace.ts'))
+    ;({ verifyingNow } = await import('../../src/work/verifying.ts'))
   }, 60_000)
 
   beforeEach(async () => {
@@ -69,6 +75,7 @@ maybeDescribe('deferred work e2e', () => {
     if (!h) return
     await h.sql`DELETE FROM automation_kill_switch WHERE user_id = ${h.userId}`
     await h.sql`DELETE FROM work_runs WHERE user_id = ${h.userId}`
+    await h.sql`DELETE FROM work_repo_allowlist WHERE user_id = ${h.userId}`
     await teardownHarness(h)
   })
 
@@ -97,6 +104,52 @@ maybeDescribe('deferred work e2e', () => {
     // A second refusal (a grace replay, a promoted waiter) must not finalize it either.
     await dispatch(workId)
     expect(await status(workId)).toBe('queued')
+  })
+
+  test('a claimed item not sent yet is held, not timed out, while halted', async () => {
+    const { workId, taskId } = await seed(600, 'claimed', 46)
+    await engage()
+    expect(await reapStaleWork()).not.toContain(workId)
+    expect(await status(workId)).toBe('queued')
+    expect(await enabled(taskId!)).toBe(true)
+  })
+
+  test('a parked item whose wait lapses while halted is held, not skipped', async () => {
+    const { workId, taskId } = await seed(5, 'claimed')
+    const grace = getGraceBuffer()
+    // No agent is connected, so the item parks. Then the switch engages and the wait lapses.
+    expect(await dispatch(workId)).toEqual({ kind: 'queued' })
+    await engage()
+    const realNow = Date.now
+    Date.now = () => realNow() + 11 * 60_000
+    try {
+      grace._sweepNow()
+      for (let i = 0; i < 50 && !(await enabled(taskId!)); i++) await new Promise((r) => setTimeout(r, 20))
+    } finally {
+      Date.now = realNow
+    }
+    expect(await enabled(taskId!)).toBe(true)
+    expect(await status(workId)).toBe('queued')
+  }, 60_000)
+
+  test('a hand-edited claim time on one task does not stop the sweep', async () => {
+    const bad = await seed(600, 'claimed')
+    await h.sql`UPDATE scheduled_tasks SET payload = payload || '{"completed_at":"nope"}'::jsonb WHERE id = ${bad.taskId}`
+    const bare = await seed(46, 'none')
+    const reaped = await reapStaleWork()
+    expect(reaped).toContain(bad.workId)
+    expect(reaped).toContain(bare.workId)
+  })
+
+  test('a reply being published is not timed out underneath', async () => {
+    const { workId } = await seed(46, 'none')
+    verifyingNow.add(workId)
+    try {
+      expect(await reapStaleWork()).not.toContain(workId)
+    } finally {
+      verifyingNow.delete(workId)
+    }
+    expect(await reapStaleWork()).toContain(workId)
   })
 
   test('a halted item with no task to re-arm is still recorded as skipped', async () => {

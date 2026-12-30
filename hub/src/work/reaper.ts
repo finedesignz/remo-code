@@ -8,7 +8,8 @@
  * deploy-verify probe, unlike an ask. `finalizeWork` is a CONDITIONAL UPDATE, so a
  * reply landing the instant after a reap writes nothing — exactly one winner.
  */
-import { finalizeWork, loadOpenWorkRuns } from '../db/work-dal.ts'
+import { deferWork, finalizeWork, loadOpenWorkRuns } from '../db/work-dal.ts'
+import { verifyingNow } from './verifying.ts'
 
 function parsePositiveIntEnv(raw: string | undefined, fallback: number): number {
   if (raw == null || raw === '') return fallback
@@ -34,9 +35,17 @@ export function workReaperIntervalMs(): number {
 export interface WorkReaperDeps {
   loadOpenWorkRuns: typeof loadOpenWorkRuns
   finalizeWork: typeof finalizeWork
+  deferWork: typeof deferWork
+  isHalted: (args: { userId: string; sessionId: string }) => Promise<boolean>
 }
 
-const REAL_DEPS: WorkReaperDeps = { loadOpenWorkRuns, finalizeWork }
+const REAL_DEPS: WorkReaperDeps = {
+  loadOpenWorkRuns,
+  finalizeWork,
+  deferWork,
+  isHalted: async (args) =>
+    (await (await import('../dispatch/automation-controls.ts')).isAutomationHalted(args)).halted,
+}
 
 /** One pass. Returns the work ids this pass actually finalized (won the race for). */
 export async function reapStaleWork(
@@ -46,7 +55,7 @@ export async function reapStaleWork(
   const d: WorkReaperDeps = { ...REAL_DEPS, ...deps }
   const reaped: string[] = []
 
-  let rows: Array<{ id: string; created_at_ms: number }> = []
+  let rows: Awaited<ReturnType<typeof loadOpenWorkRuns>> = []
   try {
     rows = await d.loadOpenWorkRuns()
   } catch (err: any) {
@@ -57,7 +66,14 @@ export async function reapStaleWork(
   const ceiling = workMaxMs()
   for (const row of rows) {
     if (!(now - row.created_at_ms >= ceiling)) continue
+    if (verifyingNow.has(row.id)) continue
     try {
+      // Claimed but never sent (parked, or waiting behind another run) while halted: hold it.
+      if (
+        row.status === 'queued' &&
+        (await d.isHalted({ userId: row.user_id, sessionId: row.session_id })) &&
+        (await d.deferWork(row.id, row.user_id))
+      ) continue
       const won = await d.finalizeWork(row.id, 'timeout', { reason: 'work_timeout' })
       if (won) reaped.push(row.id)
     } catch (err: any) {

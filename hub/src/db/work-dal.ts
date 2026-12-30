@@ -312,12 +312,19 @@ export async function deferWork(workId: string, userId: string): Promise<boolean
  * A `queued` item whose one-time task is still enabled has not been started (the kill switch holds
  * it), so it is left out. Once the task is claimed the clock runs from the claim (`completed_at`),
  * not from when the email arrived, or a released item would be reaped the moment it started.
+ * `completed_at` is parsed here and not cast in SQL: a task payload is user-editable, and one bad
+ * value must not stop the sweep for everyone.
  */
-export async function loadOpenWorkRuns(): Promise<Array<{ id: string; created_at_ms: number }>> {
-  const rows = await sql<{ id: string; created_at_ms: string }[]>`
-    SELECT w.id,
-           EXTRACT(EPOCH FROM GREATEST(w.created_at, (t.payload->>'completed_at')::timestamptz)) * 1000
-             AS created_at_ms
+export async function loadOpenWorkRuns(): Promise<
+  Array<{ id: string; user_id: string; session_id: string; status: string; created_at_ms: number }>
+> {
+  const rows = await sql<{
+    id: string; user_id: string; session_id: string; status: string
+    created_at_ms: string; claimed_at: string | null
+  }[]>`
+    SELECT w.id, w.user_id, w.session_id, w.status,
+           EXTRACT(EPOCH FROM w.created_at) * 1000 AS created_at_ms,
+           t.payload->>'completed_at' AS claimed_at
       FROM work_runs w
       LEFT JOIN scheduled_tasks t
         ON t.user_id::text = w.user_id
@@ -327,7 +334,10 @@ export async function loadOpenWorkRuns(): Promise<Array<{ id: string; created_at
      WHERE w.status IN ('queued', 'dispatched', 'verifying')
        AND NOT (w.status = 'queued' AND COALESCE(t.enabled, false))
   `
-  return rows.map((r) => ({ id: r.id, created_at_ms: Number(r.created_at_ms) }))
+  return rows.map(({ claimed_at, created_at_ms, ...r }) => ({
+    ...r,
+    created_at_ms: Math.max(Number(created_at_ms), Date.parse(claimed_at ?? '') || 0),
+  }))
 }
 
 /** Count this user's work items in the trailing `minutes` — drives `workRateGate`. */
