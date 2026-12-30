@@ -89,6 +89,8 @@ export class ClaudePtyBridge {
   private acc: Buffer = Buffer.alloc(0)
   private opts: PtyBridgeOpts | null = null
   private killed = false
+  /** The CLI process, reported by the Rust host on spawn and on reattach. On Windows it can be a `.cmd` shim. */
+  cliPid: number | undefined
 
   /** Connect to the Rust host and (re)attach the PTY for this session. */
   start(opts: PtyBridgeOpts): void {
@@ -168,6 +170,8 @@ export class ClaudePtyBridge {
         const sb = Buffer.from(frame.d ?? '', 'base64').toString('binary')
         if (this.opts?.onScrollback) this.opts.onScrollback(sb)
         else this.opts?.onData(sb)
+      } else if (frame.t === 'spawned') {
+        this.cliPid = frame.pid ?? undefined
       } else if (frame.t === 'exit') {
         this.opts?.onExit?.(frame.code ?? null)
       }

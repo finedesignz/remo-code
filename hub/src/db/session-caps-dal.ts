@@ -7,19 +7,20 @@
  * through, under that function's per-user advisory lock, so parallel starts on
  * different hosts cannot both take the last slot.
  *
- * WHAT COUNTS AS LIVE. One unit per session, from two sources merged by session id:
+ * WHAT COUNTS AS LIVE. One unit per session, host and directory, from three sources:
  *   - an open `session_runs` row on a supervisor seen in the last
  *     LIVE_SUPERVISOR_WINDOW. Rows left open by a hub crash on a host that never came
  *     back would otherwise hold a slot forever (the `at_capacity` lockout class);
  *   - a session the hub marks connected although it has no open run. A supervisor
  *     socket drop closes every run while the CLIs keep running, so counting runs
- *     alone would read zero after each hub deploy.
+ *     alone would read zero after each hub deploy;
+ *   - a CLI a connected supervisor lists in its `session_inventory`.
  * `online` is reset at hub boot but `thinking` is not, so a `thinking` row only
  * counts while it is recent. The orchestrator (a singleton with its own unique
  * index and launcher) and cloud sessions (no local CLI) are never counted.
  *
- * The session being started never counts against itself: restarting one of N live
- * sessions adds nothing.
+ * The CLI a start replaces (same session, directory and, when known, host) does not
+ * count against it: restarting one of N live sessions adds nothing.
  */
 import path from 'node:path'
 import { sql } from './postgres.ts'
@@ -65,6 +66,8 @@ export interface CapTarget {
   repoPath: string | null
   /** The start makes an additional session, so nothing live is exempt as "itself". */
   additional?: boolean
+  /** Host the start is for. Only a CLI on that host can be the one it replaces. */
+  supervisorId?: string | null
 }
 
 export type SessionCapDecision =
@@ -88,10 +91,15 @@ interface SessionRow {
 interface OpenRunRow {
   session_id: string | null
   repo_path: string
+  supervisor_id?: string | null
+  /** From a host's `session_inventory` rather than a run row. */
+  reported?: boolean
 }
 
 interface LiveEntry {
   sessionId: string | null
+  /** Supervisor the CLI runs on; '' when only the session's own status says it is live. */
+  host: string
   paths: Set<string>
   repoKey: string | null
   /** Folder shared by a repo's worktrees when it has no repo key. */
@@ -101,12 +109,14 @@ interface LiveEntry {
 /** Normalized local path -> `github://owner/repo`, from the supervisor's repo inventory. */
 export type RepoKeyByPath = ReadonlyMap<string, string>
 
-async function inventoryRepoKeys(userId: string): Promise<RepoKeyByPath> {
+async function inventoryRepoKeys(userId: string, supervisorId?: string): Promise<RepoKeyByPath> {
   // Loaded on use: a static import would tie every module that only reserves a slot to
   // the WebSocket layer.
-  const { getUserInventory } = await import('../ws/supervisor-registry.ts')
+  const registry = await import('../ws/supervisor-registry.ts')
   const keys = new Map<string, string>()
-  for (const r of getUserInventory(userId)?.repos ?? []) {
+  // Every host's scan: the last one to report must not erase another host's worktrees.
+  const repos = registry.getUserRepoEntries?.(userId, supervisorId) ?? registry.getUserInventory(userId)?.repos ?? []
+  for (const r of repos) {
     if (r.git_origin_github) keys.set(normPath(r.local_path), buildRepoKey(r.git_origin_github))
   }
   return keys
@@ -132,7 +142,10 @@ function sessionRepoKey(s: SessionRow, inventory: RepoKeyByPath): string | null 
   return s.repo_key?.toLowerCase() ?? inventory.get(normPath(s.project_dir ?? '')) ?? null
 }
 
-/** One entry per live CLI. Exported for unit tests. */
+/**
+ * One entry per live CLI: per session, host and directory, since worktrees started without a
+ * handle all connect to their repo's primary session. Exported for unit tests.
+ */
 export function collectLiveSessions(
   sessions: SessionRow[],
   runs: OpenRunRow[],
@@ -140,15 +153,13 @@ export function collectLiveSessions(
 ): LiveEntry[] {
   const byId = new Map(sessions.map((s) => [s.id, s]))
   const live = new Map<string, LiveEntry>()
-  const entryFor = (s: SessionRow): LiveEntry => {
-    let e = live.get(s.id)
+  const backed = new Set<string>()
+  const entryFor = (s: SessionRow, dir: string, host = ''): LiveEntry => {
+    const key = `${s.id}\n${host}\n${dir}`
+    let e = live.get(key)
     if (!e) {
-      e = {
-        sessionId: s.id,
-        paths: new Set(s.project_dir ? [normPath(s.project_dir)] : []),
-        repoKey: sessionRepoKey(s, inventory),
-      }
-      live.set(s.id, e)
+      e = { sessionId: s.id, host, paths: new Set(dir ? [dir] : []), repoKey: sessionRepoKey(s, inventory) }
+      live.set(key, e)
     }
     if (s.tree_base_dir) e.baseDir = normPath(s.tree_base_dir)
     return e
@@ -159,15 +170,25 @@ export function collectLiveSessions(
     const s = r.session_id ? byId.get(r.session_id) : undefined
     if (s?.is_orchestrator) continue
     const p = normPath(r.repo_path)
-    if (s) entryFor(s).paths.add(p)
+    if (s) {
+      const before = live.size
+      entryFor(s, p, r.supervisor_id ?? '')
+      backed.add(s.id)
+      // A primary CLI only the host reports may be the one an unbound run started: count it once.
+      // A handled start's run carries its session from the outset, so it is never unbound.
+      // Run rows come first in `runs`, so every unbound one is already collected.
+      if (r.reported && live.size > before && s.session_handle === null) {
+        const i = unbound.findIndex((u) => u.host === r.supervisor_id && u.paths.has(p))
+        if (i >= 0) unbound.splice(i, 1)
+      }
+    }
     // No session row: not connected yet, or the row was deleted under a live run.
-    else unbound.push({ sessionId: null, paths: new Set([p]), repoKey: repoKeyFromPath(r.repo_path, inventory) })
+    else unbound.push({ sessionId: null, host: r.supervisor_id ?? '', paths: new Set([p]), repoKey: repoKeyFromPath(r.repo_path, inventory) })
   }
 
-  const backed = new Set(live.keys())
   for (const s of sessions) {
     if (!s.connected || s.is_orchestrator || backed.has(s.id)) continue
-    const e = entryFor(s)
+    const e = entryFor(s, s.project_dir ? normPath(s.project_dir) : '')
     // The run that started this session may still be unbound: same CLI, count it once.
     const i = unbound.findIndex((u) => [...u.paths].some((p) => e.paths.has(p)))
     if (i >= 0) unbound.splice(i, 1)
@@ -200,11 +221,27 @@ export function decideSessionCaps(
       : undefined
   const sessionId = target.additional ? null : (target.sessionId ?? row?.id ?? null)
 
-  const others = collectLiveSessions(sessions, runs, inventory).filter(
-    (e) => e.sessionId === null || e.sessionId !== sessionId,
-  )
+  const units = collectLiveSessions(sessions, runs, inventory)
+  const primaries = new Set(sessions.filter((s) => s.session_handle === null).map((s) => s.id))
+  const onlyUnit = units.filter((u) => u.sessionId === sessionId).length === 1
+  // An `owner/repo` slug or a remote URL (external heal) names no directory to compare.
+  const isDir = /^([a-z]:|\/)/i.test(targetPath)
+  /** The CLI this start replaces, which therefore does not count against it. */
+  const replaced = (e: LiveEntry): boolean => {
+    if (target.additional || e.sessionId === null) return false
+    if (target.supervisorId && e.host && e.host !== target.supervisorId) return false
+    const inTargetDir = !!targetPath && e.paths.has(targetPath)
+    if (sessionId !== null) {
+      // Another directory is another CLI, even when it is the session's only one.
+      return e.sessionId === sessionId && (!targetPath || inTargetDir || (!isDir && onlyUnit))
+    }
+    // A worktree folder with no row of its own runs under its repo's primary session.
+    return !target.sessionId && inTargetDir && primaries.has(e.sessionId)
+  }
+  const others = units.filter((e) => !replaced(e))
 
-  const repoKey = (row && sessionRepoKey(row, inventory)) ?? repoKeyFromPath(target.repoPath, inventory)
+  // What the target host's scan says is at this path beats the key stored on the row.
+  const repoKey = inventory.get(targetPath) ?? (row && sessionRepoKey(row, inventory)) ?? repoKeyFromPath(target.repoPath, inventory)
   if (repoKey || targetPath) {
     // Worktrees of a repo with no repo key are tied together by the folder they were started from.
     const baseDir = row?.tree_base_dir ? normPath(row.tree_base_dir) : targetPath
@@ -237,16 +274,21 @@ export async function checkSessionCaps(
     WHERE user_id = ${userId} AND deleted_at IS NULL AND cloud_session_id IS NULL
   `
   const runs = await db<OpenRunRow[]>`
-    SELECT r.session_id, r.repo_path
+    SELECT r.session_id, r.repo_path, r.supervisor_id
     FROM session_runs r
     JOIN supervisors s ON s.id = r.supervisor_id
     WHERE r.user_id = ${userId} AND r.ended_at IS NULL
       AND s.last_seen_at > now() - ${LIVE_SUPERVISOR_WINDOW}::interval
   `
-  return decideSessionCaps(target, [...sessions], [...runs], {
+  // Run rows do not survive a socket drop or a replay the host refuses as a duplicate,
+  // so what each host says is running counts too. Same session, host and directory = one.
+  const registry = await import('../ws/supervisor-registry.ts')
+  const known = new Set(sessions.map((s) => s.id))
+  const running = (registry.getUserRunningClis?.(userId) ?? []).filter((c) => known.has(c.session_id))
+  return decideSessionCaps(target, [...sessions], [...runs, ...running.map((c) => ({ ...c, reported: true }))], {
     perRepo: sessionCapPerRepo(),
     perUser: sessionCapPerUser(),
-  }, await inventoryRepoKeys(userId))
+  }, await inventoryRepoKeys(userId, target.supervisorId ?? undefined))
 }
 
 /**

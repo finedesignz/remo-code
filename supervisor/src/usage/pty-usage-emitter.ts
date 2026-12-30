@@ -15,11 +15,23 @@
  * Phase 1 is scoped to `cliKind: 'claude'` only (P1-D-E) — a codex-backed PTY
  * session starts no timer, no watcher, and emits nothing (a true no-op; Codex
  * rollout-JSONL usage parity is an unverified fast-follow, see docs/usage-cost.md).
+ *
+ * WHICH TRANSCRIPT (MSESS-06). Several sessions can share one directory, and so one transcript folder. The CLI's own
+ * process registry (`claude-session-registry.ts`) says which conversation each process is in, so each emitter follows
+ * ITS process, including across `/clear` and `/resume`. Guessing from newly created files remains only for a CLI too
+ * old to write the registry. Either way a transcript is tailed by at most ONE emitter at a time (`claims`): the daily
+ * token ceiling sums every session of the user, so a file read twice would be charged twice.
  */
-import { readdirSync, statSync } from 'fs'
-import { join } from 'path'
+import { existsSync, readdirSync, realpathSync, statSync } from 'fs'
+import { dirname, join, resolve } from 'path'
 import { tailJsonl, type JsonlTail } from './pty-transcript-tail'
-import { resolveSessionDir, realPathContained, claudeProjectsBase } from '../commands/session-read'
+import { resolveSessionDir, realPathContained, claudeProjectsBase, slugForProjectDir } from '../commands/session-read'
+import {
+  hasClaudeRegistry,
+  listClaudeProcesses,
+  readClaudeProcess,
+  type ClaudeProcessEntry,
+} from './claude-session-registry'
 
 /** Locate-poll cadence while waiting for the freshly-spawned CLI's JSONL to appear. */
 const LOCATE_POLL_MS = 1000
@@ -29,6 +41,11 @@ const LOCATE_TIMEOUT_MS = 60_000
 /** A candidate file must have mtimeMs >= spawnedAt - this slack to qualify as
  *  "the file this session's CLI just touched" (P1-D-B capture-once locator). */
 const LOCATE_MTIME_SLACK_MS = 2000
+/** How long to wait for the process the PTY host reported before matching by directory instead: on Windows that pid can
+ *  be a `claude.cmd` shim, whose child is the process that registers. */
+const PID_MATCH_GRACE_MS = 5000
+/** After a conversation switch, keep reading the old transcript this long so its last records still count. */
+const RETIRE_TAIL_MS = 2000
 /** Bound the dedupe map (keyed by message.id, fallback record uuid) so a very
  *  long-running session can't leak memory. FIFO eviction of the oldest key. */
 const SEEN_UUID_CAP = 5000
@@ -114,7 +131,11 @@ export type LocateSkipReason = 'unreliable' | 'ambiguous'
  *
  * `snapshot` omitted preserves the old mtime-only behavior (no exclusion,
  * still ambiguity-safe) for callers/tests that don't need pre-existing-file
- * exclusion. `onSkip` is an optional side-channel so callers can log why a
+ * exclusion. `sharing` describes the other emitters waiting on the same dir:
+ * files they already tail are never candidates, and the remaining ones go out in
+ * order, oldest file to the longest-waiting emitter. That can credit a sibling's
+ * file to the wrong session of the same user, but never drops or doubles it.
+ * `onSkip` is an optional side-channel so callers can log why a
  * tick found nothing to pin, without changing the `string | null` return.
  */
 export function resolveTranscriptPath(
@@ -122,6 +143,11 @@ export function resolveTranscriptPath(
   sinceMs: number,
   snapshot?: TranscriptSnapshot,
   onSkip?: (reason: LocateSkipReason, candidateCount?: number) => void,
+  sharing: { isClaimed: (path: string) => boolean; position: number; waiting: number } = {
+    isClaimed: () => false,
+    position: 0,
+    waiting: 1,
+  },
 ): string | null {
   if (snapshot && !snapshot.reliable) {
     onSkip?.('unreliable')
@@ -139,6 +165,7 @@ export function resolveTranscriptPath(
   for (const n of names) {
     if (excludeNames?.has(n)) continue // pre-existed the spawn — never a valid candidate
     const full = join(dir, n)
+    if (sharing.isClaimed(full)) continue
     let mtime: number
     try {
       const st = statSync(full)
@@ -151,11 +178,12 @@ export function resolveTranscriptPath(
     candidates.push({ path: full, mtime })
   }
   if (candidates.length === 0) return null
-  if (candidates.length > 1) {
+  if (candidates.length > sharing.waiting) {
     onSkip?.('ambiguous', candidates.length)
     return null
   }
-  return candidates[0].path
+  candidates.sort((a, b) => a.mtime - b.mtime)
+  return candidates[sharing.position]?.path ?? null
 }
 
 /**
@@ -218,9 +246,36 @@ export interface PtyUsageEmitterOpts {
    *  function's doc. Omitted falls back to mtime-only qualification (no
    *  exclusion, but still ambiguity-safe). A snapshot with `reliable: false`
    *  (a genuine read failure — NOT a first-session absent dir, which is
-   *  `reliable: true` with an empty set) makes `start()` refuse to locate
-   *  anything for this session at all. */
+   *  `reliable: true` with an empty set) rules out locating by new file; only
+   *  the CLI's process registry can then identify this session's transcript. */
   preExistingNames?: TranscriptSnapshot
+  /** The CLI process the PTY host spawned, once it has reported one. */
+  cliPid?: () => number | undefined
+  /** Test seam — defaults to `sessions/` beside the projects base. */
+  registryDir?: string
+}
+
+/** One key per directory, however it is spelled. */
+function dirKey(dir: string): string {
+  let real = resolve(dir)
+  try {
+    real = realpathSync(real)
+  } catch {
+    /* not on this disk (tests) or gone: compare the lexical path */
+  }
+  return process.platform === 'win32' ? real.toLowerCase() : real
+}
+
+/** Transcript path -> the emitter tailing it. */
+const claims = new Map<string, PtyUsageEmitter>()
+/** CLI pid -> the emitter following it. */
+const followedPids = new Map<number, PtyUsageEmitter>()
+/** Emitters that do not know their transcript yet, longest-waiting first. */
+const waiting = new Set<PtyUsageEmitter>()
+
+interface OpenTail {
+  path: string
+  tail: JsonlTail
 }
 
 /**
@@ -230,9 +285,21 @@ export interface PtyUsageEmitterOpts {
  * and no RunnerEvent/agent-protocol imports).
  */
 export class PtyUsageEmitter {
-  private locateTimer: ReturnType<typeof setInterval> | null = null
-  private tail: JsonlTail | null = null
+  private timer: ReturnType<typeof setInterval> | null = null
+  private current: OpenTail | null = null
+  private retiring = new Map<OpenTail, ReturnType<typeof setTimeout>>()
   private stopped = false
+  private opts!: PtyUsageEmitterOpts
+  private dir = ''
+  private key = ''
+  private registryDir = ''
+  private startedAt = 0
+  /** The process being followed, once identified. */
+  private pid: number | null = null
+  /** The conversation that process is in, and from when its records are this session's to count. */
+  private conversation: { id: string; since: number; refused?: boolean } | null = null
+  private locateRefused = false
+  private logged = new Set<string>()
   /** Insertion-ordered dedupe map: key (message.id, fallback uuid) -> the
    *  per-bucket maxima already counted for that assistant message. */
   private seen = new Map<string, { input: number; output: number; cacheCreation: number; cacheRead: number }>()
@@ -243,66 +310,172 @@ export class PtyUsageEmitter {
       opts.onLog?.('info', `pty-usage: accounting is claude-only for this phase — no-op for cliKind=${opts.cliKind}`)
       return
     }
-    // Fail closed on an unreliable pre-spawn snapshot (round-2 QC fix): if the
-    // session dir didn't exist / wasn't readable when the caller snapshotted
-    // it, there is no trustworthy way to tell a genuinely-new transcript from
-    // a pre-existing sibling's — so this session gets NO usage accounting
-    // rather than a chance at mis-pinning someone else's spend under its
-    // session_id. Checked once here, up front, rather than every poll tick —
-    // the condition can't change mid-session (the snapshot was already taken).
-    if (opts.preExistingNames && !opts.preExistingNames.reliable) {
-      opts.onLog?.(
-        'warn',
-        'pty-usage: pre-spawn transcript snapshot unreliable (session dir absent/unreadable at snapshot time) — refusing to locate a transcript for this session; no usage will be emitted',
-      )
-      return
-    }
     const dirResult = resolveSessionDir(opts.projectDir)
     if (!dirResult.ok) {
       opts.onLog?.('warn', `pty-usage: cannot resolve session dir (${dirResult.error})`)
       return
     }
-    const dir = dirResult.dir
-    const now = opts.now ?? Date.now
-    const projectsBase = opts.projectsBase ?? claudeProjectsBase
-    const spawnedAt = now()
-    const deadline = spawnedAt + LOCATE_TIMEOUT_MS
+    this.opts = opts
+    this.dir = dirResult.dir
+    this.key = dirKey(opts.projectDir)
+    this.registryDir = opts.registryDir ?? join(dirname((opts.projectsBase ?? claudeProjectsBase)()), 'sessions')
+    this.startedAt = this.now()
+    waiting.add(this)
+    this.timer = setInterval(() => this.poll(), LOCATE_POLL_MS)
+    this.poll() // don't make the common case wait a full poll interval
+  }
 
-    let loggedAmbiguous = false
-    const tryLocate = () => {
-      if (this.stopped) return
-      const found = resolveTranscriptPath(dir, spawnedAt, opts.preExistingNames, (reason, count) => {
-        if (reason === 'ambiguous' && !loggedAmbiguous) {
-          loggedAmbiguous = true
-          opts.onLog?.(
-            'warn',
-            `pty-usage: ${count} viable new transcript candidates at once — refusing to guess between them; will keep watching in case it resolves to exactly one`,
-          )
-        }
-      })
-      if (found) {
-        if (this.locateTimer) {
-          clearInterval(this.locateTimer)
-          this.locateTimer = null
-        }
-        this.pinAndTail(found, opts, projectsBase)
-        return
-      }
-      if (now() >= deadline) {
-        if (this.locateTimer) {
-          clearInterval(this.locateTimer)
-          this.locateTimer = null
-        }
-        opts.onLog?.('warn', `pty-usage: gave up locating transcript file after ${LOCATE_TIMEOUT_MS}ms`)
-      }
+  private now(): number {
+    return (this.opts.now ?? Date.now)()
+  }
+
+  /** The poll runs every second for the life of the session: say each thing once. */
+  private logOnce(level: 'info' | 'warn', key: string, msg: string): void {
+    if (this.logged.has(key)) return
+    this.logged.add(key)
+    this.opts.onLog?.(level, `pty-usage: ${msg}`)
+  }
+
+  private poll(): void {
+    if (this.stopped) return
+    const entry = this.pid !== null
+      ? readClaudeProcess(this.registryDir, this.pid, this.pid === this.opts.cliPid?.())
+      : this.identifyProcess()
+    if (entry) this.follow(entry)
+    // A file pinned this way is given up as soon as this session's own process registers.
+    else if (this.pid === null && !this.current && !this.locateRefused) this.locateByNewFile()
+  }
+
+  /** Find this session's own CLI among the registered processes. */
+  private identifyProcess(): ClaudeProcessEntry | null {
+    const spawned = this.opts.cliPid?.()
+    const own = spawned !== undefined ? readClaudeProcess(this.registryDir, spawned, true) : null
+    if (own) return this.adopt(own)
+    if (this.now() < this.startedAt + PID_MATCH_GRACE_MS) return null
+
+    // Siblings whose process is known by pid take care of themselves; the rest are matched in start order.
+    const siblings = [...waiting].filter((w) => w.key === this.key)
+    const byPid = new Set<number>()
+    const unmatched = siblings.filter((w) => {
+      const pid = w.opts.cliPid?.()
+      if (pid === undefined || !readClaudeProcess(this.registryDir, pid, true)) return true
+      byPid.add(pid)
+      return false
+    })
+    const since = Math.min(...unmatched.map((w) => w.startedAt)) - LOCATE_MTIME_SLACK_MS
+    const candidates = listClaudeProcesses(this.registryDir).filter(
+      (e) => e.startedAt >= since && !byPid.has(e.pid) && !followedPids.has(e.pid) && dirKey(e.cwd) === this.key,
+    )
+    if (candidates.length > unmatched.length) {
+      this.logOnce('warn', 'ambiguous-process', `${candidates.length} new Claude processes in this directory for ${unmatched.length} session(s) here; not guessing between them`)
+      return null
     }
+    const found = candidates[unmatched.indexOf(this)]
+    return found ? this.adopt(found) : null
+  }
 
-    this.locateTimer = setInterval(tryLocate, LOCATE_POLL_MS)
-    tryLocate() // don't make the common case wait a full poll interval
+  private adopt(entry: ClaudeProcessEntry): ClaudeProcessEntry {
+    this.pid = entry.pid
+    followedPids.set(entry.pid, this)
+    waiting.delete(this)
+    return entry
+  }
+
+  /** Tail the conversation `entry` is in, moving on when the process does (`/clear`, `/resume`). */
+  private follow(entry: ClaudeProcessEntry): void {
+    if (this.conversation?.id !== entry.sessionId) {
+      // A conversation joined later can carry history that was counted when it was written.
+      const since = this.conversation ? (entry.sessionSince ?? this.now() - LOCATE_POLL_MS) : this.startedAt
+      this.conversation = { id: entry.sessionId, since }
+      this.retireCurrent()
+    }
+    if (this.current || this.conversation.refused) return
+    // The CLI names the folder after the RESOLVED cwd, which differs from projectDir's when a symlink is involved.
+    const path = [this.dir, join(dirname(this.dir), slugForProjectDir(entry.cwd))]
+      .map((d) => join(d, `${entry.sessionId}.jsonl`))
+      .find((p) => existsSync(p))
+    if (!path) return // no prompt sent yet
+    const holder = claims.get(path)
+    if (holder && holder !== this) {
+      // Two terminals in one conversation: the other one counts it. Take over from here if it leaves.
+      this.conversation.since = this.now()
+      this.logOnce('info', `shared:${path}`, 'another session is already counting this conversation')
+      return
+    }
+    if (!this.pinAndTail(path, this.conversation.since)) this.conversation.refused = true
+  }
+
+  /** For a CLI too old to register its process: pin the one transcript created since the spawn. */
+  private locateByNewFile(): void {
+    if (hasClaudeRegistry(this.registryDir)) {
+      // Guessing by file here would count other processes' spend again, so say it is missing.
+      if (this.now() >= this.startedAt + LOCATE_TIMEOUT_MS) {
+        this.logOnce('warn', 'uncounted', "no usable process registry entry for this session's CLI; its tokens are NOT being counted")
+      }
+      return
+    }
+    // Fail closed on an unreliable pre-spawn snapshot (round-2 QC fix): with no
+    // trustworthy way to tell a genuinely-new transcript from a pre-existing
+    // sibling's, record nothing rather than mis-pin someone else's spend.
+    if (this.opts.preExistingNames && !this.opts.preExistingNames.reliable) {
+      this.logOnce(
+        'warn',
+        'unreliable',
+        'pre-spawn transcript snapshot unreliable (session dir unreadable at snapshot time) — refusing to locate a transcript by file for this session',
+      )
+      return
+    }
+    const now = this.now()
+    if (now >= this.startedAt + LOCATE_TIMEOUT_MS) {
+      this.logOnce('warn', 'timeout', `gave up locating transcript file after ${LOCATE_TIMEOUT_MS}ms`)
+      return
+    }
+    const siblings = [...waiting].filter((w) => w.dir === this.dir && now < w.startedAt + LOCATE_TIMEOUT_MS)
+    const found = resolveTranscriptPath(
+      this.dir,
+      this.startedAt,
+      this.opts.preExistingNames,
+      (reason, count) => {
+        if (reason !== 'ambiguous') return
+        this.logOnce(
+          'warn',
+          'ambiguous-file',
+          `${count} viable new transcript candidates at once — refusing to guess between them; will keep watching in case it resolves`,
+        )
+      },
+      { isClaimed: (p) => claims.has(p), position: siblings.indexOf(this), waiting: siblings.length },
+    )
+    if (!found) return
+    if (siblings.length > 1) {
+      this.logOnce('warn', 'shared-dir', 'this Claude CLI does not register its process; tokens are counted once but may be credited to another session in this directory')
+    }
+    if (!this.pinAndTail(found, this.startedAt)) this.locateRefused = true
+    waiting.delete(this)
+  }
+
+  /** Let the previous transcript's last records land, then release it. */
+  private retireCurrent(): void {
+    const old = this.current
+    if (!old) return
+    this.current = null
+    this.retiring.set(old, setTimeout(() => this.closeTail(old), RETIRE_TAIL_MS))
+  }
+
+  private closeTail(t: OpenTail): void {
+    const timer = this.retiring.get(t)
+    if (timer) clearTimeout(timer)
+    this.retiring.delete(t)
+    try {
+      t.tail.close()
+    } catch {
+      /* ignore */
+    }
+    if (claims.get(t.path) === this) claims.delete(t.path)
   }
 
   /**
-   * PINS `pinnedPath` for the life of the emitter — never re-resolved (P1-D-B).
+   * Claim `pinnedPath` and tail it, counting records written from `since` on.
+   * Returns false when the path is refused.
    *
    * QC INFO (judged, not fixed): `realPathContained` runs once, here, before
    * `tailJsonl` starts its own repeated `open()`s on the SAME path string. A
@@ -320,17 +493,21 @@ export class PtyUsageEmitter {
    * module is ever exposed to a less-trusted actor (e.g. a shared-account
    * host), revisit and re-check `realPathContained` on each reopen.
    */
-  private pinAndTail(pinnedPath: string, opts: PtyUsageEmitterOpts, projectsBase: () => string): void {
-    if (this.stopped) return
-    if (!realPathContained(pinnedPath, projectsBase())) {
+  private pinAndTail(pinnedPath: string, since: number): boolean {
+    const opts = this.opts
+    if (!realPathContained(pinnedPath, (opts.projectsBase ?? claudeProjectsBase)())) {
       opts.onLog?.('warn', 'pty-usage: path_escape — pinned transcript path escapes projects base')
-      return
+      return false
     }
+    // Back in a conversation left moments ago: `seen` keeps the overlap from counting twice.
+    for (const t of [...this.retiring.keys()]) if (t.path === pinnedPath) this.closeTail(t)
 
     const onRecord = (record: unknown) => {
       try {
         const usage = extractUsage(record)
         if (!usage) return
+        // History of a resumed conversation, already counted when it was written. An unstamped record is counted.
+        if (Date.parse((record as any).timestamp) < since) return
         if (
           usage.inputTokens === 0 &&
           usage.outputTokens === 0 &&
@@ -395,40 +572,29 @@ export class PtyUsageEmitter {
       }
     }
 
-    this.tail = tailJsonl(pinnedPath, onRecord, {
-      // `pinnedPath` is guaranteed NEW to this session — `resolveTranscriptPath`
-      // only ever returns a file absent from the pre-spawn `preExistingNames`
-      // snapshot taken in `session-bridge.ts` before the CLI process spawns
-      // (see its doc comment). There is no reattach/resume path here: this
-      // emitter is constructed fresh in `ensurePtyRunner()` exactly once per
-      // PTY lifecycle, guarded by `if (this.ptyRunner) return this.ptyRunner`.
-      // So any record already in the file by the time the 1s locate-poll tick
-      // pins it (LOCATE_POLL_MS) is a genuine turn of THIS session that a
-      // tail-from-EOF would silently drop from the token ledger and the daily
-      // cap. Tail from the top — dedupe (via `seen`, keyed by message.id/uuid, positive deltas only) already guards
-      // against double-emitting anything replayed this way.
+    claims.set(pinnedPath, this)
+    const tail = tailJsonl(pinnedPath, onRecord, {
+      // From the top, because the first turn is usually on disk before the 1s
+      // poll finds the file; tailing from EOF would drop it from the ledger and
+      // the daily cap. `since` keeps out older history, `seen` any replay.
       fromStart: true,
       onParseError: () => {
         this.skippedLines++
       },
     })
+    this.current = { path: pinnedPath, tail }
+    return true
   }
 
   /** Idempotent; safe to call any number of times, including before `start()`. */
   stop(): void {
     if (this.stopped) return
     this.stopped = true
-    if (this.locateTimer) {
-      clearInterval(this.locateTimer)
-      this.locateTimer = null
-    }
-    if (this.tail) {
-      try {
-        this.tail.close()
-      } catch {
-        /* ignore */
-      }
-      this.tail = null
-    }
+    if (this.timer) clearInterval(this.timer)
+    this.timer = null
+    waiting.delete(this)
+    if (this.pid !== null && followedPids.get(this.pid) === this) followedPids.delete(this.pid)
+    for (const t of [this.current, ...this.retiring.keys()]) if (t) this.closeTail(t)
+    this.current = null
   }
 }

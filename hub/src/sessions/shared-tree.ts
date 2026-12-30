@@ -45,12 +45,12 @@ type TreeRow = TreeSession & { acknowledged: boolean; repo_key: string | null }
  * Additional sessions, live sessions, and the target. Cloud and orchestrator rows have no repo checkout.
  * The host is where the session runs now: `sessions.hostname` keeps the first host it ever had.
  */
-async function loadTreeRows(userId: string, targetId: string | null): Promise<TreeRow[]> {
+async function loadTreeRows(userId: string, targetId: string | null, ignoreRunId: string | null = null): Promise<TreeRow[]> {
   const rows = await sql<TreeRow[]>`
     SELECT id, project_dir, session_handle, repo_key, live,
            COALESCE((
              SELECT sup.hostname FROM session_runs r JOIN supervisors sup ON sup.id = r.supervisor_id
-             WHERE r.session_id = t.id AND r.ended_at IS NULL
+             WHERE r.session_id = t.id AND r.ended_at IS NULL AND r.id IS DISTINCT FROM ${ignoreRunId}
              ORDER BY r.started_at DESC LIMIT 1
            ), hostname) AS hostname,
            COALESCE(concurrent_writes_acknowledged, false) AS acknowledged
@@ -58,7 +58,8 @@ async function loadTreeRows(userId: string, targetId: string | null): Promise<Tr
       SELECT s.*, (s.status = 'online'
                -- A turn that never finished leaves 'thinking' behind for good; the caps age it the same way.
                OR (s.status = 'thinking' AND COALESCE(s.last_activity, s.created_at) > now() - interval '2 hours') OR EXISTS (
-               SELECT 1 FROM session_runs r WHERE r.session_id = s.id AND r.ended_at IS NULL)) AS live
+               SELECT 1 FROM session_runs r
+               WHERE r.session_id = s.id AND r.ended_at IS NULL AND r.id IS DISTINCT FROM ${ignoreRunId})) AS live
       FROM sessions s
       WHERE s.user_id = ${userId} AND s.deleted_at IS NULL AND s.is_rootless = false
         AND s.is_orchestrator = false AND s.cloud_session_id IS NULL
@@ -107,9 +108,14 @@ export function checkDirectoryTree(userId: string, repo: string): Promise<TreeCh
   })
 }
 
-/** Does any live or starting session work in this directory on this machine? */
-export async function isDirectoryLive(userId: string, projectDir: string, hostname: string | null): Promise<boolean> {
-  const rows = await loadTreeRows(userId, null)
+/**
+ * Does any live or starting session work in this directory on this machine? `ignoreRunId` is the caller's own run
+ * row, when it reserved one before asking.
+ */
+export async function isDirectoryLive(
+  userId: string, projectDir: string, hostname: string | null, ignoreRunId: string | null = null,
+): Promise<boolean> {
+  const rows = await loadTreeRows(userId, null, ignoreRunId)
   return rows.some((r) => r.live && sameTree(r, { project_dir: projectDir, hostname }))
 }
 
