@@ -78,6 +78,24 @@ export function unregisterClient(entry: ClientEntry) {
   }
 }
 
+const agentSockets = new Map<{ close(code: number, reason: string): void }, string>()
+
+export function trackAgentSocket(ws: { close(code: number, reason: string): void }, userId: string): void {
+  agentSockets.set(ws, userId)
+}
+
+export function untrackAgentSocket(ws: { close(code: number, reason: string): void }): void {
+  agentSockets.delete(ws)
+}
+
+/** Close every /ws/agent socket a user has open, registered or not (account disabled). */
+export function closeAgentSocketsForUser(userId: string, code: number, reason: string): void {
+  for (const [ws, owner] of agentSockets) {
+    if (owner !== userId) continue
+    try { ws.close(code, reason) } catch {}
+  }
+}
+
 /** Drop a user's open browser sockets (account disabled). */
 export function closeClientsForUser(userId: string, code: number, reason: string): number {
   let n = 0

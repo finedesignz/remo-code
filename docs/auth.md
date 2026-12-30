@@ -65,7 +65,7 @@ Admin role only, under `/api/admin` (changes need a login under 15 minutes old).
 | `GET /api/admin/users` | Accounts with `role`, `created_at`, `disabled_at`. |
 | `POST /api/admin/users` `{email}` | Adds a `user`-role account. 409 `account_exists` if the email is taken, compared case-insensitively. |
 | `POST /api/admin/users/:id/disable` | Sets `users.disabled_at`: sign-in is refused (`account_disabled`), dashboard sessions and api keys are revoked, open sockets closed, the Telegram chat unlinked. Key lookups, socket sign-in and the hub-operator check also refuse a disabled account. Not allowed on yourself (`cannot_disable_self`). |
-| `POST /api/admin/users/:id/enable` | Sign-in works again. Keys and sessions from before or during the disable stay dead and Telegram stays unlinked. |
+| `POST /api/admin/users/:id/enable` | Sign-in works again. Keys and sessions that exist when the account is enabled again are dropped, so ones from before or during the disable stay dead and Telegram stays unlinked. |
 
 Disabling does not delete or switch off the account's scheduled tasks or webhooks. A scheduled task that comes due is recorded as skipped (`account_disabled`) without post-run actions; a one-time task is used up that way. With its keys revoked no machine of theirs can connect, so webhooks have nowhere to run.
 
