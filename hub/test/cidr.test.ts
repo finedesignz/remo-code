@@ -71,10 +71,11 @@ describe('sourceIpFromHeaders', () => {
   const mk = (kv: Record<string, string | null>) => ({
     get: (n: string) => kv[n.toLowerCase()] ?? null,
   })
-  test('prefers cf-connecting-ip', () => {
-    expect(sourceIpFromHeaders(mk({ 'cf-connecting-ip': '1.1.1.1', 'x-real-ip': '2.2.2.2' }))).toBe('1.1.1.1')
+  test('ignores cf-connecting-ip, which the caller can set', () => {
+    expect(sourceIpFromHeaders(mk({ 'cf-connecting-ip': '1.1.1.1', 'x-real-ip': '2.2.2.2' }))).toBe('2.2.2.2')
+    expect(sourceIpFromHeaders(mk({ 'cf-connecting-ip': '1.1.1.1' }))).toBe(null)
   })
-  test('falls back to x-real-ip', () => {
+  test('reads x-real-ip first', () => {
     expect(sourceIpFromHeaders(mk({ 'x-real-ip': '2.2.2.2' }))).toBe('2.2.2.2')
   })
   test('falls back to first x-forwarded-for hop', () => {

@@ -141,14 +141,19 @@ export function ipAllowed(sourceIp: string | null | undefined, allowlist: string
 }
 
 /**
- * Extract the source IP from a Hono request — matches the order the rest of
- * the hub uses (cf-connecting-ip → x-real-ip → first x-forwarded-for hop).
+ * The caller's address, from the headers the proxy sets (x-real-ip → first
+ * x-forwarded-for hop). Every per-address limit, IP allowlist and audit log
+ * uses this.
+ *
+ * Production is Coolify's Traefik with no trusted upstream: it drops both
+ * headers from the client's request and writes its own. It does not touch
+ * cf-connecting-ip, and there is no Cloudflare in front, so that one is whatever
+ * the caller typed and is never read. Putting a second proxy in front means
+ * configuring Traefik to trust it.
  */
 export function sourceIpFromHeaders(headers: {
   get(name: string): string | null | undefined;
 }): string | null {
-  const cf = headers.get('cf-connecting-ip');
-  if (cf) return cf.trim();
   const real = headers.get('x-real-ip');
   if (real) return real.trim();
   const xff = headers.get('x-forwarded-for');

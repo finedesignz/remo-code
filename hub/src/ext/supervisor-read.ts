@@ -78,7 +78,8 @@ export async function runSupervisorReadCommand(
     return { exit_code: 1, error: 'command_not_allowed' }
   }
   const entry = getSupervisor(supervisorId)
-  if (!entry) return { exit_code: 1, error: 'supervisor_offline' }
+  // Ids reach here from stored task payloads: never send to another account's computer.
+  if (!entry || (entry.userId && entry.userId !== userId)) return { exit_code: 1, error: 'supervisor_offline' }
 
   const runId = `extread_${randomUUID()}`
   return await new Promise<ExtCommandResult>((resolve) => {

@@ -29,6 +29,7 @@ import {
   updateOpenIssuePlaceholder,
   deleteOpenIssuePlaceholder,
 } from '../../db/dal.ts'
+import { isHubOperator } from '../../auth/ownership.ts'
 
 interface GhIssueCtx {
   userId: string
@@ -102,6 +103,11 @@ export async function executeGithubIssue(action: PostRunAction, ctx: GhIssueCtx)
   const [owner, repoName] = repo.split('/')
   if (!owner || !repoName) {
     console.warn(`[post-run.github-issue] invalid repo_full_name=${repo}`)
+    return
+  }
+  // Issues are filed with the hub's gateway token, in whatever repo the action names.
+  if (!(await isHubOperator(ctx.userId))) {
+    console.warn(`[post-run.github-issue] skipped repo=${repo}: operator_only`)
     return
   }
 

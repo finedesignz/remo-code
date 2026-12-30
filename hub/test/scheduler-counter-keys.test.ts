@@ -55,7 +55,7 @@ const { sendTriage } = await import('../src/scheduler/senders/triage.ts')
 
 afterAll(() => mock.restore())
 
-const EXPECTED = ['automation_kill_switch', 'threshold', 'daily_cost_cap', 'daily_token_cap', 'lifetime_counter']
+const EXPECTED = ['automation_kill_switch', 'shared_tree', 'threshold', 'daily_cost_cap', 'daily_token_cap', 'lifetime_counter']
 
 const agentTask = { id: 'task-42', name: 'Nightly', task_type: 'dev', prompt: 'Continue.', payload: {} } as any
 const agentCtx = (over: any = {}) => ({
