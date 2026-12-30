@@ -33,6 +33,7 @@ import { report as aggregatorReport } from './aggregator.ts'
 import { surfaceProposal } from './propose-notify.ts'
 import { reportSelfErrorToAgentautofix, reportTriageFindingToAgentautofix, scrub } from '../../agentautofix/reporter.ts'
 import { INTERNAL_TRIAGE_TASK_NAME, claimTriageFindingForward } from '../../db/dal.ts'
+import { isAccountDisabled } from '../../db/accounts-dal'
 import { parseTriageOutput, type TriageResult } from '../triage-schema.ts'
 
 type ChainAction = Extract<PostRunAction, { type: 'chain_task' }>
@@ -324,6 +325,8 @@ export async function defaultFailureEmailApplies(task: ScheduledTask): Promise<b
 }
 
 export async function fireWithContext(args: FireCtxArgs): Promise<void> {
+  // A disabled account's finished runs do nothing afterwards: no email, chain, report or routing.
+  if (await isAccountDisabled(args.task.user_id)) return
   if (suppressTaskQc(args)) return
   // Awaited (errors contained) so the AAF forward + fallback email finish inside the
   // post-run lifecycle instead of being orphaned when the caller releases.
@@ -612,6 +615,8 @@ async function executeAction(
   templateVars: Record<string, unknown>,
 ): Promise<void> {
   try {
+    // Checked here too: a delayed action fires long after the run, possibly after the account was disabled.
+    if (await isAccountDisabled(args.task.user_id)) return
     switch (action.type) {
       case 'chain_task':
         await executeChain(action, {

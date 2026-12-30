@@ -1,4 +1,5 @@
 import type { ServerWebSocket } from 'bun'
+import { closedForDisabledAccount } from './refuse-disabled'
 import { ClientInbound, SUBSCRIBE_MAX } from './protocol'
 import { TermFrame, isTermFrameType, isClientToHubTermType } from './term-protocol'
 import { verifyAuthSessionToken, parseSessionCookieFromHeader } from '../session.ts'
@@ -429,6 +430,8 @@ export async function handleClientMessage(ws: ServerWebSocket<ClientWsData>, raw
     if (data.authTimer) clearTimeout(data.authTimer)
 
     data.clientEntry = registerClient(data.userId!, ws)
+    // Checked after registering, so a disable either sees this socket or is seen here.
+    if (await closedForDisabledAccount(ws, data.userId!)) return
     log.info('client.authenticated', { user_id: data.userId, auth_method: data.authMethod })
     ws.send(JSON.stringify({ type: 'auth_ok' }))
 

@@ -100,6 +100,8 @@ machine. Connects to `/ws/agent` with an API key; hosts one CLI subprocess per a
 - **Primary vs additional sessions** (MSESS): `sessions.session_handle IS NULL` = the one primary session of a
   directory/repo; non-NULL = an additional session, bound only by that handle (`hub/src/db/session-handle-dal.ts`).
   Any lookup by `project_dir`/`repo_key` that picks a session for automation must filter `session_handle IS NULL`.
+  A person adds one with `POST /api/sessions/:id/additional`, by default in a git worktree the supervisor makes
+  (`hub/src/sessions/worktree.ts`); only a worktree carrying the supervisor's own marker may ever be removed.
   See [docs/github-session-keying.md](docs/github-session-keying.md).
 - **Shared working trees** (MSESS-08, `hub/src/sessions/shared-tree.ts`): create an additional session only through
   `createAdditionalSession`; on an occupied directory it requires the user's acknowledgement
@@ -159,7 +161,7 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   token counts under the `$` figures; autosave.
 - **Profile** — display name + timezone (autosave); no Telegram card (the hub `/api/telegram/*`
   bridge still runs — see telegram-bridge.md). Default session falls back to the orchestrator
-  when none is set.
+  when none is set. Admins also get an **Accounts** card there (add, disable, enable; docs/auth.md).
 - **Accent = blue** (orange is CTA-only; never indigo — enforced by `web/test/no-indigo.test.ts`).
   Rationale + tokens live in `~/.claude/design-preferences.md`; do not restate here.
 - **Per-session auto-nudge:** nullable `sessions.auto_nudge` overrides the user global
@@ -201,6 +203,8 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   Titanium / Telegram / mobile / scheduler envs are documented in the relevant `docs/*.md`.
 - **web/.env:** `VITE_HUB_URL`.
 - **Supervisor:** Tauri wizard → `%APPDATA%\remo-code\supervisor.json`.
+- **`REMO_MSESS_UI`** (default **OFF**; accepts `1|true|yes|on`): shows the "+" that starts another session on
+  a repo (MSESS-09). Turn it on only once MSESS-05 and 06 are live.
 - **Optional:** `REMO_SESSION_IDLE_GRACE_SECONDS` (default 14400 = 4h; `0` disables idle teardown),
   `REMO_ORCHESTRATOR_AUTOLAUNCH` (`false` disables auto-launch), `REMO_ORCHESTRATOR_LAUNCH_TIMEOUT_MS`
   (default 120000; an open orchestrator run whose session never came online within this window is
@@ -352,8 +356,9 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   **24**, across every host). Unset, below 1 or not a number means the default; the caps cannot be turned
   off. Enforced in `reserveSessionSlot` under its per-user advisory lock, on top of the host's
   concurrency budget, and refused as `at_capacity` with `scope: 'host' | 'repo' | 'user'` (429 on the
-  routes). Counts one unit per session with an open run on a recently seen supervisor OR connected;
-  the orchestrator and cloud sessions never count, and restarting a live session is always allowed. A start that
+  routes). Counts one unit per session, host and directory, from open runs on a recently seen supervisor,
+  sessions marked connected, and the CLIs connected supervisors list in `session_inventory`;
+  the orchestrator and cloud sessions never count, and a restart does not count the CLI it replaces. A start that
   names only a path gets its run bound to that directory's primary session (never NULL when one exists).
 - **Session-run leak backstop** (`hub/src/sessions/stale-run-reaper.ts`, fix/stop-the-bleed):
   boot-started sweep that closes OPEN `session_runs` rows **that nothing live backs** —
@@ -470,7 +475,7 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   **`REMO_HEAL_DEDUPE_WINDOW_MS`** (900000), **`REMO_HEAL_SPAWN_TIMEOUT_MS`** (25000, deadline for a launched
   session to connect), **`REMO_HEAL_MAX_CLAIMS_PER_USER_HOUR`** (30), **`REMO_HEAL_MAX_PER_REPO_HOUR`** (4,
   per-repo hourly dispatch bound), **`REMO_HEAL_MAX_PER_TASK_DAY`** (3, per scheduled-task daily ceiling),
-  **`REMO_HEAL_RETENTION_HOURS`** (48, floored at 24). **Arming:** heal autospawn needs the heal flag AND
+  **`REMO_HEAL_RETENTION_HOURS`** (2160 = 90 days, floored at 24). **Arming:** heal autospawn needs the heal flag AND
   `REMO_ORCHESTRATOR_AUTOSPAWN`, never `REMO_ORCHESTRATOR_ENABLED`; the allowlist
   (`orchestrator_autospawn_allowlist`) is shared with the orchestrator and EMPTY by default, so a default
   configuration spawns nothing. The `heal_events` ledger (atomic advisory-lock claim, unique-index backstop,

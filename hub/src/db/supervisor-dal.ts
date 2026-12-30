@@ -30,6 +30,7 @@ export async function verifyApiKeyWithCapability(
     SELECT id, user_id, capabilities, revoked_at
     FROM api_keys
     WHERE key_hash = ${keyHash}
+      AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = api_keys.user_id AND u.disabled_at IS NOT NULL)
     LIMIT 1
   `
   if (!rows[0]) {
@@ -517,6 +518,7 @@ export async function saveGitHubInstallation(args: {
              -- the holder is not an operator (same rule as auth/ownership isHubOperator)
              SELECT 1 FROM users u
               WHERE u.id = github_installations.user_id
+                AND u.disabled_at IS NULL
                 AND (u.role = 'admin' OR (
                       NOT EXISTS (SELECT 1 FROM users a WHERE a.role = 'admin')
                       AND u.id = (SELECT o.id FROM users o ORDER BY o.created_at ASC, o.id ASC LIMIT 1)))

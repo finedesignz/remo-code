@@ -9,6 +9,11 @@ import { setupFireHarness, flush, QC_ID, CONTROL_ID, USER } from './fixtures/tas
 
 const { h, reset } = setupFireHarness()
 const sender = { agent: 0, supervisor: 0 }
+mock.module('../src/db/accounts-dal', () => ({ isAccountDisabled: async () => false }))
+let accountCapped = false
+mock.module('../src/dispatch/account-caps.ts', () => ({
+  accountTokenCapCheck: async () => (accountCapped ? { ok: false, reason: 'over_account_token_cap:9>=5' } : { ok: true }),
+}))
 mock.module('../src/scheduler/post-run/dispatcher.ts', () => ({
   afterRun: async (input: any) => { h.afterRunCalls.push(input) },
 }))
@@ -21,6 +26,7 @@ beforeEach(() => {
   reset()
   sender.agent = 0
   sender.supervisor = 0
+  accountCapped = false
   process.env.REMO_TASK_QC_ENABLED = '1'
 })
 afterEach(() => {
@@ -36,6 +42,13 @@ describe('ordering: task_qc skips the spend/target pre-gates, other types do not
     expect(h.costCapCalls).toBe(0)
     expect(h.resolveTargetsCalls).toBe(0)
     expect(h.claimed).toHaveLength(1)
+  })
+
+  test('an exhausted account cap stops the auditor before it claims a run', async () => {
+    accountCapped = true
+    await fire(QC_ID)
+    await flush()
+    expect(h.claimed).toHaveLength(0)
   })
 
   test('control task still reaches threshold, cost cap and target resolution', async () => {

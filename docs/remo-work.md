@@ -187,7 +187,7 @@ sufficient.
 | Env | Default | What |
 |---|---|---|
 | `REMO_WORK_MAX_PER_HOUR` | `4` | Per-user work items per rolling hour. Non-positive ⇒ disabled (fail-open). |
-| `REMO_WORK_MAX_MS` | `2700000` (45min) | Reaper ceiling for a wedged work item → `timeout`. |
+| `REMO_WORK_MAX_MS` | `2700000` (45min) | Reaper ceiling for a wedged work item → `timeout`. The clock starts when the item's one-time task is claimed and again when its prompt is sent; an item the kill switch is holding (`queued`, task still enabled) is never timed out, and an item waiting behind the session's other runs is kept for up to 24h. A reply for an already-terminal row pushes and publishes nothing. |
 | `REMO_WORK_REAPER_INTERVAL_MS` | `60000` | Sweep cadence. |
 | `REMO_WORK_REAPER_DISABLED` | unset | `1\|true\|yes\|on` ⇒ sweep is a no-op. |
 | `COOLIFY_TOKEN` / `COOLIFY_URL` | — | HUB-side (never in the agent's env). Needed for the redeploy leg. |
