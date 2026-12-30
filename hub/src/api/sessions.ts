@@ -1,10 +1,11 @@
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
-import { createSession, getSession, deleteSession, updateSessionToken, markSessionDisconnected, getPendingPrompts, dismissLocalSession, setSessionAutoNudge, setSessionRunnerType, getSessionPtyIdentity, setSessionSkipPermissions, getSessionSkipPermissions, getSessionSkipPermissionsByRepo, getCoolifyAppByRepoKey } from '../db/dal'
+import { createSession, getSession, deleteSession, updateSessionToken, markSessionDisconnected, getPendingPrompts, dismissLocalSession, setSessionAutoNudge, renameSession, setSessionRunnerType, getSessionPtyIdentity, setSessionSkipPermissions, getSessionSkipPermissions, getSessionSkipPermissionsByRepo, getCoolifyAppByRepoKey } from '../db/dal'
+import { sameDir } from '../db/session-handle-dal.ts'
 import { parseGitRemote } from '../lib/repo-key.ts'
 import { getMessagesForSessions } from '../db/chat-tabs-dal.ts'
 import { hashToken } from '../lib/crypto'
-import { getChannel } from '../ws/registry'
+import { broadcastToUser, getChannel } from '../ws/registry'
 import { generateToken } from '../utils/token'
 import { pickSessionTarget } from '../sessions/routing.ts'
 import {
@@ -24,10 +25,10 @@ import { disconnectSession } from '../sessions/disconnect.ts'
 import { checkDirectoryTree } from '../sessions/shared-tree.ts'
 import { checkBranchSwitch, createRepoSession, getHubWorktree, removeSessionWorktree } from '../sessions/worktree.ts'
 import { launchSessionForUser } from '../telegram/launch.ts'
-import { sameDir } from '../db/session-handle-dal.ts'
 import { listSessionsForUserEnriched } from '../sessions/enrich.ts'
 import { probeGithubAppScope } from '../lib/github-scope.ts'
 import { enqueueCreateGithubRepoJob } from '../lib/github-repo-job.ts'
+import { isHubOperator } from '../auth/ownership.ts'
 import { randomUUID } from 'node:crypto'
 import { isAutomationHalted, haltBeforeMachineSend, reserveInject, releaseInject } from '../dispatch/automation-controls.ts'
 import { linkCloudSession, normalizeCloudSessionId } from '../db/cloud-sessions-dal.ts'
@@ -203,6 +204,8 @@ sessions.post('/cloud', async (c) => {
 sessions.delete('/:id', async (c) => {
   const userId = c.get('userId') as string
   const sessionId = c.req.param('id')
+  // Ownership first: everything below acts on the live channel, which is not user-scoped.
+  if (!(await getSession(sessionId, userId).catch(() => null))) return c.json({ error: 'not found' }, 404)
   try {
     const hubWorktree = await getHubWorktree(userId, sessionId)
     const channel = getChannel(sessionId)
@@ -346,6 +349,30 @@ sessions.patch('/:id/auto-nudge', async (c) => {
   const updated = await setSessionAutoNudge(sessionId, userId, parsed.data.auto_nudge)
   if (!updated) return c.json({ error: 'not_found' }, 404)
   return c.json({ id: sessionId, auto_nudge: updated.auto_nudge })
+})
+
+// ── MSESS-09 — PATCH /api/sessions/:id/name ──────────────────────────────────
+// Rename a session. Runs of whitespace (newlines included) collapse to one space.
+const RenameBody = z.object({
+  name: z.string().transform((s) => s.replace(/\s+/g, ' ').trim()).pipe(z.string().min(1).max(100)),
+})
+
+sessions.patch('/:id/name', async (c) => {
+  const userId = c.get('userId') as string
+  const sessionId = c.req.param('id')
+  const parsed = RenameBody.safeParse(await c.req.json().catch(() => ({})))
+  if (!parsed.success) {
+    return c.json({ error: 'invalid_input', detail: parsed.error.issues[0]?.message }, 400)
+  }
+  const updated = await renameSession(sessionId, userId, parsed.data.name)
+  if (!updated) return c.json({ error: 'not_found' }, 404)
+  // The rename is saved; a failed refresh of the user's other tabs must not report it as failed.
+  try {
+    broadcastToUser(userId, { type: 'session_list', sessions: await listSessionsForUserEnriched(userId) })
+  } catch (err: any) {
+    console.error('[sessions.rename] session_list broadcast failed', err?.message)
+  }
+  return c.json({ id: sessionId, name: updated.name })
 })
 
 // ── PATCH /api/sessions/:id/skip-permissions ─────────────────────────────────
@@ -632,7 +659,7 @@ sessions.get('/:id/branches', async (c) => {
 
   // Prefer the supervisor currently hosting the session; fall back to the
   // user's first online supervisor (branches live on disk regardless of host).
-  const hosted = findSupervisorForSession(sessionId)
+  const hosted = findSupervisorForSession(sessionId, userId)
   const supervisorId =
     hosted?.userId === userId && hosted.supervisorId
       ? hosted.supervisorId
@@ -918,6 +945,8 @@ sessions.post('/:id/create-github-repo', async (c) => {
   const sessionId = c.req.param('id')
   const session = await getSession(sessionId, userId)
   if (!session) return c.json({ error: 'not_found' }, 404)
+  // The repo is created with the hub's own GitHub credential, in whatever `org` is asked for.
+  if (!(await isHubOperator(userId))) return c.json({ error: 'forbidden', reason: 'operator_only' }, 403)
 
   const body = await c.req.json().catch(() => ({}))
   const parsed = CreateGithubRepoBody.safeParse(body)

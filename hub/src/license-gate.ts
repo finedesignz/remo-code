@@ -42,6 +42,7 @@ import {
   TitaniumApiError,
   TitaniumVerifyError,
 } from "./titanium-client";
+import { sourceIpFromHeaders } from "./lib/cidr.ts";
 
 const GRACE_DAYS_DEFAULT = 7;
 const LICENSE_CHECK_FAILED_THROTTLE_MS = 60_000;
@@ -232,11 +233,7 @@ async function logDenialThrottled(
     await dal.recordAuthEvent({
       userId,
       eventType: "license_check_failed",
-      ip:
-        c.req.header("cf-connecting-ip") ||
-        c.req.header("x-real-ip") ||
-        c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ||
-        null,
+      ip: sourceIpFromHeaders(c.req.raw.headers),
       userAgent: c.req.header("user-agent") || null,
       metadata: { reason, path: c.req.path, method: c.req.method },
     });

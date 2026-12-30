@@ -577,8 +577,10 @@ export function getActiveSessionIdsForUser(userId: string): Set<string> {
  * Used by the idle-teardown path to route `session.stop`/`shutdown` to the
  * owning supervisor when subscriber count drops to zero.
  */
-export function findSupervisorForSession(sessionId: string): { supervisorId: string; userId: string } | null {
+export function findSupervisorForSession(sessionId: string, userId?: string): { supervisorId: string; userId: string } | null {
   for (const [supId, e] of supervisors) {
+    // Another account's host advertising the id must not hide this account's.
+    if (userId && e.userId !== userId) continue
     if (e.sessionInventory.some((s) => s.session_id === sessionId)) {
       return { supervisorId: supId, userId: e.userId }
     }

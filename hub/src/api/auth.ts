@@ -14,11 +14,12 @@ import { destroySession } from "../session.ts";
 import { clearCsrfCookie } from "../csrf.ts";
 import { setCookie } from "hono/cookie";
 import { PENDING_CONFIRM_COOKIE, PENDING_LOGIN_COOKIE, pendingCookieOptions } from "../auth/titanium-login.ts";
+import { sourceIpFromHeaders } from "../lib/cidr.ts";
 
 export const authRouter = new Hono();
 
 function ipOf(c: any): string | null {
-  return c.req.header("cf-connecting-ip") || c.req.header("x-real-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || null;
+  return sourceIpFromHeaders(c.req.raw.headers);
 }
 
 // POST /api/auth/logout
