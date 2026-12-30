@@ -137,6 +137,25 @@ maybeDescribe('deferred work e2e', () => {
     expect(await status(workId)).toBe('queued')
   }, 60_000)
 
+  const pause = () => new Promise((r) => setTimeout(r, 400))
+
+  test('a lapsed park does not close a row being published', async () => {
+    const { workId } = await seed(5, 'claimed')
+    const grace = getGraceBuffer()
+    expect(await dispatch(workId)).toEqual({ kind: 'queued' })
+    expect(grace._pendingCount(h.sessionId)).toBe(1) // parked, not waiting behind a run
+    await h.sql`UPDATE work_runs SET status = 'verifying' WHERE id = ${workId}`
+    const realNow = Date.now
+    Date.now = () => realNow() + 11 * 60_000
+    try {
+      grace._sweepNow()
+      await pause()
+    } finally {
+      Date.now = realNow
+    }
+    expect(await status(workId)).toBe('verifying')
+  })
+
   test('a hand-edited claim time on one task does not stop the sweep', async () => {
     const bad = await seed(600, 'claimed')
     await h.sql`UPDATE scheduled_tasks SET payload = payload || '{"completed_at":"nope"}'::jsonb WHERE id = ${bad.taskId}`
@@ -203,6 +222,39 @@ maybeDescribe('deferred work e2e', () => {
     expect(await finalizeWork(workId, 'skipped', { reason: 'automation_halted:user' }, 'queued')).toBe(false)
     expect(await status(workId)).toBe('dispatched')
     expect(await enabled(taskId!)).toBe(false)
+  })
+
+  test('a row sent while deferWork runs keeps its task off', async () => {
+    const { workId, taskId } = await seed(5, 'claimed')
+    const { deferWork } = await import('../../src/db/work-dal.ts')
+    let deferred!: Promise<boolean>
+    await h.sql.begin(async (tx) => {
+      await tx`UPDATE work_runs SET status = 'dispatched' WHERE id = ${workId}`
+      deferred = deferWork(workId, h.userId) // still sees `queued`, then waits for this row
+      await pause()
+    })
+    expect(await deferred).toBe(false)
+    expect(await enabled(taskId!)).toBe(false)
+  })
+
+  test('an item closed while its message is written is not sent', async () => {
+    const sent: string[] = []
+    registerChannel(h.sessionId, h.userId, { send: (m: string) => sent.push(m), close() {}, data: {} } as any)
+    try {
+      const { workId } = await seed(5, 'claimed')
+      let dispatched!: Promise<unknown>
+      await h.sql.begin(async (tx) => {
+        await tx`LOCK TABLE messages IN ACCESS EXCLUSIVE MODE`
+        dispatched = dispatch(workId)
+        await pause()
+        await tx`UPDATE work_runs SET status = 'timeout' WHERE id = ${workId}`
+      })
+      await dispatched
+      expect(sent.filter((m) => m.includes('user_message'))).toHaveLength(0)
+      expect(await status(workId)).toBe('timeout')
+    } finally {
+      unregisterChannel(h.sessionId)
+    }
   })
 
   test('the reaper does not time out a row that moved on since it was loaded', async () => {

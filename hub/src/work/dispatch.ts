@@ -372,14 +372,18 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
       // A halted launch parks the item without ever refusing it; keep it for release.
       const halted = (await isAutomationHalted({ userId, sessionId })).halted
       if (halted && (await deferWork(workId, userId))) return
-      await finalizeWork(workId, 'skipped', { reason: 'session_offline' })
+      // Only a waiting item: a parked one was never sent, so a row being published is another attempt's.
+      await finalizeWork(workId, 'skipped', { reason: 'session_offline' }, 'queued')
     },
     async send(req) {
       // A promoted waiter skips the guard at the top of dispatchWork: never send a closed item.
-      const row = await getWorkRun(workId, userId)
-      if (row && row.status !== 'queued' && row.status !== 'dispatched') {
-        throw new Error(`work item already ${row.status}`)
+      const assertOpen = async () => {
+        const row = await getWorkRun(workId, userId)
+        if (row && row.status !== 'queued' && row.status !== 'dispatched') {
+          throw new Error(`work item already ${row.status}`)
+        }
       }
+      await assertOpen()
       const channel = getChannel(req.sessionId)
       if (!channel) throw new Error('agent channel disappeared')
       const msg = await insertMessage(req.sessionId, 'user', req.prompt)
@@ -388,6 +392,7 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
         session_id: req.sessionId,
         message: msg,
       })
+      await assertOpen() // again: it can close while the message is written
       channel.ws.send(
         JSON.stringify({
           type: 'user_message',

@@ -301,7 +301,12 @@ export async function finalizeWork(
 export async function deferWork(workId: string, userId: string, beforeSend = false): Promise<boolean> {
   const from = beforeSend ? ['queued', 'dispatched'] : ['queued']
   const rows = await sql<{ id: string }[]>`
-    WITH task AS (
+    WITH held AS (
+      -- Lock the row first: a send or a close that lands meanwhile must leave the task alone too.
+      SELECT id FROM work_runs
+       WHERE id = ${workId} AND user_id = ${userId} AND status IN ${sql(from)}
+         FOR UPDATE
+    ), task AS (
       UPDATE scheduled_tasks
          SET enabled      = true,
              next_fire_at = run_at,
@@ -313,8 +318,7 @@ export async function deferWork(workId: string, userId: string, beforeSend = fal
          AND schedule_kind = 'once'
          AND payload->>'work_id' = ${workId}
          AND (enabled = true OR payload->>'completed_reason' = 'once_completed')
-         AND EXISTS (SELECT 1 FROM work_runs
-                      WHERE id = ${workId} AND status IN ${sql(from)})
+         AND EXISTS (SELECT 1 FROM held)
       RETURNING id
     )
     UPDATE work_runs
