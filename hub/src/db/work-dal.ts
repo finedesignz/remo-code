@@ -186,8 +186,13 @@ export async function getWorkRun(workId: string, userId: string): Promise<WorkRu
   return rows[0] ?? null
 }
 
-export async function markWorkDispatched(workId: string): Promise<void> {
-  await sql`UPDATE work_runs SET status = 'dispatched' WHERE id = ${workId} AND status = 'queued'`
+/** True when this call is the one that moved the row from `queued` to `dispatched`. */
+export async function markWorkDispatched(workId: string): Promise<boolean> {
+  const rows = await sql<{ id: string }[]>`
+    UPDATE work_runs SET status = 'dispatched', dispatched_at = now()
+     WHERE id = ${workId} AND status = 'queued' RETURNING id
+  `
+  return rows.length > 0
 }
 
 /**
@@ -222,6 +227,10 @@ export async function markWorkVerifying(
  * backstop: no agent claim, and no future caller mistake, can mark an untrusted site
  * published. `files_changed` is the HUB-OBSERVED diff (from `hub_qc`), not the agent's
  * list. `qc` (agent self-report) is advisory; `hub_qc` is the evidence.
+ *
+ * `onlyFrom` narrows the write to one status, for a caller whose view of the row may be stale.
+ * `claimSeen` (the reaper) is the claim time that caller loaded: a row whose one-time task has
+ * since been re-armed or claimed again is left alone, even though its status did not change.
  */
 export async function finalizeWork(
   workId: string,
@@ -245,7 +254,10 @@ export async function finalizeWork(
     reason?: string | null
     raw_reply?: string | null
   } = {},
+  onlyFrom?: string,
+  claimSeen?: string | null,
 ): Promise<boolean> {
+  const from = onlyFrom ? [onlyFrom] : ['queued', 'dispatched', 'verifying']
   const rows = await sql<{ id: string }[]>`
     UPDATE work_runs
        SET status        = ${status},
@@ -266,20 +278,103 @@ export async function finalizeWork(
            raw_reply     = COALESCE(${patch.raw_reply ?? null}, work_runs.raw_reply),
            finished_at   = now()
      WHERE id = ${workId}
-       AND status IN ('queued', 'dispatched', 'verifying')
+       AND status IN ${sql(from)}
+       AND (${claimSeen === undefined} OR NOT EXISTS (
+             SELECT 1 FROM scheduled_tasks t
+              WHERE t.user_id::text = work_runs.user_id
+                AND t.task_type = 'work'
+                AND t.schedule_kind = 'once'
+                AND t.payload->>'work_id' = work_runs.id
+                AND (t.enabled OR t.payload->>'completed_at' IS DISTINCT FROM ${claimSeen ?? null}::text)))
      RETURNING id
   `
   return rows.length > 0
 }
 
-/** Non-terminal work items with their age in ms. Drives the reaper. */
-export async function loadOpenWorkRuns(): Promise<Array<{ id: string; created_at_ms: number }>> {
-  const rows = await sql<{ id: string; created_at_ms: string }[]>`
-    SELECT id, EXTRACT(EPOCH FROM created_at) * 1000 AS created_at_ms
-      FROM work_runs
-     WHERE status IN ('queued', 'dispatched', 'verifying')
+/**
+ * Put a work item refused by the kill switch back on the queue: restore its one-time task's claim
+ * (same columns as `rearmOnceTask`) and set the row back to `queued`, in one statement. Returns
+ * false when there is no such task to drive it again, so the caller records the refusal instead.
+ *
+ * `beforeSend` also takes a `dispatched` row. Only the refusal path may pass it: it knows nothing
+ * was sent. Any other caller could requeue a turn the agent is already running.
+ */
+export async function deferWork(workId: string, userId: string, beforeSend = false): Promise<boolean> {
+  const from = beforeSend ? ['queued', 'dispatched'] : ['queued']
+  const rows = await sql<{ id: string }[]>`
+    WITH held AS (
+      -- Lock the row first: a send or a close that lands meanwhile must leave the task alone too.
+      SELECT id FROM work_runs
+       WHERE id = ${workId} AND user_id = ${userId} AND status IN ${sql(from)}
+         FOR UPDATE
+    ), task AS (
+      UPDATE scheduled_tasks
+         SET enabled      = true,
+             next_fire_at = run_at,
+             next_run_at  = run_at,
+             payload      = payload - 'completed_reason' - 'completed_at',
+             updated_at   = now()
+       WHERE user_id = ${userId}
+         AND task_type = 'work'
+         AND schedule_kind = 'once'
+         AND payload->>'work_id' = ${workId}
+         AND (enabled = true OR payload->>'completed_reason' = 'once_completed')
+         AND EXISTS (SELECT 1 FROM held)
+      RETURNING id
+    )
+    UPDATE work_runs
+       SET status = 'queued'
+     WHERE id = ${workId}
+       AND user_id = ${userId}
+       AND status IN ${sql(from)}
+       AND EXISTS (SELECT 1 FROM task)
+    RETURNING id
   `
-  return rows.map((r) => ({ id: r.id, created_at_ms: Number(r.created_at_ms) }))
+  return rows.length > 0
+}
+
+/**
+ * Non-terminal work items the reaper may time out, with the time their clock started.
+ *
+ * A `queued` item whose one-time task is still enabled has not been started (the kill switch holds
+ * it), so it is left out. Once the task is claimed the clock runs from the claim (`completed_at`),
+ * and once the prompt is sent from `dispatched_at`, not from when the email arrived, or a released
+ * item would be reaped the moment it started.
+ * `completed_at` is parsed here and not cast in SQL: a task payload is user-editable, and one bad
+ * value must not stop the sweep for everyone.
+ */
+export async function loadOpenWorkRuns(): Promise<
+  Array<{
+    id: string; user_id: string; session_id: string; status: string
+    created_at_ms: number; claimed_at: string | null
+  }>
+> {
+  const rows = await sql<{
+    id: string; user_id: string; session_id: string; status: string
+    created_at_ms: string; claimed_at: string | null
+  }[]>`
+    SELECT w.id, w.user_id, w.session_id, w.status,
+           EXTRACT(EPOCH FROM GREATEST(w.created_at, w.dispatched_at)) * 1000 AS created_at_ms,
+           t.payload->>'completed_at' AS claimed_at
+      FROM work_runs w
+      LEFT JOIN scheduled_tasks t
+        ON t.user_id::text = w.user_id
+       AND t.task_type = 'work'
+       AND t.schedule_kind = 'once'
+       AND t.payload->>'work_id' = w.id
+     WHERE w.status IN ('queued', 'dispatched', 'verifying')
+       AND NOT (w.status = 'queued' AND COALESCE(t.enabled, false))
+  `
+  // A claim time well in the future (a hand edit) is ignored, or the row would never age out.
+  const latest = Date.now() + 300_000
+  return rows.map(({ claimed_at, created_at_ms, ...r }) => {
+    const claimed = Date.parse(claimed_at ?? '') || 0
+    return {
+      ...r,
+      claimed_at,
+      created_at_ms: Math.max(Number(created_at_ms), claimed <= latest ? claimed : 0),
+    }
+  })
 }
 
 /** Count this user's work items in the trailing `minutes` — drives `workRateGate`. */
