@@ -44,10 +44,10 @@ mock.module('../src/dispatch/gates.ts', () => ({
   dailyCostCapGate: passGate('daily_cost_cap'),
   dailyTokenCapGate: passGate('daily_token_cap'),
 }))
-const dispatched: Array<{ req: any; deps: any }> = []
+const dispatched: Array<{ req: any; deps: any; queriesBefore: string[] }> = []
 mock.module('../src/dispatch/pipeline.ts', () => ({
   dispatch: async (req: any, deps: any) => {
-    dispatched.push({ req, deps })
+    dispatched.push({ req, deps, queriesBefore: [...queries] })
     return { kind: 'dispatched' }
   },
 }))
@@ -129,8 +129,7 @@ describe('sendTriage counter key + gates (panel F-5b)', () => {
     onlineSessions = ['sess-x']
     queries.length = 0
     await sendTriage(triageTask, triageCtx, payload('app-A'))
-    // The dispatch spy runs no gate, so any query seen here came from the sender ahead of dispatch.
-    expect(queries.some((q) => q.includes('UPDATE automation_inject_ledger'))).toBe(true)
+    expect(dispatched[0].queriesBefore.some((q) => q.includes('UPDATE automation_inject_ledger'))).toBe(true)
   })
 
   it('two different applications produce two different keys', async () => {
