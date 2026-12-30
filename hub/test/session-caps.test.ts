@@ -55,6 +55,9 @@ describe('decideSessionCaps', () => {
     expect(collectLiveSessions(sessions, [on(null, 'h1'), on('a', 'h1', true)]).length).toBe(1)
     // Two unbound runs and one reported CLI: the other run is still pending.
     expect(collectLiveSessions(sessions, [on(null, 'h1'), on(null, 'h1'), on('a', 'h1', true)]).length).toBe(2)
+    // A reported extra CLI is never the pending primary start.
+    const extra = [row('x', { session_handle: 'h', connected: true })]
+    expect(collectLiveSessions(extra, [on(null, 'h1'), on('x', 'h1', true)]).length).toBe(2)
     // Another host's unbound run is another CLI.
     expect(collectLiveSessions(sessions, [on(null, 'h2'), on('a', 'h1', true)]).length).toBe(2)
     // With a run row of its own, the session's report adds nothing and takes no unbound run.

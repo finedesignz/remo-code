@@ -174,9 +174,10 @@ export function collectLiveSessions(
       const before = live.size
       entryFor(s, p, r.supervisor_id ?? '')
       backed.add(s.id)
-      // A CLI only the host reports may be the one an unbound run started: count it once.
+      // A primary CLI only the host reports may be the one an unbound run started: count it once.
+      // A handled start's run carries its session from the outset, so it is never unbound.
       // Run rows come first in `runs`, so every unbound one is already collected.
-      if (r.reported && live.size > before) {
+      if (r.reported && live.size > before && s.session_handle === null) {
         const i = unbound.findIndex((u) => u.host === r.supervisor_id && u.paths.has(p))
         if (i >= 0) unbound.splice(i, 1)
       }
