@@ -38,33 +38,32 @@ github.get('/callback', async (c) => {
   const installationId = Number(installationIdStr)
   if (!Number.isFinite(installationId)) return c.redirect('/#/supervisor?github=error&msg=bad_installation_id')
 
-  // Resolve user: prefer state JWT, fall back to single-user lookup.
+  // Only the signed state from /install_url says who is asking. With none (an install
+  // started on github.com) the operator's Machines page or /sync picks it up.
   let userId: string | null = null
   if (state) {
-    try { userId = verifyJwt(state).sub } catch {}
-  }
-  if (!userId) {
-    // Single-tenant fallback: only safe when there's exactly one user in the DB.
-    const { countUsers } = await import('../db/dal')
-    const { sql } = await import('../db/postgres')
-    const count = await countUsers()
-    if (count === 1) {
-      const rows = await sql`SELECT id FROM users LIMIT 1`
-      userId = rows[0]?.id ?? null
-    }
+    try {
+      const claims = verifyJwt(state)
+      if (claims.role === 'install') userId = claims.sub
+    } catch {}
   }
   if (!userId) return c.redirect('/#/supervisor?github=error&msg=no_user_context')
+  // The installation id comes from the URL and nothing proves the caller controls
+  // it, so linking follows the same rule as /sync: the operator only.
+  if (!(await isHubOperator(userId))) return c.redirect('/#/supervisor?github=error&msg=operator_only')
 
-  let accountLogin = 'unknown'
-  let accountType = 'User'
+  let accountLogin: string
+  let accountType: string
   try {
     const inst: any = await githubAppApiGet(`/app/installations/${installationId}`)
     accountLogin = inst.account?.login ?? 'unknown'
     accountType = inst.account?.type ?? 'User'
   } catch (err: any) {
+    // Never save an id GitHub does not confirm: it could be claimed in advance.
     console.error('[github callback] account lookup failed', err.message)
+    return c.redirect('/#/supervisor?github=error&msg=installation_lookup_failed')
   }
-  if (!(await saveGitHubInstallation({ installationId, userId, accountLogin, accountType }))) {
+  if (!(await saveGitHubInstallation({ installationId, userId, accountLogin, accountType, reclaimFromNonOperator: true }))) {
     return c.redirect('/#/supervisor?github=error&msg=installation_in_use')
   }
   return c.redirect('/#/supervisor?github=connected')

@@ -24,6 +24,19 @@ export interface ResolvedTarget {
   online: boolean
 }
 
+/**
+ * True when `supervisorId` belongs to someone other than `userId`, online or not.
+ * Offline matters: work parked for a supervisor id is replayed when it reconnects.
+ * An id that is not a supervisor row (or not a UUID) is not "foreign".
+ */
+async function isForeignSupervisor(userId: string, supervisorId: string): Promise<boolean> {
+  const rows = await sql<{ user_id: string }[]>`
+    SELECT user_id FROM supervisors WHERE id::text = ${supervisorId} LIMIT 1
+  `
+  const owner = rows[0]?.user_id
+  return !!owner && owner !== userId
+}
+
 export async function resolveTargets(
   task: ScheduledTask,
   userId: string,
@@ -48,6 +61,7 @@ export async function resolveTargets(
       if (!sup) return []
       const entry = getSupervisor(sup)
       if (entry?.userId && entry.userId !== userId) return []
+      if (!entry && (await isForeignSupervisor(userId, sup))) return []
       return [{
         kind: 'supervisor',
         supervisorId: sup,

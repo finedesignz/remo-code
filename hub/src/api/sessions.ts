@@ -1,10 +1,11 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { z } from 'zod'
-import { createSession, getSession, deleteSession, updateSessionToken, markSessionDisconnected, getPendingPrompts, dismissLocalSession, setSessionAutoNudge, setSessionRunnerType, getSessionPtyIdentity, setSessionSkipPermissions, getSessionSkipPermissions, getSessionSkipPermissionsByRepo, getCoolifyAppByRepoKey } from '../db/dal'
+import { createSession, getSession, deleteSession, updateSessionToken, markSessionDisconnected, getPendingPrompts, dismissLocalSession, setSessionAutoNudge, renameSession, setSessionRunnerType, getSessionPtyIdentity, setSessionSkipPermissions, getSessionSkipPermissions, getSessionSkipPermissionsByRepo, getCoolifyAppByRepoKey } from '../db/dal'
+import { sameDir } from '../db/session-handle-dal.ts'
 import { parseGitRemote } from '../lib/repo-key.ts'
 import { getMessagesForSessions } from '../db/chat-tabs-dal.ts'
 import { hashToken } from '../lib/crypto'
-import { getChannel } from '../ws/registry'
+import { broadcastToUser, getChannel } from '../ws/registry'
 import { generateToken } from '../utils/token'
 import { pickSessionTarget } from '../sessions/routing.ts'
 import {
@@ -18,7 +19,10 @@ import {
   findSupervisorForSession,
 } from '../ws/supervisor-registry.ts'
 import { releaseSessionSlot, reserveSessionSlot } from '../sessions/budget.ts'
+import { checkSessionCaps } from '../db/session-caps-dal.ts'
 import { disconnectSession } from '../sessions/disconnect.ts'
+import { checkDirectoryTree } from '../sessions/shared-tree.ts'
+import { launchSessionForUser } from '../telegram/launch.ts'
 import { listSessionsForUserEnriched } from '../sessions/enrich.ts'
 import { probeGithubAppScope } from '../lib/github-scope.ts'
 import { enqueueCreateGithubRepoJob } from '../lib/github-repo-job.ts'
@@ -150,6 +154,17 @@ sessions.post('/', async (c) => {
   const parsed = CreateSessionBody.safeParse(await c.req.json())
   if (!parsed.success) {
     return c.json({ error: 'invalid input' }, 400)
+  }
+
+  // MSESS-05: refuse a new session the caps could never let start. The binding check is
+  // the locked one in reserveSessionSlot; this one only answers earlier.
+  const caps = await checkSessionCaps(userId, {
+    sessionId: null,
+    repoPath: parsed.data.project_dir || null,
+    additional: true,
+  })
+  if (!caps.ok) {
+    return c.json({ error: 'at_capacity', scope: caps.scope, running: caps.running, cap: caps.cap }, 429)
   }
 
   const rawToken = generateToken('remo_')
@@ -292,6 +307,30 @@ sessions.patch('/:id/auto-nudge', async (c) => {
   return c.json({ id: sessionId, auto_nudge: updated.auto_nudge })
 })
 
+// ── MSESS-09 — PATCH /api/sessions/:id/name ──────────────────────────────────
+// Rename a session. Runs of whitespace (newlines included) collapse to one space.
+const RenameBody = z.object({
+  name: z.string().transform((s) => s.replace(/\s+/g, ' ').trim()).pipe(z.string().min(1).max(100)),
+})
+
+sessions.patch('/:id/name', async (c) => {
+  const userId = c.get('userId') as string
+  const sessionId = c.req.param('id')
+  const parsed = RenameBody.safeParse(await c.req.json().catch(() => ({})))
+  if (!parsed.success) {
+    return c.json({ error: 'invalid_input', detail: parsed.error.issues[0]?.message }, 400)
+  }
+  const updated = await renameSession(sessionId, userId, parsed.data.name)
+  if (!updated) return c.json({ error: 'not_found' }, 404)
+  // The rename is saved; a failed refresh of the user's other tabs must not report it as failed.
+  try {
+    broadcastToUser(userId, { type: 'session_list', sessions: await listSessionsForUserEnriched(userId) })
+  } catch (err: any) {
+    console.error('[sessions.rename] session_list broadcast failed', err?.message)
+  }
+  return c.json({ id: sessionId, name: updated.name })
+})
+
 // ── PATCH /api/sessions/:id/skip-permissions ─────────────────────────────────
 // Per-session "bypass permissions" override (default OFF). When ON, the hub
 // REQUESTS --dangerously-skip-permissions on session.start; the supervisor's
@@ -384,6 +423,9 @@ sessions.post('/heal', async (c) => {
   if (halt.halted) {
     return c.json({ error: 'automation_halted', reason: `automation_halted:${halt.scope}` }, 503)
   }
+  // MSESS-08: this start names a directory, not a session, so it has no gate list to refuse it.
+  const tree = await checkDirectoryTree(userId, repo)
+  if (!tree.ok) return c.json({ error: tree.reason }, tree.reason === 'shared_tree' ? 409 : 503)
   // QC M2: scoped by user - `repo` is caller-supplied and two users must never share (or exhaust) one budget.
   const healCounterKey = `heal:${userId}:${repo}`
   const healToken = `heal:${randomUUID()}`
@@ -559,7 +601,7 @@ sessions.get('/:id/branches', async (c) => {
 
   // Prefer the supervisor currently hosting the session; fall back to the
   // user's first online supervisor (branches live on disk regardless of host).
-  const hosted = findSupervisorForSession(sessionId)
+  const hosted = findSupervisorForSession(sessionId, userId)
   const supervisorId =
     hosted?.userId === userId && hosted.supervisorId
       ? hosted.supervisorId
@@ -578,6 +620,32 @@ sessions.get('/:id/branches', async (c) => {
     return c.json({ branches: [], current: null })
   }
 })
+
+async function launchAdditionalSession(c: Context, userId: string, session: any, localPath?: string) {
+  if (session.status !== 'offline') return c.json({ error: 'already_online' }, 409)
+  if (localPath && !sameDir(localPath, session.project_dir ?? '')) {
+    return c.json({ error: 'invalid_local_path', detail: 'an additional session always starts in its own directory' }, 400)
+  }
+  const res = await launchSessionForUser({ userId, sessionId: session.id })
+  if (res.ok) return c.json({ launching: true, run_id: res.runId }, 202)
+  switch (res.reason) {
+    case 'session_not_found':
+      return c.json({ error: 'not_found' }, 404)
+    case 'no_online_supervisor':
+      return c.json({ error: 'supervisor_offline' }, 409)
+    case 'no_project_dir':
+    case 'supervisor_ambiguous':
+    case 'session_handle_unsupported':
+      return c.json({ error: res.reason }, 409)
+    case 'at_capacity':
+      return c.json({ error: 'at_capacity', running: res.running, cap: res.cap }, 429)
+    case 'send_failed':
+      return c.json({ error: 'dispatch_failed', detail: res.error }, 503)
+    default:
+      console.error(`[sessions.launch] session=${session.id}: ${res.reason} ${(res as any).error ?? ''}`)
+      return c.json({ error: 'internal_error' }, 500)
+  }
+}
 
 sessions.post('/:id/launch', async (c) => {
   const userId = c.get('userId') as string
@@ -603,6 +671,12 @@ sessions.post('/:id/launch', async (c) => {
   // Already online? Refuse — caller should disconnect first.
   if ((session as any).status === 'online') {
     return c.json({ error: 'already_online' }, 409)
+  }
+
+  // An additional session (MSESS) is bound to its own directory, machine and handle. The
+  // resolution below works per repo and would start the repo's primary session instead.
+  if ((session as any).session_handle) {
+    return launchAdditionalSession(c, userId, session, parsed.data.local_path)
   }
 
   // Resolve target supervisor (first online for this user — multi-host out of
@@ -694,7 +768,12 @@ sessions.post('/:id/launch', async (c) => {
   }
   if (!reservation.ok) {
     if (reservation.reason === 'at_capacity') {
-      return c.json({ error: 'at_capacity', running: reservation.running, cap: reservation.cap }, 429)
+      return c.json({
+        error: 'at_capacity',
+        scope: reservation.scope,
+        running: reservation.running,
+        cap: reservation.cap,
+      }, 429)
     }
     return c.json({ error: 'supervisor_offline' }, 409)
   }

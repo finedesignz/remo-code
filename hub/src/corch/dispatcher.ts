@@ -14,6 +14,7 @@ import type { SendDeps } from '../heal/sinks/shared.ts'
 import type { DispatchOutcome, DispatchRequest, PipelineDeps, RunStore } from '../dispatch/pipeline.ts'
 import { governedLaunch } from '../dispatch/governed-launch.ts'
 import { automationKillSwitchGate, automationLifetimeCounterGate } from '../dispatch/automation-controls.ts'
+import { sharedTreeGate } from '../sessions/shared-tree.ts'
 import { dailyCostCapGate, dailyTokenCapGate, sessionInjectRateGate } from '../dispatch/gates.ts'
 import { corchEnabled, corchLeaseMs, corchQuotaCeilingPct } from './flag.ts'
 import { buildCorchKey, buildCorchRunToken, CORCH_ACTOR } from './keys.ts'
@@ -162,6 +163,7 @@ export function buildCorchPipelineDeps(deps: CorchDeps, hooks: PipelineHooks = N
   return {
     gates: [
       automationKillSwitchGate,
+      sharedTreeGate,
       dailyCostCapGate,
       dailyTokenCapGate,
       corchProjectBudgetGate(deps.store),
@@ -219,7 +221,7 @@ export function refusalSchedule(reason: string): { endReason: string; waitReason
   let notBefore: NotBeforeKind = null
   if (MIDNIGHT_PREFIXES.some((p) => reason === p || reason.startsWith(p))) notBefore = 'midnight'
   else if (reason.startsWith(INJECT_RATE_PREFIX)) notBefore = 'plus_60m'
-  else if (reason.startsWith('autospawn_launch_') || reason.startsWith('memlog_')) notBefore = 'plus_lease' // memlog_conflict / memlog_unavailable: re-evaluate after one lease (event-less wait, bounded timer)
+  else if (reason.startsWith('autospawn_launch_') || reason.startsWith('memlog_') || reason.startsWith('shared_tree')) notBefore = 'plus_lease' // memlog_conflict / memlog_unavailable / shared_tree / shared_tree_check_failed: re-evaluate after one lease (event-less wait, bounded timer)
   else if (reason.startsWith('quota:')) notBefore = 'quota' // resolved in refuseRun via deps.quota.earliestEligibleAt (CORCH-02)
   return { endReason, waitReason: reason, notBefore }
 }

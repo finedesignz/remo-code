@@ -196,7 +196,8 @@ As of the Round-2 hub-deepening refactor, `dispatcher.ts` is a **thin adapter ov
 1. Re-load the `errors` row; bail if not `pending` (idempotent).
 2. Resolve the project → `session_id` + `user_id`. Build the prompt via `buildErrorMessage(error, project)` and the stored chat content `[error: <project.name> — <error_type>]\n\n<prompt>`.
 3. Construct the adapter pieces and call `dispatch(req, deps)`:
-   - **`gates: [thresholdGate, dailyCostCapGate, dailyTokenCapGate, sessionInjectRateGate]`** — threshold first, daily-cost-cap second (IR-2). The cost cap and the token cap are **non-bypassable** (IR-1). `sessionInjectRateGate` (default 4 injects/session/hour) bounds the RATE, so a flood on the public DSN cannot drive N turns/hour.
+   - **`gates: [automationKillSwitchGate, sharedTreeGate, thresholdGate, dailyCostCapGate, dailyTokenCapGate, sessionInjectRateGate]`** — first block wins; after the kill switch and the shared-tree check, threshold comes before the daily cost cap (IR-2). The cost cap and the token cap are **non-bypassable** (IR-1). `sessionInjectRateGate` (default 4 injects/session/hour) bounds the RATE, so a flood on the public DSN cannot drive N turns/hour.
+   - **`sharedTreeGate`** (MSESS-08) refuses a bound session that shares its working tree: it was created as an additional session on an occupied directory, or another live session works in the same directory on the same machine and at least one of the two is an additional session. The error row is then `skipped` with `shared_tree`. If the check itself fails (database error) the report is refused too, with `shared_tree_check_failed`; the hub log has the cause under `[shared-tree]`. To resume dispatch for a primary session, end the additional session in its directory; a session created as a sharer is never eligible, so bind the project to another one. See [github-session-keying.md](github-session-keying.md).
    - **`RunStore`** — `open()` inserts the `error_run` (status `in_flight`) and **returns its id**. The pipeline calls `open()` exactly when it actually dispatches (after gates + queue head-claim + online check — never for a skipped / dropped / queued / parked message; a queued waiter opens only when promotion re-dispatches it) and threads the returned run id into the finalize hook, so `onFinalize(runId, content)` / `markFailed(runId, err)` receive the **real run id**. `onFinalize()` moves the run to `success` + writes `output_snippet` + broadcasts `error_run_finished` (with the real `run_id`); `markSkipped()`/`markFailed()` set `dispatch_status` + broadcast `error_skipped` + throttled emails.
    - **`isOnline(req)`** = `getChannel(sessionId) != null`.
    - **`replay`** = re-run `dispatchPendingError(errorId)` (drained from grace on reconnect).
@@ -207,7 +208,7 @@ As of the Round-2 hub-deepening refactor, `dispatcher.ts` is a **thin adapter ov
    - `queued` → leave `pending`; the pipeline's `onSessionReply` promotes + re-dispatches the waiter through the full gate list (IR-2).
    - `parked_offline` → status `skipped(session_offline)` + throttled `session_offline` email (TTL 30 min, keyed `project_id:session_id`) + broadcast `error_skipped`. The pipeline parks the replay thunk in the shared grace buffer.
    - `dropped_busy` → status `skipped(session_busy)` (the `RunStore.markSkipped` already broadcast + threw the throttled `dispatch_failed` email).
-   - `skipped` (gate block, e.g. cost-cap / threshold) → status `skipped(<reason>)`.
+   - `skipped` (gate block, e.g. cost-cap / threshold / `shared_tree`) → status `skipped(<reason>)`.
    - `failed` (send threw) → status `failed` + run `failed` + throttled `dispatch_failed` email.
 
 ### Spawn-on-error (opt-in lazy session start)
@@ -231,7 +232,7 @@ With `REMO_HEAL_UNIFIED` ON (default OFF), `dispatchPendingError` builds an `err
   repo-mismatched session is never dispatched into, with no silent repo fallback;
 - no `ensureOnline` hook is used; an offline bound session is woken only through the governed
   autospawn (repo on the shared allowlist, heal armed, supervisor online), otherwise it fails fast;
-- the six-gate chain now includes the Phase 4 lifetime counter (`heal:<userId>:<repo_ident>`) and the
+- the eight-gate chain (kill switch, then `sharedTreeGate`, then the caps) now includes the Phase 4 lifetime counter (`heal:<userId>:<repo_ident>`) and the
   session inject-rate gate; the dedupe key is `err:<project>:<fingerprint>` over
   `REMO_HEAL_DEDUPE_WINDOW_MS`;
 - an un-routable report finalizes the error row `skipped` (reason such as `bound_session_unavailable`

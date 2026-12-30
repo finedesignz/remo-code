@@ -1,0 +1,165 @@
+/**
+ * MSESS-08: several sessions on one working tree (docs/github-session-keying.md).
+ *
+ * Git gives no safety between agents writing in one checkout, so an additional
+ * session on an occupied directory must be acknowledged when it is created
+ * (RISK-01), is flagged in every session list (RISK-02), and is never a target for
+ * automation, nor is any session it shares the directory with (RISK-03).
+ *
+ * Only additional sessions (`session_handle` set) create sharing. Two primary rows
+ * that spell one directory differently predate handles and keep their behaviour.
+ */
+import { randomBytes, randomUUID } from 'node:crypto'
+import { sql } from '../db/postgres.ts'
+import { sameDir } from '../db/session-handle-dal.ts'
+import { hashToken } from '../lib/crypto.ts'
+import type { DispatchGate } from '../dispatch/pipeline.ts'
+
+export const SHARED_TREE_GATE_NAME = 'shared_tree'
+
+export interface TreeSession {
+  id: string
+  project_dir: string | null
+  hostname: string | null
+  session_handle: string | null
+  /** The CLI runs, or is starting. */
+  live: boolean
+}
+
+/** Same directory on the same machine. An unknown host counts as the same one. */
+function sameTree(a: Pick<TreeSession, 'project_dir' | 'hostname'>, b: Pick<TreeSession, 'project_dir' | 'hostname'>): boolean {
+  if (!a.project_dir || !b.project_dir || !sameDir(a.project_dir, b.project_dir)) return false
+  return !a.hostname || !b.hostname || a.hostname.toLowerCase() === b.hostname.toLowerCase()
+}
+
+/** How many OTHER live sessions work in this session's directory. */
+export function countTreeSharers(target: TreeSession, sessions: TreeSession[]): number {
+  return sessions.filter(
+    (s) => s.id !== target.id && s.live && (s.session_handle !== null || target.session_handle !== null) && sameTree(s, target),
+  ).length
+}
+
+type TreeRow = TreeSession & { acknowledged: boolean; repo_key: string | null }
+
+/**
+ * Additional sessions, live sessions, and the target. Cloud and orchestrator rows have no repo checkout.
+ * The host is where the session runs now: `sessions.hostname` keeps the first host it ever had.
+ */
+async function loadTreeRows(userId: string, targetId: string | null): Promise<TreeRow[]> {
+  const rows = await sql<TreeRow[]>`
+    SELECT id, project_dir, session_handle, repo_key, live,
+           COALESCE((
+             SELECT sup.hostname FROM session_runs r JOIN supervisors sup ON sup.id = r.supervisor_id
+             WHERE r.session_id = t.id AND r.ended_at IS NULL
+             ORDER BY r.started_at DESC LIMIT 1
+           ), hostname) AS hostname,
+           COALESCE(concurrent_writes_acknowledged, false) AS acknowledged
+    FROM (
+      SELECT s.*, (s.status IN ('online', 'thinking') OR EXISTS (
+               SELECT 1 FROM session_runs r WHERE r.session_id = s.id AND r.ended_at IS NULL)) AS live
+      FROM sessions s
+      WHERE s.user_id = ${userId} AND s.deleted_at IS NULL AND s.is_rootless = false
+        AND s.is_orchestrator = false AND s.cloud_session_id IS NULL
+    ) t
+    WHERE live OR session_handle IS NOT NULL OR id::text = ${targetId}
+  `
+  return [...rows]
+}
+
+type TreeCheck = { ok: true } | { ok: false; reason: 'shared_tree' | 'shared_tree_check_failed' }
+
+async function failClosed(check: () => Promise<boolean>): Promise<TreeCheck> {
+  try {
+    return (await check()) ? { ok: false, reason: 'shared_tree' } : { ok: true }
+  } catch (err) {
+    console.error(`[shared-tree] check failed, refusing automation: ${(err as Error)?.message ?? err}`)
+    return { ok: false, reason: 'shared_tree_check_failed' }
+  }
+}
+
+/**
+ * May automation use this session? A session created as a sharer is refused even while alone.
+ * `launchHost` is the machine a launch is about to use, which may not be the one it ran on before.
+ */
+export function checkSessionTree(userId: string, sessionId: string, launchHost?: string): Promise<TreeCheck> {
+  return failClosed(async () => {
+    const rows = await loadTreeRows(userId, sessionId)
+    const row = rows.find((r) => r.id === sessionId)
+    if (!row) return false
+    const target = launchHost ? { ...row, hostname: launchHost } : row
+    return target.acknowledged || countTreeSharers(target, rows) > 0
+  })
+}
+
+/**
+ * May automation start the primary session of this directory? For starts that name no session.
+ * A `github://owner/repo` identifier names no directory, so any live additional session of that
+ * repo refuses it.
+ */
+export function checkDirectoryTree(userId: string, repo: string): Promise<TreeCheck> {
+  return failClosed(async () => {
+    const rows = await loadTreeRows(userId, null)
+    return rows.some((r) => r.live && r.session_handle !== null && (
+      (!!r.project_dir && sameDir(r.project_dir, repo)) || r.repo_key?.toLowerCase() === repo.toLowerCase()
+    ))
+  })
+}
+
+/** RISK-03. Required on every machine gate list (hub/test/shared-tree-coverage.test.ts). */
+export const sharedTreeGate: DispatchGate = {
+  name: SHARED_TREE_GATE_NAME,
+  check: (req) => checkSessionTree(req.userId, req.sessionId),
+}
+
+export type CreateAdditionalSessionResult =
+  | { ok: true; sessionId: string; sessionHandle: string; sharesTree: boolean }
+  | { ok: false; reason: 'session_not_found' | 'no_project_dir' }
+  | { ok: false; reason: 'shared_tree_ack_required'; projectDir: string; occupants: number }
+
+/**
+ * Create an additional session next to `baseSessionId`: in the same directory, or in
+ * `projectDir` (another worktree of the repo). An occupied directory is refused unless
+ * the caller passes the user's explicit acknowledgement, which is stored on the row.
+ * Does not check the live-session caps; the caller does.
+ */
+export async function createAdditionalSession(input: {
+  userId: string
+  baseSessionId: string
+  name: string
+  projectDir?: string
+  acknowledgeSharedTree?: boolean
+}): Promise<CreateAdditionalSessionResult> {
+  const { userId, baseSessionId, name } = input
+  // Replaced when the agent connects; until then no token matches it.
+  const tokenHash = await hashToken(randomBytes(32).toString('hex'))
+  return sql.begin(async (tx): Promise<CreateAdditionalSessionResult> => {
+    // Two parallel creates on one free directory must not both see it as free.
+    await tx`SELECT pg_advisory_xact_lock(hashtext(${'additional-session:' + userId})::bigint)`
+    const rows = await tx<(Omit<TreeSession, 'live'> & {
+      repo_key: string | null; github_owner: string | null; github_repo: string | null; cli_kind: string
+    })[]>`
+      SELECT id, project_dir, hostname, session_handle, repo_key, github_owner, github_repo, cli_kind
+      FROM sessions
+      WHERE user_id = ${userId} AND deleted_at IS NULL AND is_rootless = false
+        AND is_orchestrator = false AND cloud_session_id IS NULL
+    `
+    const base = rows.find((r) => r.id === baseSessionId)
+    if (!base) return { ok: false, reason: 'session_not_found' }
+    const projectDir = input.projectDir ?? base.project_dir
+    if (!projectDir) return { ok: false, reason: 'no_project_dir' }
+
+    const occupants = rows.filter((r) => sameTree(r, { project_dir: projectDir, hostname: base.hostname })).length
+    if (occupants > 0 && input.acknowledgeSharedTree !== true) {
+      return { ok: false, reason: 'shared_tree_ack_required', projectDir, occupants }
+    }
+    const sessionHandle = randomUUID()
+    const inserted = await tx<{ id: string }[]>`
+      INSERT INTO sessions (user_id, name, project_dir, token_hash, cli_kind, hostname, repo_key,
+                            github_owner, github_repo, session_handle, concurrent_writes_acknowledged)
+      VALUES (${userId}, ${name}, ${projectDir}, ${tokenHash}, ${base.cli_kind}, ${base.hostname}, ${base.repo_key},
+              ${base.github_owner}, ${base.github_repo}, ${sessionHandle}, ${occupants > 0})
+      RETURNING id
+    `
+    return { ok: true, sessionId: inserted[0]!.id, sessionHandle, sharesTree: occupants > 0 }
+  }) as Promise<CreateAdditionalSessionResult>
+}

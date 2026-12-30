@@ -3,6 +3,7 @@ import { ChatSurface } from './ChatSurface'
 import { TerminalSurface } from './TerminalSurface'
 import type { CodeSession } from '../hooks/useSessions'
 import { sessionLabel, shortId } from './SessionDropdown'
+import { SharedTreeBadge } from './SharedTreeBadge'
 
 interface Props {
   session: CodeSession
@@ -100,6 +101,7 @@ export function MobileAccordionRow({
         <div className="flex items-center gap-2">
           <span className={`w-2 h-2 rounded-full flex-shrink-0 ${statusDotClass}`} />
           <span className="truncate font-medium flex-1">{sessionLabel(session)}</span>
+          <SharedTreeBadge count={session.shares_tree_with} />
           <span className="text-[10px] text-[var(--text-muted)] font-mono shrink-0">
             {shortId(session)}
           </span>

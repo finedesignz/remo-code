@@ -38,6 +38,7 @@ import {
   automationLifetimeCounterGate,
   resolveOrchestratorCounterKey,
 } from '../dispatch/automation-controls.ts'
+import { sharedTreeGate } from '../sessions/shared-tree.ts'
 import { isOrchestratorEnabled, isAutospawnEnabled } from './controller.ts'
 // PTYCAP-05: flag-gated (OFF = pass-through, zero db/network); real deps load lazily.
 import { proofBudgetGate, proofProtectionGate, sendAtProofBoundary } from './proof-gates.ts'
@@ -286,6 +287,7 @@ export async function injectOrchestratorPrompt(
       automationKillSwitchGate,
       proofBudgetGate,
       proofProtectionGate,
+      sharedTreeGate,
       thresholdGate,
       dailyCostCapGate,
       dailyTokenCapGate,
@@ -429,6 +431,7 @@ async function maybeAutospawnOffline(
       automationKillSwitchGate,
       proofBudgetGate,
       proofProtectionGate,
+      sharedTreeGate,
       thresholdGate,
       dailyCostCapGate,
       dailyTokenCapGate,
