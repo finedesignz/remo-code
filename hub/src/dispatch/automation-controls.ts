@@ -280,12 +280,16 @@ export async function getKillSwitchState(args: { userId: string }): Promise<{
  */
 export async function adoptLegacyTriageRows(userId: string): Promise<void> {
   const prefix = `triage:${userId}:`
+  // A row already present under the new key stays behind: moving it would break the unique index.
   await sql`
-    UPDATE automation_inject_ledger
-       SET counter_key = ${prefix} || substr(counter_key, 8)
-     WHERE user_id = ${userId}
-       AND starts_with(counter_key, 'triage:')
-       AND NOT starts_with(counter_key, ${prefix})
+    UPDATE automation_inject_ledger AS l
+       SET counter_key = ${prefix} || substr(l.counter_key, 8)
+     WHERE l.user_id = ${userId}
+       AND starts_with(l.counter_key, 'triage:')
+       AND NOT starts_with(l.counter_key, ${prefix})
+       AND NOT EXISTS (
+         SELECT 1 FROM automation_inject_ledger n
+          WHERE n.counter_key = ${prefix} || substr(l.counter_key, 8) AND n.token = l.token)
   `
 }
 

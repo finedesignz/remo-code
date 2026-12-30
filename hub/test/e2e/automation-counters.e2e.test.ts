@@ -75,7 +75,8 @@ maybe('lifetime counter list', () => {
     const theirs = (await dal.listLifetimeCounters(other.userId)).counters.map((c) => [c.counter_key, c.used])
     expect(theirs).toEqual([[`triage:${other.userId}:${app}`, 1]])
 
-    // Adopting again changes nothing.
+    // Adopting again changes nothing, and a token present under both keys does not break it.
+    await reserve(old, `${run}-t1`)
     await controls.adoptLegacyTriageRows(h.userId)
     expect((await dal.listLifetimeCounters(h.userId)).counters.find((c) => c.kind === 'triage')?.used).toBe(2)
     await h.sql`DELETE FROM automation_inject_ledger WHERE user_id = ANY(${[h.userId, other.userId]}::text[]) AND counter_key LIKE 'triage:%'`
