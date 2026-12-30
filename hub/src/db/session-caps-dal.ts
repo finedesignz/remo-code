@@ -7,19 +7,20 @@
  * through, under that function's per-user advisory lock, so parallel starts on
  * different hosts cannot both take the last slot.
  *
- * WHAT COUNTS AS LIVE. One unit per session, from two sources merged by session id:
+ * WHAT COUNTS AS LIVE. One unit per session, host and directory, from three sources:
  *   - an open `session_runs` row on a supervisor seen in the last
  *     LIVE_SUPERVISOR_WINDOW. Rows left open by a hub crash on a host that never came
  *     back would otherwise hold a slot forever (the `at_capacity` lockout class);
  *   - a session the hub marks connected although it has no open run. A supervisor
  *     socket drop closes every run while the CLIs keep running, so counting runs
- *     alone would read zero after each hub deploy.
+ *     alone would read zero after each hub deploy;
+ *   - a CLI a connected supervisor lists in its `session_inventory`.
  * `online` is reset at hub boot but `thinking` is not, so a `thinking` row only
  * counts while it is recent. The orchestrator (a singleton with its own unique
  * index and launcher) and cloud sessions (no local CLI) are never counted.
  *
- * The session being started never counts against itself: restarting one of N live
- * sessions adds nothing.
+ * The CLI a start replaces (same session, directory and, when known, host) does not
+ * count against it: restarting one of N live sessions adds nothing.
  */
 import path from 'node:path'
 import { sql } from './postgres.ts'
