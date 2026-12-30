@@ -7,6 +7,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import { useSessions } from '../hooks/useSessions'
+import { SharedTreeBadge } from './SharedTreeBadge'
 import { repoSessionList } from '../lib/session-list'
 import { addSessionToTab, MAX_CELLS_PER_TAB, type TabWithSessions } from '../lib/chat-tabs-api'
 
@@ -124,6 +125,7 @@ export function SessionPicker({ token, tab, onClose, onAdded }: Props) {
                 <span className="flex-1 truncate text-[var(--text-primary)]" title={s.project_dir ?? s.name}>
                   {s.name}
                 </span>
+                <SharedTreeBadge count={s.shares_tree_with} />
                 {already && <span className="text-[10px] text-[var(--text-muted)] uppercase">in tab</span>}
               </label>
             )
