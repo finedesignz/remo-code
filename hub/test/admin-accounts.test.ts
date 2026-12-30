@@ -240,6 +240,9 @@ maybe('admin accounts (real Postgres, isolated schema)', () => {
     expect(await notified()).toBe(false)
     expect(await alertsRecorded('after-' + id)).toBe(0)
     expect(await healAddresses()).toEqual([null, null])
+    // Handled, so the AAF receiver does not ask the sender to retry forever.
+    const { REAL_DEPS } = await import('../src/corch/aaf-events.ts')
+    expect(await REAL_DEPS.notifyFailed(id, 'work-item')).toBe(true)
     await call('POST', `/users/${id}/enable`)
     expect(await intake()).toEqual([true, true, true, true, true])
   })

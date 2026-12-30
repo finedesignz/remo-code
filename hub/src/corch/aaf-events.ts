@@ -57,7 +57,7 @@ export interface AafEventDeps {
   publishQueue?: (userId: string) => void
 }
 
-const REAL_DEPS: AafEventDeps = {
+export const REAL_DEPS: AafEventDeps = {
   secret: aafEventSecret,
   store: corchStore,
   notifyFailed: async (userId, workItemId) => {

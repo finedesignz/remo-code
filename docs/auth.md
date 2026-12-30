@@ -69,7 +69,7 @@ Admin role only, under `/api/admin` (changes need a login under 15 minutes old).
 
 Admins do the same from Settings → Profile → **Accounts** (`web/src/pages/settings/AccountsCard.tsx`); nobody else sees that card.
 
-Disabling does not delete or switch off the account's scheduled tasks or webhooks. A scheduled task that comes due is recorded as skipped (`account_disabled`) without post-run actions; a one-time task is used up that way. Runs that finish after the disable, and actions still waiting on their delay, fire nothing either. Their error, feedback, Coolify and Revanote intake is answered like an unknown key, and no notification is sent to them. A Revanote callback still pending at the disable is dropped for good.
+Disabling does not delete or switch off the account's scheduled tasks or webhooks. A scheduled task that comes due is recorded as skipped (`account_disabled`) without post-run actions; a one-time task is used up that way. Runs that finish after the disable, and actions still waiting on their delay, fire nothing either. Their error, feedback, Coolify and Revanote intake is answered like an unknown key, and error, orchestrator and self-heal notifications to them are dropped. A Revanote callback still pending at the disable is dropped for good.
 
 No backfill is needed: existing users are linked by email on their first Titanium login.
 
