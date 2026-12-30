@@ -200,6 +200,20 @@ describe('option (a) — the hub pushes the branch; the agent never does', () =>
     expect(qcCalls).toBe(0)
   })
 
+  test('a reply for a row that is already terminal pushes and publishes nothing', async () => {
+    finalized.length = 0
+    const calls: string[] = []
+    await finalizeWorkFromReply(INPUT, reply({ status: 'proposed', branch: BRANCH, commit_shas: ['a1'] }), {
+      finalizeWork: DB.finalizeWork,
+      markWorkVerifying: async () => false,
+      pushBranch: async () => { calls.push('push'); return { ok: true, head_sha: 'abc123' } },
+      runHubQc: async () => { calls.push('qc'); return GREEN_QC },
+      publishWork: async () => { calls.push('publish'); return {} as any },
+    } as any)
+    expect(calls).toEqual([])
+    expect(finalized).toEqual([])
+  })
+
   test('the branch IS pushed before QC runs (push precedes diff-scope)', async () => {
     finalized.length = 0
     const order: string[] = []

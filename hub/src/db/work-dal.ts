@@ -272,12 +272,60 @@ export async function finalizeWork(
   return rows.length > 0
 }
 
-/** Non-terminal work items with their age in ms. Drives the reaper. */
+/**
+ * Put a work item refused by the kill switch back on the queue: restore its one-time task's claim
+ * (same columns as `rearmOnceTask`) and set the row back to `queued`, in one statement. Returns
+ * false when there is no such task to drive it again, so the caller records the refusal instead.
+ */
+export async function deferWork(workId: string, userId: string): Promise<boolean> {
+  const rows = await sql<{ id: string }[]>`
+    WITH task AS (
+      UPDATE scheduled_tasks
+         SET enabled      = true,
+             next_fire_at = run_at,
+             next_run_at  = run_at,
+             payload      = payload - 'completed_reason' - 'completed_at',
+             updated_at   = now()
+       WHERE user_id = ${userId}
+         AND task_type = 'work'
+         AND schedule_kind = 'once'
+         AND payload->>'work_id' = ${workId}
+         AND (enabled = true OR payload->>'completed_reason' = 'once_completed')
+         AND EXISTS (SELECT 1 FROM work_runs
+                      WHERE id = ${workId} AND status IN ('queued', 'dispatched'))
+      RETURNING id
+    )
+    UPDATE work_runs
+       SET status = 'queued'
+     WHERE id = ${workId}
+       AND user_id = ${userId}
+       AND status IN ('queued', 'dispatched')
+       AND EXISTS (SELECT 1 FROM task)
+    RETURNING id
+  `
+  return rows.length > 0
+}
+
+/**
+ * Non-terminal work items the reaper may time out, with the time their clock started.
+ *
+ * A `queued` item whose one-time task is still enabled has not been started (the kill switch holds
+ * it), so it is left out. Once the task is claimed the clock runs from the claim (`completed_at`),
+ * not from when the email arrived, or a released item would be reaped the moment it started.
+ */
 export async function loadOpenWorkRuns(): Promise<Array<{ id: string; created_at_ms: number }>> {
   const rows = await sql<{ id: string; created_at_ms: string }[]>`
-    SELECT id, EXTRACT(EPOCH FROM created_at) * 1000 AS created_at_ms
-      FROM work_runs
-     WHERE status IN ('queued', 'dispatched', 'verifying')
+    SELECT w.id,
+           EXTRACT(EPOCH FROM GREATEST(w.created_at, (t.payload->>'completed_at')::timestamptz)) * 1000
+             AS created_at_ms
+      FROM work_runs w
+      LEFT JOIN scheduled_tasks t
+        ON t.user_id::text = w.user_id
+       AND t.task_type = 'work'
+       AND t.schedule_kind = 'once'
+       AND t.payload->>'work_id' = w.id
+     WHERE w.status IN ('queued', 'dispatched', 'verifying')
+       AND NOT (w.status = 'queued' AND COALESCE(t.enabled, false))
   `
   return rows.map((r) => ({ id: r.id, created_at_ms: Number(r.created_at_ms) }))
 }

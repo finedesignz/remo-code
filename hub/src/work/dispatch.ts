@@ -38,7 +38,7 @@ import { governedAutomationPtyGate } from '../dispatch/governed-pty.ts'
 import { automationKillSwitchGate } from '../dispatch/automation-controls.ts'
 import { sharedTreeGate } from '../sessions/shared-tree.ts'
 import { EXT_WORK_ACTOR } from '../auth/ext-api-key-middleware.ts'
-import { finalizeWork, markWorkDispatched, markWorkVerifying, getWorkRun, type WorkSite } from '../db/work-dal.ts'
+import { finalizeWork, markWorkDispatched, markWorkVerifying, getWorkRun, deferWork, type WorkSite } from '../db/work-dal.ts'
 import { runHubQc } from './verify.ts'
 import { publishWork } from './publish.ts'
 import { parseWorkOutput } from './result-schema.ts'
@@ -161,12 +161,15 @@ export async function finalizeWorkFromReply(
     return
   }
 
-  await d.markWorkVerifying(workId, {
+  // Conditional: false means the row is already terminal (the caller was told it timed out or
+  // failed), so nothing may be pushed or published for it now.
+  const open = await d.markWorkVerifying(workId, {
     branch: input.branch,
     summary: v.summary,
     commit_shas: v.commit_shas,
     raw_reply: raw,
   })
+  if (!open) return
 
   if (!supervisorId) {
     await d.finalizeWork(workId, 'needs_human', {
@@ -277,6 +280,9 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
       return workId
     },
     async markSkipped(_token, reason) {
+      // A kill-switch halt defers the client's work, it does not end it. This covers every path
+      // that can be refused (first attempt, grace replay, promoted waiter).
+      if (reason.startsWith('automation_halted:') && (await deferWork(workId, userId))) return
       await finalizeWork(workId, 'skipped', { reason })
     },
     async markDispatched() {
