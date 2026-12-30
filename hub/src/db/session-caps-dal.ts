@@ -90,6 +90,8 @@ interface OpenRunRow {
   session_id: string | null
   repo_path: string
   supervisor_id?: string | null
+  /** From a host's `session_inventory` rather than a run row. */
+  reported?: boolean
 }
 
 interface LiveEntry {
@@ -164,8 +166,15 @@ export function collectLiveSessions(
     if (s?.is_orchestrator) continue
     const p = normPath(r.repo_path)
     if (s) {
+      const before = live.size
       entryFor(s, p, r.supervisor_id ?? '')
       backed.add(s.id)
+      // A CLI only the host reports may be the one an unbound run started: count it once.
+      // Run rows come first in `runs`, so every unbound one is already collected.
+      if (r.reported && live.size > before) {
+        const i = unbound.findIndex((u) => u.host === r.supervisor_id && u.paths.has(p))
+        if (i >= 0) unbound.splice(i, 1)
+      }
     }
     // No session row: not connected yet, or the row was deleted under a live run.
     else unbound.push({ sessionId: null, host: r.supervisor_id ?? '', paths: new Set([p]), repoKey: repoKeyFromPath(r.repo_path, inventory) })
@@ -267,7 +276,7 @@ export async function checkSessionCaps(
   const registry = await import('../ws/supervisor-registry.ts')
   const known = new Set(sessions.map((s) => s.id))
   const running = (registry.getUserRunningClis?.(userId) ?? []).filter((c) => known.has(c.session_id))
-  return decideSessionCaps(target, [...sessions], [...runs, ...running], {
+  return decideSessionCaps(target, [...sessions], [...runs, ...running.map((c) => ({ ...c, reported: true }))], {
     perRepo: sessionCapPerRepo(),
     perUser: sessionCapPerUser(),
   }, await inventoryRepoKeys(userId, target.supervisorId ?? undefined))
