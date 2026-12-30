@@ -18,6 +18,8 @@ describe('receiptsCsv', () => {
     expect(detailCell('Done.\n=40+2;')).toBe('"Done. =40+2;"')
     expect(detailCell('Done;=40+2; @x')).toBe(`"Done;'=40+2; '@x"`)
     expect(detailCell('  =1+1')!.startsWith(`"'`)).toBe(true)
+    // A quote after ';' would open a new cell whose content is the formula.
+    expect(detailCell('done;"=1+1')).toBe(`"done;'""=1+1"`)
     expect(detailCell('\n=1+1')!.startsWith(`"'`)).toBe(true)
   })
 
