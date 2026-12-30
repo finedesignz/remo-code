@@ -30,6 +30,7 @@
  * Bypasses `resolveTargets`: triage tasks have no fixed target_kind/target_id
  * and the dispatcher calls us directly.
  */
+import { adoptLegacyTriageRows } from '../../dispatch/automation-controls.ts'
 import type { ScheduledTask } from '../../db/scheduled-tasks-dal.ts'
 import { resolveRepoKeyedAgentSession } from '../../sessions/repo-routing.ts'
 import { getChannel, broadcastToSubscribers, listOnlineAgentSessionsForUser } from '../../ws/registry.ts'
@@ -46,7 +47,8 @@ import {
 import { thresholdGate, dailyCostCapGate, dailyTokenCapGate } from '../../dispatch/gates.ts'
 import {
   automationKillSwitchGate,
-  automationLifetimeCounterGate, adoptLegacyTriageRows } from '../../dispatch/automation-controls.ts'
+  automationLifetimeCounterGate,
+} from '../../dispatch/automation-controls.ts'
 
 export interface TriagePayload {
   application_uuid: string
