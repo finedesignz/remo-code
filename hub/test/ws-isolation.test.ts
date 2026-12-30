@@ -19,7 +19,7 @@ if (HAS_TEST_DB) {
 }
 
 type Role = 'browser' | 'agent' | 'supervisor'
-type Ids = { session: string; run: string; req: string }
+type Ids = { session: string; run: string; req: string; own: string }
 type Case = [Role, (b: Ids) => Record<string, unknown>]
 
 const sid = (type: string, extra: Record<string, unknown> = {}) => (b: Ids) => ({ type, session_id: b.session, ...extra })
@@ -38,7 +38,11 @@ const CASES: Record<string, Case> = {
   'term.attach': ['browser', sid('term.attach')],
   'term.attach_file': ['browser', sid('term.attach_file', { filename: 'a.txt', data_b64: 'aGk=' })],
   'term.reattach': ['browser', sid('term.reattach')],
+  'subscribe (own, then theirs)': ['browser', (b) => ({ type: 'subscribe', session_ids: [b.own, b.session] })],
+  'subscribe (theirs, then own)': ['browser', (b) => ({ type: 'subscribe', session_ids: [b.session, b.own] })],
   // /ws/agent, a session's own socket
+  'auth (/ws/agent)': ['agent', () => ({ type: 'auth', api_key: 'remo_forged', project_dir: '/w/b', hostname: 'host-b' })],
+  'pong (/ws/agent)': ['agent', () => ({ type: 'pong' })],
   'term.data': ['agent', sid('term.data', { bytes: 'aGk=' })],
   thinking: ['agent', sid('thinking', { content: 'forged' })],
   text_delta: ['agent', sid('text_delta', { content: 'forged' })],
@@ -166,7 +170,7 @@ maybe('account isolation over the live channels (real Postgres, isolated schema)
     for (const s of [b.browser, b.channel, b.host]) s.sent.length = 0
     const before = await state(b)
 
-    const sent = frame({ session: b.session, run: b.run, req })
+    const sent = frame({ session: b.session, run: b.run, req, own: a.session })
     // A frame the schema rejects would pass every check below without reaching a handler.
     const schema = String(type).startsWith('term.') ? (await import('../src/ws/term-protocol.ts')).TermFrame
       : role === 'browser' ? (await import('../src/ws/protocol.ts')).ClientInbound
@@ -201,16 +205,90 @@ maybe('account isolation over the live channels (real Postgres, isolated schema)
     expect((await getUsersWithTelegramDefaultSession(a.session)).map((u) => u.id)).toEqual([a.user])
   })
 
-  test('every message type has a case', async () => {
+  // The run and repo-job handlers keep their own in-memory records. Without one of b's, a frame
+  // naming b's id reaches nothing whether or not the owner is checked.
+  const asSupervisor = (from: Account, frame: Record<string, unknown>) => deliver('supervisor', from, frame)
+  const runFrames = (run_id: string) => [
+    { type: 'run_started', run_id }, { type: 'run_output', run_id, chunk: 'forged' }, { type: 'run_finished', run_id, exit_code: 1 },
+  ]
+
+  test('another account’s supervisor cannot drive a pending scheduled run', async () => {
+    const { sendSupervisorTask } = await import('../src/scheduler/senders/supervisor.ts')
+    await sql`INSERT INTO supervisor_commands (user_id, supervisor_id, kind, name, source, path) VALUES (${b.user}, ${b.sup}, 'command', 'noop', 'user', '/w/noop')`
+    const runId = randomUUID()
+    await sendSupervisorTask({ id: randomUUID(), payload: { command: 'noop' } } as any,
+      { runId, taskId: randomUUID(), userId: b.user, target: { supervisorId: b.sup, supervisorSocket: b.host as any } })
+    b.browser.sent.length = 0
+    for (const frame of runFrames(runId)) await asSupervisor(a, frame)
+    expect(b.browser.sent).toEqual([])
+    // b's own supervisor still finds it.
+    await asSupervisor(b, { type: 'run_output', run_id: runId, chunk: 'mine' })
+    expect(b.browser.sent.map((m) => m.type)).toEqual(['scheduled_run_progress'])
+  })
+
+  test('another account’s supervisor cannot finish a polled TEAB run', async () => {
+    const teab = await import('../src/scheduler/senders/teab.ts')
+    const runId = randomUUID()
+    teab.startTeabPoll({ runId, taskId: randomUUID(), userId: b.user, supervisorId: b.sup })
+    try {
+      for (const frame of runFrames(runId)) await asSupervisor(a, frame)
+      expect(teab._getTeabPoll(runId)?.terminal).toBe(false)
+      await asSupervisor(b, { type: 'run_finished', run_id: runId, exit_code: 1 })
+      expect(teab._getTeabPoll(runId)?.terminal ?? true).toBe(true)
+    } finally {
+      teab._resetTeabPolls()
+    }
+  })
+
+  test('another account’s supervisor cannot answer a pending host read', async () => {
+    const { runSupervisorReadCommand } = await import('../src/ext/supervisor-read.ts')
+    b.host.sent.length = 0
+    let answer: any
+    const pendingRead = runSupervisorReadCommand(b.sup, b.user, 'session_memory', [], 60_000).then((r) => { answer = r })
+    const runId = b.host.sent[0].run_id as string
+    for (const frame of runFrames(runId)) await asSupervisor(a, frame)
+    await Bun.sleep(10)
+    expect(answer).toBeUndefined()
+    await asSupervisor(b, { type: 'run_finished', run_id: runId, exit_code: 0, snippet: 'mine' })
+    await pendingRead
+    expect(answer.snippet).toBe('mine')
+  })
+
+  test('another account’s supervisor cannot move a repo-creation job', async () => {
+    const jobs = await import('../src/lib/github-repo-job.ts')
+    const { job_id } = jobs.enqueueCreateGithubRepoJob({ user_id: b.user, session_id: b.session, local_path: '/w/b', name: 'x', visibility: 'private' })
+    // With no GitHub credential the job's own run ends at once; after that only a supervisor frame moves it.
+    for (let i = 0; i < 100 && jobs.getJob(job_id)?.stage !== 'failed'; i++) await Bun.sleep(20)
+    expect(jobs.getJob(job_id)?.stage).toBe('failed')
+    b.browser.sent.length = 0
+    await asSupervisor(a, { type: 'repo_create_progress', job_id, stage: 'done' })
+    await asSupervisor(a, { type: 'repo_create_failed', job_id, stage: 'commit', error: 'forged' })
+    expect(b.browser.sent).toEqual([])
+    await asSupervisor(b, { type: 'repo_create_progress', job_id, stage: 'done' })
+    expect(jobs.getJob(job_id)?.stage).toBe('done')
+  })
+
+  test('a usage event that cannot be stored marks the sender’s session, never the other account’s', async () => {
+    const loss = await import('../src/usage/attribution-loss.ts')
+    loss.resetUsageAttributionLoss()
+    // Postgres refuses a NUL byte, so the insert fails.
+    await deliver('agent', a, { type: 'usage_event', session_id: b.session, model: '\u0000', ...usage })
+    expect(loss.usageAttributionLostSince(a.session, new Date(0))).toBe(true)
+    expect(loss.usageAttributionLostSince(b.session, new Date(0))).toBe(false)
+  })
+
+  test('every message type has a case, on each socket that accepts it', async () => {
     const { ClientInbound } = await import('../src/ws/protocol.ts')
     const { AgentInbound } = await import('../src/ws/agent-protocol.ts')
     const term = await import('../src/ws/term-protocol.ts')
     const named = [
-      ...ClientInbound.options.map((o: any) => (o.shape ?? o._def.schema.shape).type.value),
-      ...AgentInbound.options.map((o: any) => o.shape.type.value),
-      ...term.CLIENT_TO_HUB_TERM_TYPES,
-      ...term.AGENT_TO_HUB_TERM_TYPES,
+      ...ClientInbound.options.map((o: any) => `client:${(o.shape ?? o._def.schema.shape).type.value}`),
+      ...AgentInbound.options.map((o: any) => `agent:${o.shape.type.value}`),
+      ...[...term.CLIENT_TO_HUB_TERM_TYPES].map((t) => `client:${t}`),
+      ...[...term.AGENT_TO_HUB_TERM_TYPES].map((t) => `agent:${t}`),
     ]
-    expect(named.filter((t) => !(t in CASES))).toEqual([])
+    const ids = { session: randomUUID(), run: randomUUID(), req: randomUUID(), own: randomUUID() }
+    const covered = new Set(Object.values(CASES).map(([role, frame]) => `${role === 'browser' ? 'client' : 'agent'}:${frame(ids).type}`))
+    expect(named.filter((t) => !covered.has(t))).toEqual([])
   })
 })
