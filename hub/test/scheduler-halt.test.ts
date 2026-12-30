@@ -22,6 +22,7 @@ const state = {
   claimCalls: [] as string[],
   rearmCalls: [] as string[],
   deferCalls: [] as string[],
+  accountDisabled: false,
   rearmThrows: false,
   runsInserted: [] as any[],
   timestampCalls: [] as string[],
@@ -34,7 +35,7 @@ const state = {
   task: null as any,
 }
 
-mock.module('../src/db/accounts-dal', () => ({ isAccountDisabled: async () => false }))
+mock.module('../src/db/accounts-dal', () => ({ isAccountDisabled: async () => state.accountDisabled }))
 mock.module('../src/dispatch/automation-controls.ts', () => ({
   ...automationControlsLeaf(),
   isAutomationHalted: async (args: { userId: string; sessionId?: string }) => {
@@ -120,6 +121,7 @@ beforeEach(() => {
   state.claimCalls = []
   state.rearmCalls = []
   state.deferCalls = []
+  state.accountDisabled = false
   state.rearmThrows = false
   state.runsInserted = []
   state.timestampCalls = []
@@ -223,6 +225,17 @@ describe('one-time tasks are never burned by a halt (panel F-4)', () => {
     expect(state.rearmCalls).toEqual(['task-1'])
     expect(state.runsInserted).toHaveLength(0)
     expect(state.afterRunCalls).toEqual([])
+  })
+
+  test('a disabled account is skipped before the halt branch, with no post-run actions', async () => {
+    state.accountDisabled = true
+    state.halt = [{ halted: true, scope: 'global' }]
+    state.task = baseTask()
+    await fire('task-1')
+    await flush()
+    expect(state.runsInserted.map((r) => r.error)).toEqual(['account_disabled'])
+    expect(state.afterRunCalls).toEqual([])
+    expect(state.rearmCalls).toEqual([])
   })
 
   test('if the re-arm itself fails, the loss is made VISIBLE as a skipped run row (never silent)', async () => {

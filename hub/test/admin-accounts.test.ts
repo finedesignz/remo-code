@@ -163,6 +163,29 @@ maybe('admin accounts (real Postgres, isolated schema)', () => {
     ;(await import('../src/ws/supervisor-registry.ts')).unregisterSupervisor(ws.data.supervisorId)
   })
 
+  test('signing in puts an agent socket on the disable list, also once a reconnect replaced it', async () => {
+    const id = (await add('r@example.com')).body.user.id
+    await sql`INSERT INTO api_keys (user_id, key_hash, name, purpose) VALUES (${id}, ${await hashToken('raw-r')}, 'k', 'host')`
+    const { handleAgentMessage, createAgentWsData } = await import('../src/ws/agent.ts')
+    const closed: string[] = []
+    const socket = (name: string) =>
+      ({ data: createAgentWsData(), send() {}, close: (code: number) => closed.push(`${name}:${code}`) }) as any
+    const first = socket('first')
+    const second = socket('second')
+    const auth = JSON.stringify({ type: 'auth', api_key: 'raw-r', project_dir: '/tmp/r', hostname: 'h' })
+    await handleAgentMessage(first, auth)
+    await handleAgentMessage(second, auth)
+    closed.length = 0
+    await call('POST', `/users/${id}/disable`)
+    for (const ws of [first, second]) {
+      clearInterval(ws.data.heartbeatTimer)
+      registry.untrackAgentSocket(ws)
+    }
+    registry.unregisterChannel(second.data.sessionId)
+    expect(closed).toContain('first:4003')
+    expect(closed).toContain('second:4003')
+  })
+
   test('two admins disabling each other at once leaves one enabled', async () => {
     const other = (await add('a3@example.com')).body.user.id
     const { setAccountDisabled } = await import('../src/db/accounts-dal.ts')
