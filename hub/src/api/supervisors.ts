@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import {
   listSupervisorsForUser, getSupervisor, listRunsForSupervisor,
-  setSupervisorOverride, setPreferredSupervisor, setSupervisorRoots,
+  setSupervisorOverride, setPreferredSupervisor, setSupervisorRoots, getInstallation,
 } from '../db/supervisor-dal'
 import { validateRoots } from '../lib/roots-validate'
 import { getSessionSkipPermissionsByRepo } from '../db/dal'
@@ -14,6 +14,7 @@ import {
 import { isGitHubAppConfigured, mintTokenizedCloneUrl } from '../auth/github-app'
 import { reserveSessionSlot, getCapacitySnapshot } from '../sessions/budget'
 import { broadcastToUser } from '../ws/registry'
+import { checkBranchSwitch } from '../sessions/worktree.ts'
 
 export const supervisors = new Hono()
 
@@ -164,6 +165,10 @@ supervisors.post('/:id/clone', async (c) => {
   const root = (a.row.roots && a.row.roots[0]) as string | undefined
   if (!root) return c.json({ error: 'supervisor has no configured roots' }, 400)
   const target = `${root.replace(/[/\\]+$/, '')}/${body.data.target_dir_name}`
+  // The installation id comes from the body: it must be one linked to this account.
+  if (!(await getInstallation(Number(body.data.installation_id), a.userId))) {
+    return c.json({ error: 'installation_not_found' }, 404)
+  }
   const cloneUrl = await mintTokenizedCloneUrl(body.data.installation_id, body.data.owner, body.data.repo)
   try {
     const res: any = await sendRequest(a.supervisorId, {
@@ -190,6 +195,18 @@ supervisors.post('/:id/start', async (c) => {
   if ('error' in a) return a.error
   const body = StartBody.safeParse(await c.req.json().catch(() => ({})))
   if (!body.success) return c.json({ error: 'bad body' }, 400)
+
+  // MSESS-07 (WT-03): the supervisor checks this branch out, which must not happen under a live session.
+  if (body.data.branch) {
+    const check = await checkBranchSwitch({
+      userId: a.userId,
+      supervisorId: a.supervisorId,
+      hostname: (a.row as any).hostname ?? null,
+      projectDir: body.data.repo_path,
+      branch: body.data.branch,
+    })
+    if (!check.ok) return c.json(check.body, check.status)
+  }
 
   // Phase 04 plan 003: hub-authoritative concurrency gate. Reserve atomically
   // before creating the run row so concurrent /start calls at cap can't both

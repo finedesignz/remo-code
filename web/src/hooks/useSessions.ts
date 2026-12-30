@@ -28,6 +28,10 @@ export interface CodeSession {
   agent_info?: AgentInfo | null
   cli_kind?: 'claude' | 'codex'
   is_rootless?: boolean
+  /** Set on an additional session of a repo (MSESS); null on the repo's primary session. */
+  session_handle?: string | null
+  /** The user renamed this session. */
+  name_is_custom?: boolean
   is_orchestrator?: boolean
   // ── Phase 10 — per-session auto-nudge override ────────────────────────────
   // null/undefined → inherit the user's global default
@@ -38,6 +42,8 @@ export interface CodeSession {
   // --dangerously-skip-permissions (still ANDed with the supervisor host cap).
   dangerously_skip_permissions?: boolean | null
   hostname?: string | null
+  /** Other live sessions working in the same directory (derived by the hub). */
+  shares_tree_with?: number
   // Cloud sessions — non-null ⇒ this session fronts a claude.ai cloud session
   // (cse_…): sends relay via `claude -p --cloud`, replies arrive via its Stop hook.
   // Always rendered with the chat surface (there is no PTY to attach to).
@@ -251,6 +257,27 @@ export function useSessions(
     }
   }, [token])
 
+  // MSESS-09 — rename a session. Optimistic; rolls back on failure.
+  const renameSession = useCallback(async (
+    id: string,
+    name: string,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!token) return { ok: false, error: 'unauthorized' }
+    let prev: Pick<CodeSession, 'name' | 'name_is_custom'> | undefined
+    setSessions(list => list.map(s => {
+      if (s.id !== id) return s
+      prev = { name: s.name, name_is_custom: s.name_is_custom }
+      return { ...s, name, name_is_custom: true }
+    }))
+    try {
+      await hubFetch(token, `/api/sessions/${id}/name`, { method: 'PATCH', json: { name } })
+      return { ok: true }
+    } catch (err: any) {
+      if (prev) setSessions(list => list.map(s => s.id === id ? { ...s, ...prev } : s))
+      return { ok: false, error: (err?.body?.error as string) ?? 'unknown' }
+    }
+  }, [token])
+
   // Per-session "bypass permissions" override. Optimistic: flips local state
   // immediately, rolls back on failure. Default OFF.
   const setSessionSkipPermissions = useCallback(async (
@@ -298,7 +325,7 @@ export function useSessions(
     sessions, setSessions, loading,
     createSession, deleteSession, disconnectSession, rotateToken, updateSessionStatus,
     refetch: fetchSessions,
-    launchSession, cloneHere, createGithubRepo, setSessionAutoNudge, setSessionSkipPermissions,
+    launchSession, cloneHere, createGithubRepo, setSessionAutoNudge, setSessionSkipPermissions, renameSession,
     linkCloudSession,
   }
 }

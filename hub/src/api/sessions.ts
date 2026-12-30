@@ -1,10 +1,11 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { z } from 'zod'
-import { createSession, getSession, deleteSession, updateSessionToken, markSessionDisconnected, getPendingPrompts, dismissLocalSession, setSessionAutoNudge, setSessionRunnerType, getSessionPtyIdentity, setSessionSkipPermissions, getSessionSkipPermissions, getSessionSkipPermissionsByRepo, getCoolifyAppByRepoKey } from '../db/dal'
+import { createSession, getSession, deleteSession, updateSessionToken, markSessionDisconnected, getPendingPrompts, dismissLocalSession, setSessionAutoNudge, renameSession, setSessionRunnerType, getSessionPtyIdentity, setSessionSkipPermissions, getSessionSkipPermissions, getSessionSkipPermissionsByRepo, getCoolifyAppByRepoKey } from '../db/dal'
+import { sameDir } from '../db/session-handle-dal.ts'
 import { parseGitRemote } from '../lib/repo-key.ts'
 import { getMessagesForSessions } from '../db/chat-tabs-dal.ts'
 import { hashToken } from '../lib/crypto'
-import { getChannel } from '../ws/registry'
+import { broadcastToUser, getChannel } from '../ws/registry'
 import { generateToken } from '../utils/token'
 import { pickSessionTarget } from '../sessions/routing.ts'
 import {
@@ -16,13 +17,18 @@ import {
   getUserInventory,
   getKnownLocalPathsForRepoKey,
   findSupervisorForSession,
+  getSupervisor,
 } from '../ws/supervisor-registry.ts'
 import { releaseSessionSlot, reserveSessionSlot } from '../sessions/budget.ts'
 import { checkSessionCaps } from '../db/session-caps-dal.ts'
 import { disconnectSession } from '../sessions/disconnect.ts'
+import { checkDirectoryTree } from '../sessions/shared-tree.ts'
+import { checkBranchSwitch, createRepoSession, getHubWorktree, removeSessionWorktree } from '../sessions/worktree.ts'
+import { launchSessionForUser } from '../telegram/launch.ts'
 import { listSessionsForUserEnriched } from '../sessions/enrich.ts'
 import { probeGithubAppScope } from '../lib/github-scope.ts'
 import { enqueueCreateGithubRepoJob } from '../lib/github-repo-job.ts'
+import { isHubOperator } from '../auth/ownership.ts'
 import { randomUUID } from 'node:crypto'
 import { isAutomationHalted, haltBeforeMachineSend, reserveInject, releaseInject } from '../dispatch/automation-controls.ts'
 import { linkCloudSession, normalizeCloudSessionId } from '../db/cloud-sessions-dal.ts'
@@ -193,10 +199,15 @@ sessions.post('/cloud', async (c) => {
 // 1. Tell the connected agent to shut down (kill Claude subprocess + close WS + exit).
 // 2. Soft-delete the row so the agent cannot resurrect it via findOrCreateAgentSession.
 // 3. Close the channel.
+// `hub_worktree` in the reply is the git worktree the hub made for this session, still on
+// disk; the client offers POST /:id/worktree/remove for it. null = nothing to offer.
 sessions.delete('/:id', async (c) => {
   const userId = c.get('userId') as string
   const sessionId = c.req.param('id')
+  // Ownership first: everything below acts on the live channel, which is not user-scoped.
+  if (!(await getSession(sessionId, userId).catch(() => null))) return c.json({ error: 'not found' }, 404)
   try {
+    const hubWorktree = await getHubWorktree(userId, sessionId)
     const channel = getChannel(sessionId)
     if (channel) {
       try { channel.ws.send(JSON.stringify({ type: 'shutdown', reason: 'user_disconnect' })) } catch {}
@@ -222,10 +233,49 @@ sessions.delete('/:id', async (c) => {
         try { ch.ws.close(4010, 'session disconnected') } catch {}
       }
     }, 5_000)
-    return c.json({ ok: true })
+    return c.json({ ok: true, hub_worktree: hubWorktree })
   } catch {
     return c.json({ error: 'not found' }, 404)
   }
+})
+
+// ── MSESS-07 — another session on the same repo ──────────────────────────────
+// `worktree` (the default) gives it a git worktree of its own on `branch`; `same_dir`
+// shares the directory and needs `acknowledge_shared_tree` when that is occupied.
+// Creates the session only; POST /:id/launch starts it. See docs/github-session-keying.md.
+const AdditionalSessionBody = z.object({
+  mode: z.enum(['worktree', 'same_dir']).default('worktree'),
+  branch: z.string().trim().min(1).max(200).optional(),
+  name: z.string().trim().min(1).max(100).optional(),
+  acknowledge_shared_tree: z.boolean().default(false),
+})
+
+sessions.post('/:id/additional', async (c) => {
+  const parsed = AdditionalSessionBody.safeParse(await c.req.json().catch(() => ({})))
+  if (!parsed.success) return c.json({ error: 'invalid_input', detail: parsed.error.issues[0]?.message }, 400)
+  const r = await createRepoSession({
+    userId: c.get('userId') as string,
+    baseSessionId: c.req.param('id'),
+    mode: parsed.data.mode,
+    branch: parsed.data.branch,
+    name: parsed.data.name,
+    acknowledgeSharedTree: parsed.data.acknowledge_shared_tree,
+  })
+  return c.json(r.body, r.status)
+})
+
+// `force` also discards uncommitted changes. The branch is kept either way.
+const RemoveWorktreeBody = z.object({ force: z.boolean().default(false) })
+
+sessions.post('/:id/worktree/remove', async (c) => {
+  const parsed = RemoveWorktreeBody.safeParse(await c.req.json().catch(() => ({})))
+  if (!parsed.success) return c.json({ error: 'invalid_input' }, 400)
+  const r = await removeSessionWorktree({
+    userId: c.get('userId') as string,
+    sessionId: c.req.param('id'),
+    force: parsed.data.force,
+  })
+  return c.json(r.body, r.status)
 })
 
 // ── POST /api/sessions/:id/disconnect — user-initiated Disconnect ────────────
@@ -299,6 +349,30 @@ sessions.patch('/:id/auto-nudge', async (c) => {
   const updated = await setSessionAutoNudge(sessionId, userId, parsed.data.auto_nudge)
   if (!updated) return c.json({ error: 'not_found' }, 404)
   return c.json({ id: sessionId, auto_nudge: updated.auto_nudge })
+})
+
+// ── MSESS-09 — PATCH /api/sessions/:id/name ──────────────────────────────────
+// Rename a session. Runs of whitespace (newlines included) collapse to one space.
+const RenameBody = z.object({
+  name: z.string().transform((s) => s.replace(/\s+/g, ' ').trim()).pipe(z.string().min(1).max(100)),
+})
+
+sessions.patch('/:id/name', async (c) => {
+  const userId = c.get('userId') as string
+  const sessionId = c.req.param('id')
+  const parsed = RenameBody.safeParse(await c.req.json().catch(() => ({})))
+  if (!parsed.success) {
+    return c.json({ error: 'invalid_input', detail: parsed.error.issues[0]?.message }, 400)
+  }
+  const updated = await renameSession(sessionId, userId, parsed.data.name)
+  if (!updated) return c.json({ error: 'not_found' }, 404)
+  // The rename is saved; a failed refresh of the user's other tabs must not report it as failed.
+  try {
+    broadcastToUser(userId, { type: 'session_list', sessions: await listSessionsForUserEnriched(userId) })
+  } catch (err: any) {
+    console.error('[sessions.rename] session_list broadcast failed', err?.message)
+  }
+  return c.json({ id: sessionId, name: updated.name })
 })
 
 // ── PATCH /api/sessions/:id/skip-permissions ─────────────────────────────────
@@ -393,6 +467,9 @@ sessions.post('/heal', async (c) => {
   if (halt.halted) {
     return c.json({ error: 'automation_halted', reason: `automation_halted:${halt.scope}` }, 503)
   }
+  // MSESS-08: this start names a directory, not a session, so it has no gate list to refuse it.
+  const tree = await checkDirectoryTree(userId, repo)
+  if (!tree.ok) return c.json({ error: tree.reason }, tree.reason === 'shared_tree' ? 409 : 503)
   // QC M2: scoped by user - `repo` is caller-supplied and two users must never share (or exhaust) one budget.
   const healCounterKey = `heal:${userId}:${repo}`
   const healToken = `heal:${randomUUID()}`
@@ -447,6 +524,20 @@ sessions.post('/heal', async (c) => {
         return c.json({ error: 'run_insert_failed' }, 500)
       }
       const run = pick.run
+
+      // MSESS-07 (WT-03): the supervisor checks this branch out, which must not happen under a live session.
+      const switchOk = await checkBranchSwitch({
+        userId, supervisorId: pick.supervisor_id, hostname: getSupervisor(pick.supervisor_id)?.hostname ?? null,
+        projectDir: repo, branch, ownRunId: run.id,
+      })
+      if (!switchOk.ok) {
+        try {
+          const { endRun } = await import('../db/supervisor-dal.ts')
+          await endRun(run.id, null, String(switchOk.body.error))
+        } catch {}
+        await releaseSessionSlot(userId, pick.supervisor_id)
+        return c.json(switchOk.body, switchOk.status)
+      }
 
       const skipPerms = await getSessionSkipPermissionsByRepo(userId, repo)
       // QC B1: the halt check at the top of the handler predates pickSessionTarget (which
@@ -568,7 +659,7 @@ sessions.get('/:id/branches', async (c) => {
 
   // Prefer the supervisor currently hosting the session; fall back to the
   // user's first online supervisor (branches live on disk regardless of host).
-  const hosted = findSupervisorForSession(sessionId)
+  const hosted = findSupervisorForSession(sessionId, userId)
   const supervisorId =
     hosted?.userId === userId && hosted.supervisorId
       ? hosted.supervisorId
@@ -587,6 +678,32 @@ sessions.get('/:id/branches', async (c) => {
     return c.json({ branches: [], current: null })
   }
 })
+
+async function launchAdditionalSession(c: Context, userId: string, session: any, localPath?: string) {
+  if (session.status !== 'offline') return c.json({ error: 'already_online' }, 409)
+  if (localPath && !sameDir(localPath, session.project_dir ?? '')) {
+    return c.json({ error: 'invalid_local_path', detail: 'an additional session always starts in its own directory' }, 400)
+  }
+  const res = await launchSessionForUser({ userId, sessionId: session.id })
+  if (res.ok) return c.json({ launching: true, run_id: res.runId }, 202)
+  switch (res.reason) {
+    case 'session_not_found':
+      return c.json({ error: 'not_found' }, 404)
+    case 'no_online_supervisor':
+      return c.json({ error: 'supervisor_offline' }, 409)
+    case 'no_project_dir':
+    case 'supervisor_ambiguous':
+    case 'session_handle_unsupported':
+      return c.json({ error: res.reason }, 409)
+    case 'at_capacity':
+      return c.json({ error: 'at_capacity', running: res.running, cap: res.cap }, 429)
+    case 'send_failed':
+      return c.json({ error: 'dispatch_failed', detail: res.error }, 503)
+    default:
+      console.error(`[sessions.launch] session=${session.id}: ${res.reason} ${(res as any).error ?? ''}`)
+      return c.json({ error: 'internal_error' }, 500)
+  }
+}
 
 sessions.post('/:id/launch', async (c) => {
   const userId = c.get('userId') as string
@@ -612,6 +729,12 @@ sessions.post('/:id/launch', async (c) => {
   // Already online? Refuse — caller should disconnect first.
   if ((session as any).status === 'online') {
     return c.json({ error: 'already_online' }, 409)
+  }
+
+  // An additional session (MSESS) is bound to its own directory, machine and handle. The
+  // resolution below works per repo and would start the repo's primary session instead.
+  if ((session as any).session_handle) {
+    return launchAdditionalSession(c, userId, session, parsed.data.local_path)
   }
 
   // Resolve target supervisor (first online for this user — multi-host out of
@@ -822,6 +945,8 @@ sessions.post('/:id/create-github-repo', async (c) => {
   const sessionId = c.req.param('id')
   const session = await getSession(sessionId, userId)
   if (!session) return c.json({ error: 'not_found' }, 404)
+  // The repo is created with the hub's own GitHub credential, in whatever `org` is asked for.
+  if (!(await isHubOperator(userId))) return c.json({ error: 'forbidden', reason: 'operator_only' }, 403)
 
   const body = await c.req.json().catch(() => ({}))
   const parsed = CreateGithubRepoBody.safeParse(body)

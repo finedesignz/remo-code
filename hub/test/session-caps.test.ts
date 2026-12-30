@@ -48,6 +48,22 @@ describe('cap configuration', () => {
 })
 
 describe('decideSessionCaps', () => {
+  test('a CLI the host reports and the unbound run that started it count once', () => {
+    const sessions = [row('a', { connected: true })]
+    const on = (session_id: string | null, supervisor_id: string, reported = false) =>
+      ({ session_id, repo_path: '/repo/app', supervisor_id, reported })
+    expect(collectLiveSessions(sessions, [on(null, 'h1'), on('a', 'h1', true)]).length).toBe(1)
+    // Two unbound runs and one reported CLI: the other run is still pending.
+    expect(collectLiveSessions(sessions, [on(null, 'h1'), on(null, 'h1'), on('a', 'h1', true)]).length).toBe(2)
+    // A reported extra CLI is never the pending primary start.
+    const extra = [row('x', { session_handle: 'h', connected: true })]
+    expect(collectLiveSessions(extra, [on(null, 'h1'), on('x', 'h1', true)]).length).toBe(2)
+    // Another host's unbound run is another CLI.
+    expect(collectLiveSessions(sessions, [on(null, 'h2'), on('a', 'h1', true)]).length).toBe(2)
+    // With a run row of its own, the session's report adds nothing and takes no unbound run.
+    expect(collectLiveSessions(sessions, [on('a', 'h1'), on(null, 'h1'), on('a', 'h1', true)]).length).toBe(2)
+  })
+
   test('refuses the start past the repo cap and says so', () => {
     const sessions = [row('a'), row('b', { session_handle: 'h1' }), row('c', { session_handle: 'h2' })]
     const d = decideSessionCaps({ sessionId: 'c', repoPath: '/repo/app' }, sessions, [run('a'), run('b')], caps)
@@ -179,9 +195,10 @@ maybe('session caps on real Postgres', () => {
   })
   const addSession = async (over: Record<string, any> = {}): Promise<string> => {
     const s = { project_dir: '/repo/app', repo_key: null, status: 'offline', session_handle: null, ...over }
+    const acknowledged = s.session_handle ? true : null
     const [r] = await sql`
-      INSERT INTO sessions (user_id, name, token_hash, project_dir, repo_key, status, session_handle)
-      VALUES (${userId}, 't', ${randomUUID()}, ${s.project_dir}, ${s.repo_key}, ${s.status}, ${s.session_handle})
+      INSERT INTO sessions (user_id, name, token_hash, project_dir, repo_key, status, session_handle, concurrent_writes_acknowledged)
+      VALUES (${userId}, 't', ${randomUUID()}, ${s.project_dir}, ${s.repo_key}, ${s.status}, ${s.session_handle}, ${acknowledged})
       RETURNING id`
     return r.id
   }

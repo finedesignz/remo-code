@@ -7,19 +7,20 @@
  * through, under that function's per-user advisory lock, so parallel starts on
  * different hosts cannot both take the last slot.
  *
- * WHAT COUNTS AS LIVE. One unit per session, from two sources merged by session id:
+ * WHAT COUNTS AS LIVE. One unit per session, host and directory, from three sources:
  *   - an open `session_runs` row on a supervisor seen in the last
  *     LIVE_SUPERVISOR_WINDOW. Rows left open by a hub crash on a host that never came
  *     back would otherwise hold a slot forever (the `at_capacity` lockout class);
  *   - a session the hub marks connected although it has no open run. A supervisor
  *     socket drop closes every run while the CLIs keep running, so counting runs
- *     alone would read zero after each hub deploy.
+ *     alone would read zero after each hub deploy;
+ *   - a CLI a connected supervisor lists in its `session_inventory`.
  * `online` is reset at hub boot but `thinking` is not, so a `thinking` row only
  * counts while it is recent. The orchestrator (a singleton with its own unique
  * index and launcher) and cloud sessions (no local CLI) are never counted.
  *
- * The session being started never counts against itself: restarting one of N live
- * sessions adds nothing.
+ * The CLI a start replaces (same session, directory and, when known, host) does not
+ * count against it: restarting one of N live sessions adds nothing.
  */
 import path from 'node:path'
 import { sql } from './postgres.ts'
@@ -82,6 +83,8 @@ interface SessionRow {
   is_orchestrator: boolean
   /** NULL on the directory's primary session, set on every extra one (MSESS-01). */
   session_handle: string | null
+  /** The folder an additional session was started from (MSESS-07). */
+  tree_base_dir?: string | null
   connected: boolean
 }
 
@@ -89,6 +92,8 @@ interface OpenRunRow {
   session_id: string | null
   repo_path: string
   supervisor_id?: string | null
+  /** From a host's `session_inventory` rather than a run row. */
+  reported?: boolean
 }
 
 interface LiveEntry {
@@ -97,6 +102,8 @@ interface LiveEntry {
   host: string
   paths: Set<string>
   repoKey: string | null
+  /** Folder shared by a repo's worktrees when it has no repo key. */
+  baseDir?: string
 }
 
 /** Normalized local path -> `github://owner/repo`, from the supervisor's repo inventory. */
@@ -154,6 +161,7 @@ export function collectLiveSessions(
       e = { sessionId: s.id, host, paths: new Set(dir ? [dir] : []), repoKey: sessionRepoKey(s, inventory) }
       live.set(key, e)
     }
+    if (s.tree_base_dir) e.baseDir = normPath(s.tree_base_dir)
     return e
   }
 
@@ -163,8 +171,16 @@ export function collectLiveSessions(
     if (s?.is_orchestrator) continue
     const p = normPath(r.repo_path)
     if (s) {
+      const before = live.size
       entryFor(s, p, r.supervisor_id ?? '')
       backed.add(s.id)
+      // A primary CLI only the host reports may be the one an unbound run started: count it once.
+      // A handled start's run carries its session from the outset, so it is never unbound.
+      // Run rows come first in `runs`, so every unbound one is already collected.
+      if (r.reported && live.size > before && s.session_handle === null) {
+        const i = unbound.findIndex((u) => u.host === r.supervisor_id && u.paths.has(p))
+        if (i >= 0) unbound.splice(i, 1)
+      }
     }
     // No session row: not connected yet, or the row was deleted under a live run.
     else unbound.push({ sessionId: null, host: r.supervisor_id ?? '', paths: new Set([p]), repoKey: repoKeyFromPath(r.repo_path, inventory) })
@@ -227,8 +243,11 @@ export function decideSessionCaps(
   // What the target host's scan says is at this path beats the key stored on the row.
   const repoKey = inventory.get(targetPath) ?? (row && sessionRepoKey(row, inventory)) ?? repoKeyFromPath(target.repoPath, inventory)
   if (repoKey || targetPath) {
+    // Worktrees of a repo with no repo key are tied together by the folder they were started from.
+    const baseDir = row?.tree_base_dir ? normPath(row.tree_base_dir) : targetPath
     const sameRepo = others.filter(
-      (e) => (!!repoKey && e.repoKey === repoKey) || (!!targetPath && e.paths.has(targetPath)),
+      (e) => (!!repoKey && e.repoKey === repoKey) || (!!targetPath && e.paths.has(targetPath))
+        || (!!baseDir && (e.paths.has(baseDir) || e.baseDir === baseDir)),
     ).length
     if (sameRepo >= caps.perRepo) return { ok: false, scope: 'repo', running: sameRepo, cap: caps.perRepo }
   }
@@ -248,7 +267,7 @@ export async function checkSessionCaps(
   db: typeof sql = sql,
 ): Promise<SessionCapDecision> {
   const sessions = await db<SessionRow[]>`
-    SELECT id, project_dir, repo_key, is_rootless, is_orchestrator, session_handle,
+    SELECT id, project_dir, repo_key, is_rootless, is_orchestrator, session_handle, tree_base_dir,
            (status = 'online'
              OR (status = 'thinking' AND last_activity > now() - ${THINKING_WINDOW}::interval)) AS connected
     FROM sessions
@@ -266,7 +285,7 @@ export async function checkSessionCaps(
   const registry = await import('../ws/supervisor-registry.ts')
   const known = new Set(sessions.map((s) => s.id))
   const running = (registry.getUserRunningClis?.(userId) ?? []).filter((c) => known.has(c.session_id))
-  return decideSessionCaps(target, [...sessions], [...runs, ...running], {
+  return decideSessionCaps(target, [...sessions], [...runs, ...running.map((c) => ({ ...c, reported: true }))], {
     perRepo: sessionCapPerRepo(),
     perUser: sessionCapPerUser(),
   }, await inventoryRepoKeys(userId, target.supervisorId ?? undefined))

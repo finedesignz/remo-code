@@ -27,7 +27,7 @@
 
 import { reserveSessionSlot } from '../sessions/budget'
 import { listOnlineSupervisorIdsForUser, getSupervisor } from '../ws/supervisor-registry'
-import { getSessionSkipPermissionsByRepo } from '../db/dal'
+import { getSessionSkipPermissions, getSessionSkipPermissionsByRepo } from '../db/dal'
 import { isAutomationHalted } from '../dispatch/automation-controls'
 
 const MAX_RESTART_COUNT = 10
@@ -279,7 +279,10 @@ async function resumeOrphansInner(args: {
       continue
     }
 
-    const skipPerms = await getSessionSkipPermissionsByRepo(userId, o.repo_path)
+    // An extra session keeps its own permission setting; by path alone the primary's wins.
+    const skipPerms = o.session_handle
+      ? await getSessionSkipPermissions(o.session_id!, userId)
+      : await getSessionSkipPermissionsByRepo(userId, o.repo_path)
     try {
       entry.ws.send(JSON.stringify({
         type: 'session.start',
