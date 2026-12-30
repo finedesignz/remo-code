@@ -70,8 +70,8 @@ maybe('agent auth binds the open run to its session', () => {
   test("an extra session's socket leaves unbound runs alone", async () => {
     const primary = await auth('/work/extra')
     const handle = randomUUID()
-    await sql`INSERT INTO sessions (user_id, name, token_hash, project_dir, session_handle)
-              VALUES (${userId}, 'extra', ${randomUUID()}, '/work/extra', ${handle})`
+    await sql`INSERT INTO sessions (user_id, name, token_hash, project_dir, session_handle, concurrent_writes_acknowledged)
+              VALUES (${userId}, 'extra', ${randomUUID()}, '/work/extra', ${handle}, true)`
     const run = await openRun('/work/extra')
     expect(await auth('/work/extra', handle)).not.toBe(primary)
     expect(await sessionOf(run)).toBeNull()
