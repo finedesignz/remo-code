@@ -25,8 +25,11 @@ const CLOCK_SLACK_S = 2
 const UNANSWERED_WINDOW_S = 3600
 /** How far back to count when a reply lands just before the run's prompt: the run it answers may be old. */
 const LONG_RUN_WINDOW_S = 6 * 3600
-/** A session idle this long, with no other status, had nothing left queued. */
-const QUIET_IDLE_MS = 60_000
+/**
+ * A session idle this long, with no other status, is taken to have nothing left queued. Long, because
+ * a queued turn sends no status until its first block of output arrives.
+ */
+const QUIET_IDLE_MS = 10 * 60_000
 
 /** Sessions whose last status was idle, and since when. */
 const idleSince = new Map<string, number>()
@@ -38,8 +41,9 @@ export function noteSessionStatus(sessionId: string, state: string): void {
   const now = Date.now()
   const since = idleSince.get(sessionId)
   if (since !== undefined && now - since >= QUIET_IDLE_MS) quietAt.set(sessionId, since)
-  if (state === 'idle') idleSince.set(sessionId, now)
-  else idleSince.delete(sessionId)
+  if (state !== 'idle') idleSince.delete(sessionId)
+  // A repeated idle keeps the first one's time.
+  else if (since === undefined) idleSince.set(sessionId, now)
 }
 
 export function _resetQuietSessions(): void {
@@ -82,7 +86,8 @@ const taskId = (run: ArmedRun): string | null =>
  * interrupting a person is not.
  *
  * (c) looks back an hour, because a cancelled turn never gets a reply. A person queued behind a
- * longer run is older than that, so prompts since the session was last quiet are counted too.
+ * longer run is older than that, so prompts since the session was last quiet are counted too. A turn
+ * cancelled in a session that runs back to back since then therefore holds Stop for up to 6 hours.
  */
 export async function sessionInUse(run: ArmedRun, now: number = Date.now()): Promise<boolean> {
   const age = (now - run.startedAt) / 1000 + CLOCK_SLACK_S

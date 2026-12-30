@@ -788,8 +788,10 @@ receipt. The session stays open and work already done stays.
   session whose latest reply was still streaming, or that had more prompts than finished replies in
   the hour before the run started (the interrupt could hit a person's turn, so every doubt counts as
   in use). Prompts older than the hour, up to 6 hours, count too when they were sent since the session
-  was last idle for a minute, which covers a person queued behind a long run. The hub learns this from
-  status frames in memory, so after a restart only the hour applies until the session is next quiet.
+  was last idle for 10 minutes, which covers a person queued behind a long run. The hub learns this from
+  status frames in memory, so after a restart only the hour applies until the session is next quiet. The
+  other side of this: a cancelled turn in a session that never pauses that long afterwards holds Stop
+  for up to 6 hours. A queued turn silent for more than 10 minutes is still not covered.
   Also left running: a session with no open agent socket.
 - Not covered: TEAB builds, anything a supervisor runs outside a session, and runs sent before the
   last hub restart (the hub no longer tracks them).

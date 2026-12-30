@@ -232,6 +232,28 @@ maybeDescribe('stop runs in progress e2e', () => {
     await expectLeftInUse()
   })
 
+  test("a queued turn that stays silent for minutes is still the person's", async () => {
+    await quietFourHoursAgo()
+    await say('user', '3 hours')
+    await say('user', '2 hours')
+    await say('assistant', '9 minutes')
+    await status('idle', 9)
+    await status('thinking', 0) // the next run's prompt, before the queued turn has said anything
+    await expectLeftInUse()
+  })
+
+  test('repeated idle reports still add up to a quiet session', async () => {
+    await quietFourHoursAgo()
+    await say('user', '3 hours') // cancelled: no reply
+    for (const ago of [170, 165, 160]) await status('idle', ago)
+    await status('thinking', 159)
+    await say('user', '10 minutes')
+    await say('assistant', '9 minutes')
+    await run('t1')
+    await engage()
+    expect((await stop.stopRunningRuns(h.userId, fake)).stopped).toHaveLength(1)
+  })
+
   test('a cancelled turn from hours ago holds nothing once the session has gone quiet', async () => {
     await quietFourHoursAgo()
     await say('user', '3 hours') // cancelled: no reply
