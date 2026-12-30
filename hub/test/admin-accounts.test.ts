@@ -222,9 +222,24 @@ maybe('admin accounts (real Postgres, isolated schema)', () => {
     }
     expect(await intake()).toEqual([true, true, true, true, true])
     expect(await notified()).toBe(true)
+    const { notifyThrottled } = await import('../src/error-capture/notify.ts')
+    const { REAL_NOTIFY_DEPS } = await import('../src/heal/notify.ts')
+    const { REAL_OWNER_EMAIL_DEPS } = await import('../src/heal/owner-email.ts')
+    const alertsRecorded = async (key: string) => {
+      await notifyThrottled('dedupe_hit', key, 3600, project)
+      return (await sql`SELECT 1 FROM notifications_sent WHERE dedupe_key = ${key}`).length
+    }
+    const healAddresses = async () => [
+      await REAL_NOTIFY_DEPS.resolveOwnerEmail(id),
+      await REAL_OWNER_EMAIL_DEPS.resolveOwnerEmail(id),
+    ]
+    expect(await alertsRecorded('before-' + id)).toBe(1)
+    expect(await healAddresses()).toEqual(['i@example.com', 'i@example.com'])
     await call('POST', `/users/${id}/disable`)
     expect(await intake()).toEqual([false, false, false, false, false])
     expect(await notified()).toBe(false)
+    expect(await alertsRecorded('after-' + id)).toBe(0)
+    expect(await healAddresses()).toEqual([null, null])
     await call('POST', `/users/${id}/enable`)
     expect(await intake()).toEqual([true, true, true, true, true])
   })
