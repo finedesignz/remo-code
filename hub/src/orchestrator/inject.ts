@@ -38,6 +38,7 @@ import {
   automationLifetimeCounterGate,
   resolveOrchestratorCounterKey,
 } from '../dispatch/automation-controls.ts'
+import { sharedTreeGate } from '../sessions/shared-tree.ts'
 import { isOrchestratorEnabled, isAutospawnEnabled } from './controller.ts'
 // PTYCAP-05: flag-gated (OFF = pass-through, zero db/network); real deps load lazily.
 import { proofBudgetGate, proofProtectionGate, sendAtProofBoundary } from './proof-gates.ts'
@@ -247,6 +248,11 @@ export async function injectOrchestratorPrompt(
 ): Promise<InjectOutcome> {
   const { userId, sessionId, token, prompt } = input
 
+  // The task row carries the session id it was created with: a live channel owned
+  // by another account is never a target.
+  const owner = getChannel(sessionId)?.userId
+  if (owner && owner !== userId) return { kind: 'no_session' }
+
   // OFFLINE-or-GHOST target. Legacy behaviour is `no_session`. BSA-02 converts
   // this into a GATED opt-in autospawn; ANY gate not satisfied falls back to
   // `no_session`. fix/ghost-session-reaper: a ghost (online + hostname=NULL) has
@@ -281,6 +287,7 @@ export async function injectOrchestratorPrompt(
       automationKillSwitchGate,
       proofBudgetGate,
       proofProtectionGate,
+      sharedTreeGate,
       thresholdGate,
       dailyCostCapGate,
       dailyTokenCapGate,
@@ -424,6 +431,7 @@ async function maybeAutospawnOffline(
       automationKillSwitchGate,
       proofBudgetGate,
       proofProtectionGate,
+      sharedTreeGate,
       thresholdGate,
       dailyCostCapGate,
       dailyTokenCapGate,

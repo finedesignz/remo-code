@@ -18,10 +18,12 @@ import { SCOPE_CONTRACT } from '../src/dispatch/untrusted.ts'
 import * as pipeline from '../src/dispatch/pipeline.ts'
 import * as gates from '../src/dispatch/gates.ts'
 import * as controls from '../src/dispatch/automation-controls.ts'
+import { sharedTreeGate } from '../src/sessions/shared-tree.ts'
 
 const REPO = 'github://acme/web'
 const GATE_ORDER = [
   'automation_kill_switch',
+  'shared_tree',
   'threshold',
   'daily_cost_cap',
   'daily_token_cap',
@@ -183,6 +185,7 @@ describe('routeHeal tracer: live dispatch', () => {
 describe('capped user never reaches send (SH-06, real dispatch + real gate objects)', () => {
   const all = [
     controls.automationKillSwitchGate,
+    sharedTreeGate,
     gates.thresholdGate,
     gates.dailyCostCapGate,
     gates.dailyTokenCapGate,
@@ -222,6 +225,7 @@ describe('capped user never reaches send (SH-06, real dispatch + real gate objec
 describe('PTY denial is in the heal gate list (PTYCAP-07 QC adversary MINOR)', () => {
   const all = [
     controls.automationKillSwitchGate,
+    sharedTreeGate,
     gates.thresholdGate,
     gates.dailyCostCapGate,
     gates.dailyTokenCapGate,

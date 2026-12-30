@@ -39,6 +39,10 @@ scoped by `user_id`). Each tab carries a `layout` mode (`3x3`, `4x3`, or
 `auto-fit`) and an integer `position` for tab-bar ordering. Cell ordering
 inside a tab is a separate integer `position` on the membership row.
 
+Cell headers, the session dropdown and the mobile accordion show each session's
+own name, read from the live session list, so several sessions of one repo can be
+told apart and a rename shows up without a reload.
+
 Streaming text inside each cell is RAF-coalesced (one React state update
 per frame); message lists are virtualized with `@tanstack/react-virtual`.
 This is what makes 12 cells × 5 msg/sec feasible.
@@ -328,6 +332,17 @@ A page-level `role="status" aria-live="polite"` region announces only the
 total unread count (e.g. `"3 unread messages across cells"`), never the
 message content. Screen readers stay quiet during high-frequency streams
 but still surface the fact that background work has progressed.
+
+## Shared working tree badge (MSESS-08)
+
+The desktop cell header, the mobile accordion row and the session picker show an amber badge
+(`web/src/components/SharedTreeBadge.tsx`) when the session shares its working tree. The number
+is how many OTHER live sessions work in the same directory on the same machine, counting only
+pairs where at least one is an additional session; the tooltip reads "Shares working tree with
+N others". It comes from `shares_tree_with` on the session list (`GET /api/sessions` and the WS
+`session_list`), and nothing renders at 0. The badge is a warning only: you can still type in
+the session, while automation is refused (see
+[github-session-keying.md](github-session-keying.md)).
 
 ## Scheduled-task queue badge per cell
 

@@ -48,6 +48,7 @@ import {
   automationKillSwitchGate,
   automationLifetimeCounterGate,
 } from '../../dispatch/automation-controls.ts'
+import { sharedTreeGate } from '../../sessions/shared-tree.ts'
 
 export interface TriagePayload {
   application_uuid: string
@@ -146,6 +147,7 @@ export async function sendTriage(
     // PTYCAP-04: kill switch first, lifetime counter last; the three existing gates unchanged.
     gates: [
       automationKillSwitchGate,
+      sharedTreeGate,
       thresholdGate,
       dailyCostCapGate,
       dailyTokenCapGate,
