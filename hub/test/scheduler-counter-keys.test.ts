@@ -106,20 +106,20 @@ describe('sendAgentTask counter key + gates (D-01, D-05, D-08)', () => {
 })
 
 describe('sendTriage counter key + gates (panel F-5b)', () => {
-  it('repo-keyed branch: counterKey = triage:<application_uuid>', async () => {
+  it('repo-keyed branch: counterKey = triage:<userId>:<application_uuid>', async () => {
     repoKeyed = { agent_session_id: 'sess-repo', repo_key: 'owner/repo' }
     onlineSessions = ['sess-repo']
     await sendTriage(triageTask, triageCtx, payload('app-A'))
     expect(dispatched).toHaveLength(1)
     expect(dispatched[0].req.sessionId).toBe('sess-repo')
-    expect(dispatched[0].req.counterKey).toBe('triage:app-A')
+    expect(dispatched[0].req.counterKey).toBe('triage:user-1:app-A')
   })
 
-  it('capacity-fallback branch: counterKey = triage:<application_uuid>', async () => {
+  it('capacity-fallback branch: counterKey = triage:<userId>:<application_uuid>', async () => {
     onlineSessions = ['sess-x']
     await sendTriage(triageTask, triageCtx, payload('app-B'))
     expect(dispatched[0].req.sessionId).toBe('sess-x')
-    expect(dispatched[0].req.counterKey).toBe('triage:app-B')
+    expect(dispatched[0].req.counterKey).toBe('triage:user-1:app-B')
   })
 
   it('two different applications produce two different keys', async () => {

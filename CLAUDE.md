@@ -585,7 +585,7 @@ Cross-cutting prose + all historical phase rollups: [docs/claude-architecture-no
   `routine_run_log` inject rows and ledger reserve rows), and it is taken BEFORE the send; a refusal or a send
   failure releases it (stamps `released_at`, never deletes). Counter keys are assigned only by server code
   (allowlist pinned by `hub/test/counter-key-assignment-guard.test.ts`): `task:<scheduled_tasks.id>`
-  (scheduler agent and EVERY orchestrator inject, via the resolver), `triage:<application_uuid>`,
+  (scheduler agent and EVERY orchestrator inject, via the resolver), `triage:<userId>:<application_uuid>`,
   `heal:<userId>:<repo>`, `session:<id>` where no task exists. Everything fails closed. Refusal reasons:
   `automation_halted:<scope>` and `lifetime_inject_exhausted:<n>>=<cap>`. The kill-switch gate is FIRST on
   every machine gate list and a separate halt check runs immediately before `deps.send`; every machine `session.start`/`run_command` emitted outside `deps.send` re-reads the switch via `haltBeforeMachineSend` immediately before transmitting. HUMAN surfaces

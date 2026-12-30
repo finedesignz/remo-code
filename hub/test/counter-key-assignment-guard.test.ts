@@ -17,7 +17,7 @@ const ALLOWED = new Set([
   'dispatch/pty-preflight.ts', //       the PTY door (plan 04-05)
   'orchestrator/inject.ts', //          orchestrator task key
   'scheduler/senders/agent.ts', //      task:<scheduled_tasks.id>
-  'scheduler/senders/triage.ts', //     triage:<application_uuid>
+  'scheduler/senders/triage.ts', //     triage:<userId>:<application_uuid>
   'api/sessions.ts', //                 POST /heal reserves heal:<userId>:<repo> (04-07, panel F-2); server-set from the validated repo, never a DispatchRequest
   'scheduler/senders/task-qc.ts', //    taskqc:<userId> (08-07, D-22); server-set from the run's user id, never a DispatchRequest
   'heal/route.ts', //                   the heal seam assigns the lifetime key from the shared buildHealKey (07-05, AM-F4-3)
@@ -62,7 +62,7 @@ describe('counterKey assignment trust boundary', () => {
     const agent = readFileSync(join(SRC, 'scheduler/senders/agent.ts'), 'utf8')
     const triage = readFileSync(join(SRC, 'scheduler/senders/triage.ts'), 'utf8')
     expect(agent).toContain('counterKey: `task:${task.id}`')
-    expect(triage).toContain('counterKey: `triage:${payload.application_uuid}`')
+    expect(triage).toContain('counterKey: `triage:${ctx.userId}:${payload.application_uuid}`')
   })
 })
 

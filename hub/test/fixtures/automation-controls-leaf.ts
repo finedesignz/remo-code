@@ -22,6 +22,7 @@ export function automationControlsLeaf(): Record<string, unknown> {
     preSendGuard: async () => ({ ok: true, reserved: false }),
     finalHaltCheck: async () => ({ ok: true }),
     releaseInject: async () => {},
+    adoptLegacyTriageRows: async () => {},
     resolveOrchestratorCounterKey: async () => 'task:LEAF',
   }
 }

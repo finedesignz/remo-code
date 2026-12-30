@@ -8,6 +8,7 @@
 // Names come only from rows the caller owns.
 
 import { sql } from './postgres'
+import { adoptLegacyTriageRows } from '../dispatch/automation-controls'
 
 export const LIFETIME_COUNTER_LIST_LIMIT = 100
 
@@ -37,12 +38,12 @@ const KINDS: Record<string, CounterKind> = {
   corch: 'corch',
 }
 
-/** `<family>:<rest>`; a heal key is `heal:<userId>:<repo_ident>` and the ident has its own colons. */
+/** `<family>:<rest>`; heal and triage keys carry the user id first, and a repo ident has its own colons. */
 export function parseCounterKey(userId: string, key: string): { kind: CounterKind; ref: string } {
   const at = key.indexOf(':')
   const kind = at > 0 ? (KINDS[key.slice(0, at)] ?? 'other') : 'other'
   let ref = at > 0 ? key.slice(at + 1) : key
-  if (kind === 'heal' && ref.startsWith(`${userId}:`)) ref = ref.slice(userId.length + 1)
+  if ((kind === 'heal' || kind === 'triage') && ref.startsWith(`${userId}:`)) ref = ref.slice(userId.length + 1)
   return { kind, ref }
 }
 
@@ -78,6 +79,7 @@ async function namesFor(userId: string, parsed: Array<{ kind: CounterKind; ref: 
 
 /** Highest counts first, so a spent or nearly spent key is never below the list limit. */
 export async function listLifetimeCounters(userId: string): Promise<LifetimeCounterList> {
+  await adoptLegacyTriageRows(userId)
   const rows = await sql<{ counter_key: string; used: number; last_inject_at: Date; total: number }[]>`
     WITH mine AS (
       SELECT DISTINCT counter_key FROM automation_inject_ledger WHERE user_id = ${userId}

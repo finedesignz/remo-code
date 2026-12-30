@@ -273,6 +273,22 @@ export async function getKillSwitchState(args: { userId: string }): Promise<{
 }
 
 // ── lifetime counter ─────────────────────────────────────────────────────────
+/**
+ * Triage keys used to be `triage:<application_uuid>`, one budget shared by every account watching
+ * that application. Move this account's own rows to `triage:<userId>:<application_uuid>` so its
+ * count and resets carry over. Idempotent; other accounts' rows are never touched.
+ */
+export async function adoptLegacyTriageRows(userId: string): Promise<void> {
+  const prefix = `triage:${userId}:`
+  await sql`
+    UPDATE automation_inject_ledger
+       SET counter_key = ${prefix} || substr(counter_key, 8)
+     WHERE user_id = ${userId}
+       AND starts_with(counter_key, 'triage:')
+       AND NOT starts_with(counter_key, ${prefix})
+  `
+}
+
 /** Reserve-row count for a key since its latest reset marker. Page/reset rows never count. */
 async function countLifetime(q: any, counterKey: string): Promise<number> {
   const rows = await q`

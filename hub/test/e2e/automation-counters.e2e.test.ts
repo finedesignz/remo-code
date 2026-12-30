@@ -60,6 +60,27 @@ maybe('lifetime counter list', () => {
     }
   })
 
+  test('two accounts watching one application have separate triage budgets, old rows included', async () => {
+    const app = `app-${run}`
+    const old = `triage:${app}`
+    await reserve(old, `${run}-t1`)
+    await reserve(old, `${run}-t2`)
+    await controls.reserveInject({ userId: other.userId, sessionId: other.sessionId, token: `${run}-t3`, counterKey: old })
+
+    const mine = `triage:${h.userId}:${app}`
+    const listed = (await dal.listLifetimeCounters(h.userId)).counters.find((c) => c.kind === 'triage')
+    expect([listed?.counter_key, listed?.used]).toEqual([mine, 2])
+    // The other account can no longer reset it, and keeps its own single run.
+    expect(await controls.resetLifetimeCounter({ userId: other.userId, counterKey: mine })).toEqual({ ok: false, reason: 'unknown_counter_key' })
+    const theirs = (await dal.listLifetimeCounters(other.userId)).counters.map((c) => [c.counter_key, c.used])
+    expect(theirs).toEqual([[`triage:${other.userId}:${app}`, 1]])
+
+    // Adopting again changes nothing.
+    await controls.adoptLegacyTriageRows(h.userId)
+    expect((await dal.listLifetimeCounters(h.userId)).counters.find((c) => c.kind === 'triage')?.used).toBe(2)
+    await h.sql`DELETE FROM automation_inject_ledger WHERE user_id = ANY(${[h.userId, other.userId]}::text[]) AND counter_key LIKE 'triage:%'`
+  })
+
   test('another user sees none of it', async () => {
     expect(await dal.listLifetimeCounters(other.userId)).toEqual({ counters: [], total: 0 })
   })

@@ -46,8 +46,7 @@ import {
 import { thresholdGate, dailyCostCapGate, dailyTokenCapGate } from '../../dispatch/gates.ts'
 import {
   automationKillSwitchGate,
-  automationLifetimeCounterGate,
-} from '../../dispatch/automation-controls.ts'
+  automationLifetimeCounterGate, adoptLegacyTriageRows } from '../../dispatch/automation-controls.ts'
 
 export interface TriagePayload {
   application_uuid: string
@@ -170,15 +169,18 @@ export async function sendTriage(
     },
   }
 
-  // PTYCAP-04 (D-05, panel F-5b): one lifetime budget per Coolify APPLICATION, set on both
+  // PTYCAP-04 (D-05, panel F-5b): one lifetime budget per account and Coolify APPLICATION, set on both
   // routing branches (repo-keyed and capacity fallback converge here). application_uuid is a
   // mandatory TriagePayload field, so a noisy application cannot brick triage for the rest.
+  // Before the gates read the count, so an earlier budget is not forgotten. A failure throws.
+  await adoptLegacyTriageRows(ctx.userId)
+
   const req: DispatchRequest = {
     userId: ctx.userId,
     sessionId,
     token: ctx.runId,
     prompt,
-    counterKey: `triage:${payload.application_uuid}`,
+    counterKey: `triage:${ctx.userId}:${payload.application_uuid}`,
     origin: 'scheduler',
   }
   const outcome = await dispatch(req, deps)
