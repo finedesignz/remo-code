@@ -3,9 +3,10 @@ import { useSessions, type CodeSession } from '../hooks/useSessions'
 import { useSupervisors } from '../hooks/useSupervisors'
 import { useWebSocketContext } from '../hooks/useWebSocket'
 import { Modal, Button, Tooltip } from './ui'
+import { SharedTreeBadge } from './SharedTreeBadge'
 import { SessionActionButton } from './SessionActionButton'
 import { RepoSessionList } from './RepoSessionList'
-import { isSessionOnline, isWorktreeOrNonCanonicalRepo, repoRowSessions } from '../lib/session-list'
+import { isSessionOnline, isWorktreeOrNonCanonicalRepo, repoRowSessions, treeSharersByPath } from '../lib/session-list'
 import { repoIdent as computeRepoIdent } from '../lib/repo-ident'
 import { useRepoGroups } from '../hooks/useRepoGroups'
 import { partitionIntoGroups } from '../lib/group-partition'
@@ -329,6 +330,10 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
   const [launchingAll, setLaunchingAll] = useState(false)
 
   const activeSupervisor = supervisors.find((s) => s.id === activeSupervisorId)
+  const sharersByPath = useMemo(
+    () => treeSharersByPath(Array.isArray(sessions) ? sessions : [], activeSupervisor?.hostname),
+    [sessions, activeSupervisor?.hostname],
+  )
 
   // ── Orchestrator (Phase 09): logic ported from the retired OrchestratorTab.
   // Its root folder = the active supervisor's roots[0]; controls live in the
@@ -1030,6 +1035,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
                     <RepoRow
                       key={`${section.id}:${row.key}`}
                       row={row}
+                      sharesTreeWith={row.path ? sharersByPath.get(row.path) : undefined}
                       online={!!activeSupervisor?.online}
                       selectable={launchableKeys.has(row.key)}
                       selected={selected.has(row.key)}
@@ -1052,6 +1058,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
               <RepoRow
                 key={row.key}
                 row={row}
+                sharesTreeWith={row.path ? sharersByPath.get(row.path) : undefined}
                 online={!!activeSupervisor?.online}
                 selectable={launchableKeys.has(row.key)}
                 selected={selected.has(row.key)}
@@ -1156,8 +1163,9 @@ function RowActions({ row, online, onStart, onStop }: { row: Row; online: boolea
 
 /* ─────────────────────────── Repo row (single responsive renderer) ─────────────────────────── */
 
-function RepoRow({ row, online, selectable, selected, onToggleSelect, onRowClick, onStart, onStop, onLaunchSession, onDisconnectSession, groups, memberGroupIds, onToggleMembership }: {
+function RepoRow({ row, sharesTreeWith, online, selectable, selected, onToggleSelect, onRowClick, onStart, onStop, onLaunchSession, onDisconnectSession, groups, memberGroupIds, onToggleMembership }: {
   row: Row
+  sharesTreeWith?: number
   online: boolean
   selectable: boolean
   selected: boolean
@@ -1198,6 +1206,7 @@ function RepoRow({ row, online, selectable, selected, onToggleSelect, onRowClick
               ? <Icon.Github className="text-[var(--text-muted)] shrink-0" />
               : <Icon.Folder className="text-[var(--text-muted)] shrink-0" />}
             <span className="text-sm font-medium text-[var(--text-primary)] truncate">{row.name}</span>
+            <SharedTreeBadge count={sharesTreeWith} />
           </div>
           <div className="text-xs text-[var(--text-muted)] truncate">
             {row.branch || 'default branch'}

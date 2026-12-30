@@ -1019,6 +1019,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_user_handle_unique
   ON sessions(user_id, session_handle)
   WHERE session_handle IS NOT NULL;
 
+-- MSESS-08 (RISK-01): an additional session states whether it shares its directory
+-- with another one. true = the user acknowledged concurrent writes; false = it has the
+-- directory to itself; NULL = a primary session. No default, so none is created silently.
+-- NOT VALID: every new or updated row is checked, but a row from an earlier build cannot
+-- stop the hub from booting.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS concurrent_writes_acknowledged BOOLEAN;
+DO $$ BEGIN
+  ALTER TABLE sessions ADD CONSTRAINT sessions_shared_tree_stated_check
+    CHECK (session_handle IS NULL OR concurrent_writes_acknowledged IS NOT NULL) NOT VALID;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
 -- One PRIMARY session per repo. Backs the ON CONFLICT in findOrCreateAgentSessionV2.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_user_repo_key_primary
   ON sessions(user_id, repo_key)

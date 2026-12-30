@@ -90,6 +90,17 @@ A row with a non-NULL `session_handle` (a hub-minted UUID) is an **additional** 
 - Lookups by directory or repo (`findSessionByProjectDir`, `listSessionIdsForRepoKey`, `findAskSession`, task QC's rebind candidates) return the primary only, so automation never lands in an additional session.
 - Disconnecting an additional session does not trigger the 30 second reconnect refusal for the directory's primary.
 
+### Sharing one working tree (MSESS-08)
+
+Git does not protect agents that write in one checkout from each other, so sharing is deliberate, visible, and closed to automation. Code: `hub/src/sessions/shared-tree.ts`.
+
+- **Deliberate.** `createAdditionalSession` refuses an occupied directory with `shared_tree_ack_required` unless the caller passes the user's acknowledgement. The answer is stored in `sessions.concurrent_writes_acknowledged`: `true` = shares and acknowledged, `false` = has the directory to itself, NULL = a primary session. The CHECK `sessions_shared_tree_stated_check` rejects a new or updated row with a handle and no answer (it is `NOT VALID`, so an older row cannot stop a boot). No route calls this function yet; the one that does must also check the live-session caps.
+- **Visible.** `GET /api/sessions` and every `session_list` broadcast carry `shares_tree_with`, the number of other live sessions in the same directory on the same host. The sidebar, grid, session picker, mobile list and Connections table show it as a badge.
+- **Closed to automation.** `sharedTreeGate` refuses with `shared_tree` when the target was created as a sharer, or when a live or starting sharer uses its directory. It rides every machine gate list and the automated terminal chain. `launchSessionForUser({ machine: true })` and `POST /api/sessions/heal` (409) check as well, because no gate list runs before they start a session: the launch checks the machine it picked, and a heal that names `github://owner/repo` instead of a path is refused while any additional session of that repo is live. A failed check refuses with `shared_tree_check_failed`. People are never refused.
+- Not covered: the web app's idle auto-nudge, which is sent from the user's own browser, and supervisor commands such as TEAB, which do not target a session.
+
+Two primary rows that spell one directory differently predate handles and are not treated as sharing.
+
 **Names.** `PATCH /api/sessions/:id/name` `{ name }` renames any of the caller's sessions (1 to 100 characters, whitespace collapsed) and sets `sessions.name_is_custom`. The flag exists because `name` was already filled in automatically: a primary shows its `owner/repo` until someone renames it, and its chosen name after that. An additional session always shows its own `name`. Whoever creates additional sessions supplies the default (`<repo> #2`, `<repo> #3`), which the web sorts by number.
 
 **In the web app** (`web/src/lib/session-list.ts`):
