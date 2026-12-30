@@ -208,9 +208,22 @@ maybeDescribe('deferred work e2e', () => {
   test('the reaper does not time out a row that moved on since it was loaded', async () => {
     const { workId } = await seed(46, 'none')
     await h.sql`UPDATE work_runs SET status = 'verifying' WHERE id = ${workId}`
-    const stale = [{ id: workId, user_id: h.userId, session_id: h.sessionId, status: 'dispatched', created_at_ms: 0 }]
+    const stale = [{ id: workId, user_id: h.userId, session_id: h.sessionId, status: 'dispatched', created_at_ms: 0, claimed_at: null }]
     expect(await reapStaleWork(Date.now(), { loadOpenWorkRuns: async () => stale })).toEqual([])
     expect(await status(workId)).toBe('verifying')
+  })
+
+  test('the reaper does not time out a row re-armed or claimed again since it was loaded', async () => {
+    const { loadOpenWorkRuns, deferWork } = await import('../../src/db/work-dal.ts')
+    const { workId, taskId } = await seed(600, 'claimed', 46)
+    const stale = (await loadOpenWorkRuns()).filter((r) => r.id === workId)
+    const sweep = () => reapStaleWork(Date.now(), { loadOpenWorkRuns: async () => stale })
+
+    expect(await deferWork(workId, h.userId)).toBe(true) // re-armed: still `queued`
+    expect(await sweep()).toEqual([])
+    await claimOnceTask(taskId!) // claimed again, with a new claim time
+    expect(await sweep()).toEqual([])
+    expect(await status(workId)).toBe('queued')
   })
 
   test('a halted item with no task to re-arm is still recorded as skipped', async () => {

@@ -228,6 +228,8 @@ export async function markWorkVerifying(
  * list. `qc` (agent self-report) is advisory; `hub_qc` is the evidence.
  *
  * `onlyFrom` narrows the write to one status, for a caller whose view of the row may be stale.
+ * `claimSeen` (the reaper) is the claim time that caller loaded: a row whose one-time task has
+ * since been re-armed or claimed again is left alone, even though its status did not change.
  */
 export async function finalizeWork(
   workId: string,
@@ -252,6 +254,7 @@ export async function finalizeWork(
     raw_reply?: string | null
   } = {},
   onlyFrom?: string,
+  claimSeen?: string | null,
 ): Promise<boolean> {
   const from = onlyFrom ? [onlyFrom] : ['queued', 'dispatched', 'verifying']
   const rows = await sql<{ id: string }[]>`
@@ -275,6 +278,13 @@ export async function finalizeWork(
            finished_at   = now()
      WHERE id = ${workId}
        AND status IN ${sql(from)}
+       AND (${claimSeen === undefined} OR NOT EXISTS (
+             SELECT 1 FROM scheduled_tasks t
+              WHERE t.user_id::text = work_runs.user_id
+                AND t.task_type = 'work'
+                AND t.schedule_kind = 'once'
+                AND t.payload->>'work_id' = work_runs.id
+                AND (t.enabled OR t.payload->>'completed_at' IS DISTINCT FROM ${claimSeen ?? null}::text)))
      RETURNING id
   `
   return rows.length > 0
@@ -328,7 +338,10 @@ export async function deferWork(workId: string, userId: string, beforeSend = fal
  * value must not stop the sweep for everyone.
  */
 export async function loadOpenWorkRuns(): Promise<
-  Array<{ id: string; user_id: string; session_id: string; status: string; created_at_ms: number }>
+  Array<{
+    id: string; user_id: string; session_id: string; status: string
+    created_at_ms: number; claimed_at: string | null
+  }>
 > {
   const rows = await sql<{
     id: string; user_id: string; session_id: string; status: string
@@ -350,7 +363,11 @@ export async function loadOpenWorkRuns(): Promise<
   const latest = Date.now() + 300_000
   return rows.map(({ claimed_at, created_at_ms, ...r }) => {
     const claimed = Date.parse(claimed_at ?? '') || 0
-    return { ...r, created_at_ms: Math.max(Number(created_at_ms), claimed <= latest ? claimed : 0) }
+    return {
+      ...r,
+      claimed_at,
+      created_at_ms: Math.max(Number(created_at_ms), claimed <= latest ? claimed : 0),
+    }
   })
 }
 
