@@ -6,6 +6,7 @@ import { useChatSurface } from '../hooks/useChatSurface'
 import { MessageBubble } from './MessageBubble'
 import { ActivityFeed } from './ActivityFeed'
 import { FileAttachmentBar, type AttachedFile } from './FileAttachmentBar'
+import { hubChatHost, ChatHostError, type ChatHost } from '../lib/chat-host'
 
 export type ChatSurfaceDensity = 'full' | 'cell' | 'mobile-expanded'
 
@@ -74,7 +75,12 @@ interface SelfOwnedDataProps {
   onQuestionRespond?: undefined
 }
 
-export type ChatSurfaceProps = BaseProps & (OwnedDataProps | SelfOwnedDataProps)
+interface HostProps {
+  /** Where slash commands and transcription come from. Default: Remo's hub, using `token`. */
+  host?: ChatHost
+}
+
+export type ChatSurfaceProps = BaseProps & HostProps & (OwnedDataProps | SelfOwnedDataProps)
 
 const MAX_FILES = 5
 const MAX_TEXT_SIZE = 1024 * 1024
@@ -176,7 +182,8 @@ export function ChatSurface(props: ChatSurfaceProps) {
 
   // Self-owned data path
   const selfOwned = useChatSurface({
-    sessionId,
+    // A parent that owns the data gets no history request from here.
+    sessionId: isParentOwned ? null : sessionId,
     token: token ?? '',
     subscribe: isParentOwned ? (() => () => {}) : props.subscribe!,
     send: isParentOwned ? (() => {}) : props.send!,
@@ -236,15 +243,19 @@ export function ChatSurface(props: ChatSurfaceProps) {
     return !!m
   }
 
-  // Load synced commands once per token
+  const hubHost = useMemo(() => hubChatHost(token), [token])
+  const host = props.host ?? hubHost
+
+  // Load synced commands once per host
   useEffect(() => {
-    if (!token) return
-    const hubUrl = import.meta.env.VITE_HUB_URL || ''
-    fetch(`${hubUrl}/api/commands`, { headers: { Authorization: `Bearer ${token}` }, credentials: 'include' })
-      .then(r => r.ok ? r.json() : { commands: [] })
-      .then(d => setSlashItems(d.commands || []))
+    let stale = false
+    setSlashItems([])
+    setSlashIdx(0)
+    Promise.resolve().then(() => host.listCommands())
+      .then(items => { if (!stale) { setSlashItems(items); setSlashIdx(0) } })
       .catch(() => {})
-  }, [token])
+    return () => { stale = true }
+  }, [host])
 
   const slashMatch = (() => {
     const m = input.match(/^\/([\w.:-]*)$/)
@@ -494,46 +505,22 @@ export function ChatSurface(props: ChatSurfaceProps) {
   }, [])
 
   const transcribeBlob = useCallback(async (blob: Blob, type: string) => {
-    if (!token) { setRecError('Not authenticated'); return }
+    if (!props.host && !token) { setRecError('Not authenticated'); return }
     setTranscribing(true)
     setRecError(null)
     try {
-      const hubUrl = import.meta.env.VITE_HUB_URL || ''
       const ext = type.includes('webm') ? 'webm' : (type.includes('mp4') || type.includes('m4a') ? 'm4a' : 'webm')
-      const fd = new FormData()
-      fd.append('audio', blob, `recording.${ext}`)
-      const csrf = (() => {
-        if (typeof document === 'undefined') return null
-        for (const part of (document.cookie || '').split(';')) {
-          const c = part.trim()
-          if (c.startsWith('csrf_token=')) return decodeURIComponent(c.slice('csrf_token='.length))
-        }
-        return null
-      })()
-      const txHeaders: Record<string, string> = { Authorization: `Bearer ${token}` }
-      if (csrf) txHeaders['X-CSRF-Token'] = csrf
-      const resp = await fetch(`${hubUrl}/api/transcribe`, {
-        method: 'POST',
-        headers: txHeaders,
-        body: fd,
-        credentials: 'include',
-      })
-      const data = await resp.json().catch(() => ({} as any))
-      if (!resp.ok) {
-        setRecError(data?.error || `Transcription failed (${resp.status})`)
-        return
-      }
-      const text = (data.text || '').trim()
+      const text = (await host.transcribe(blob, `recording.${ext}`)).trim()
       if (!text) { setRecError('No speech detected'); return }
       setInput(prev => prev ? `${prev}${prev.endsWith(' ') ? '' : ' '}${text}` : text)
       requestAnimationFrame(() => textareaRef.current?.focus())
-    } catch (err: any) {
+    } catch (err) {
       console.error('[remo] transcribe error', err)
-      setRecError('Network error during transcription')
+      setRecError(err instanceof ChatHostError ? err.message : 'Network error during transcription')
     } finally {
       setTranscribing(false)
     }
-  }, [token])
+  }, [host, props.host, token])
 
   const startRecording = useCallback(async () => {
     if (recording || transcribing) return
@@ -624,7 +611,7 @@ export function ChatSurface(props: ChatSurfaceProps) {
       if (e.key === 'Escape')    { e.preventDefault(); setSlashOpen(false); slashSuppressedRef.current = true; return }
       if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
         e.preventDefault()
-        applySlash(slashMatch!.matches[slashIdx])
+        applySlash(slashMatch!.matches[Math.min(slashIdx, slashMatch!.matches.length - 1)])
         return
       }
     }
