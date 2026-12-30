@@ -16,6 +16,9 @@ import { basename, dirname, join } from 'path'
 import { resolveSessionDir } from '../src/commands/session-read'
 import { PtyUsageEmitter, type PtyUsageEventFrame } from '../src/usage/pty-usage-emitter'
 
+/** No CLI process registry, so these cases exercise the locate-by-new-file path on any machine. */
+const NO_REGISTRY = join(tmpdir(), 'pty-usage-no-registry')
+
 function wait(ms: number) {
   return new Promise((r) => setTimeout(r, ms))
 }
@@ -69,7 +72,7 @@ describe('PtyUsageEmitter — transcript path containment (ASVS V4)', () => {
       emitter.start({
         sessionId: 'sess-rel',
         projectDir: 'relative/path/not/absolute',
-        cliKind: 'claude',
+        cliKind: 'claude', registryDir: NO_REGISTRY,
         emit: (f) => captured.push(f),
         onLog: (lvl, m) => logs.push([lvl, m]),
       })
@@ -92,7 +95,7 @@ describe('PtyUsageEmitter — transcript path containment (ASVS V4)', () => {
       emitter.start({
         sessionId: 'sess-traverse',
         projectDir: traversal,
-        cliKind: 'claude',
+        cliKind: 'claude', registryDir: NO_REGISTRY,
         emit: (f) => captured.push(f),
         onLog: (lvl, m) => logs.push([lvl, m]),
       })
@@ -115,7 +118,7 @@ describe('PtyUsageEmitter — transcript path containment (ASVS V4)', () => {
       emitter.start({
         sessionId: 'sess-nul',
         projectDir: nulPath,
-        cliKind: 'claude',
+        cliKind: 'claude', registryDir: NO_REGISTRY,
         emit: (f) => captured.push(f),
         onLog: (lvl, m) => logs.push([lvl, m]),
       })
@@ -140,7 +143,7 @@ describe('PtyUsageEmitter — transcript path containment (ASVS V4)', () => {
       emitter.start({
         sessionId: 'sess-escape',
         projectDir,
-        cliKind: 'claude',
+        cliKind: 'claude', registryDir: NO_REGISTRY,
         emit: (f) => captured.push(f),
         onLog: (lvl, m) => logs.push([lvl, m]),
         // Points containment at a DIFFERENT directory than the one the file was
@@ -165,7 +168,7 @@ describe('PtyUsageEmitter — transcript path containment (ASVS V4)', () => {
       const projectDir = process.platform === 'win32' ? 'C:/fake/pty-legit' : '/fake/pty-legit'
       const file = seedSessionFile(projectDir)
       const captured: PtyUsageEventFrame[] = []
-      emitter.start({ sessionId: 'sess-legit', projectDir, cliKind: 'claude', emit: (f) => captured.push(f) })
+      emitter.start({ sessionId: 'sess-legit', projectDir, cliKind: 'claude', registryDir: NO_REGISTRY, emit: (f) => captured.push(f) })
       // fix/pty-usage-tail-from-start: this file already has content (a
       // legitimate record of THIS session — no other session could have
       // written it) at attach time. The tailer now tails from offset 0 on
@@ -193,7 +196,7 @@ describe('PtyUsageEmitter — transcript path containment (ASVS V4)', () => {
     const { restore } = makeHome()
     const emitter = new PtyUsageEmitter()
     try {
-      emitter.start({ sessionId: 'sess-safe', projectDir: '../traversal', cliKind: 'claude', emit: () => {} })
+      emitter.start({ sessionId: 'sess-safe', projectDir: '../traversal', cliKind: 'claude', registryDir: NO_REGISTRY, emit: () => {} })
       await wait(100)
       expect(() => emitter.stop()).not.toThrow()
       expect(() => emitter.stop()).not.toThrow() // idempotent
@@ -246,13 +249,13 @@ describe.skipIf(!CAN_SYMLINK)('PtyUsageEmitter: a real symlink out of the projec
       emitter.start({
         sessionId: 'sess-symlink',
         projectDir,
-        cliKind: 'claude',
+        cliKind: 'claude', registryDir: NO_REGISTRY,
         emit: (f) => captured.push(f),
         onLog: (_lvl, m) => logs.push(m),
       })
       await wait(700)
       expect(logs.some((m) => m.includes('path_escape'))).toBe(true)
-      expect((emitter as any).tail).toBeNull() // the reader was never opened, so no content was touched
+      expect((emitter as any).current).toBeNull() // the reader was never opened, so no content was touched
       expect(captured).toEqual([])
     } finally {
       emitter.stop()
