@@ -71,7 +71,7 @@ describe('numeric knobs', () => {
     ['claims per user hour', healMaxClaimsPerUserHour, 'REMO_HEAL_MAX_CLAIMS_PER_USER_HOUR', 30],
     ['per repo hour', healMaxPerRepoHour, 'REMO_HEAL_MAX_PER_REPO_HOUR', 4],
     ['per task day', healMaxPerTaskDay, 'REMO_HEAL_MAX_PER_TASK_DAY', 3],
-    ['retention hours', healRetentionHours, 'REMO_HEAL_RETENTION_HOURS', 48],
+    ['retention hours', healRetentionHours, 'REMO_HEAL_RETENTION_HOURS', 2160],
   ]
   for (const [name, fn, env, def] of cases) {
     test(`${name}: default ${def}`, () => {

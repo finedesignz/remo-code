@@ -156,7 +156,10 @@ export async function killSwitchCheck(
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const h = await isAutomationHalted({ userId: req.userId, sessionId: req.sessionId })
   if (h.halted) return { ok: false, reason: `automation_halted:${h.scope}` }
-  return { ok: true }
+  // GOV-05: this check is on every machine dispatch list and no human one, so the account's own
+  // daily token cap is read here too, after the switch.
+  const { accountTokenCapCheck } = await import('./account-caps.ts')
+  return accountTokenCapCheck(req.userId)
 }
 
 /**
@@ -273,6 +276,13 @@ export async function getKillSwitchState(args: { userId: string }): Promise<{
 }
 
 // ── lifetime counter ─────────────────────────────────────────────────────────
+/** GOV-05: the hub's lifetime cap, or the account's own when that is lower. */
+export async function effectiveLifetimeCap(userId: string): Promise<number> {
+  const { getAccountCaps } = await import('../db/account-caps-dal.ts')
+  const own = (await getAccountCaps(userId)).lifetime_injects
+  return own == null ? lifetimeInjectCap() : Math.min(own, lifetimeInjectCap())
+}
+
 /** Reserve-row count for a key since its latest reset marker. Page/reset rows never count. */
 async function countLifetime(q: any, counterKey: string): Promise<number> {
   const rows = await q`
@@ -294,7 +304,7 @@ export async function lifetimeCounterCheck(
   if (!req.counterKey) return { ok: false, reason: 'lifetime_counter_key_missing' }
   try {
     const n = await countLifetime(sql, req.counterKey)
-    const cap = lifetimeInjectCap()
+    const cap = await effectiveLifetimeCap(req.userId)
     if (n >= cap) {
       // A pre-launch reservation (heal governed launch) for THIS token already took its slot, so
       // it counts in `n`; it must not block its own post-spawn dispatch. Same idempotency rule as
@@ -375,10 +385,11 @@ export interface ReserveArgs {
  * Any throw => blocked, never ok.
  */
 export async function reserveInject(args: ReserveArgs): Promise<ReserveResult> {
-  const cap = lifetimeInjectCap()
+  let cap = lifetimeInjectCap()
   await drainPendingReleases() // heal releases that failed earlier before counting
   let outcome: ReserveResult
   try {
+    cap = await effectiveLifetimeCap(args.userId)
     outcome = await (sql as any).begin(async (tx: any): Promise<ReserveResult> => {
       await tx`SELECT pg_advisory_xact_lock(hashtext(${'lifetime:' + args.counterKey})::bigint)`
       const existing = (
@@ -569,7 +580,8 @@ async function pageLifetime(
       level: 'blocking',
       detail:
         `Automation counter ${args.counterKey} ${what}. ` +
-        `Raise ${LIFETIME_CAP_ENV} (hub env) or reset it with POST /api/automation/lifetime/reset ` +
+        `${cap < lifetimeInjectCap() ? 'Raise or clear your own cap in Settings > Usage' : `Raise ${LIFETIME_CAP_ENV} (hub env)`} ` +
+        `or reset it with POST /api/automation/lifetime/reset ` +
         `{"counter_key":"${args.counterKey}"}.`,
       channels: ['telegram', 'inapp', 'email', 'push'],
     })

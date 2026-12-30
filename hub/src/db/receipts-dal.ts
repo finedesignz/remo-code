@@ -42,7 +42,21 @@ export interface ReceiptCursor {
   id: string
 }
 
-export const RECEIPTS_MAX_DAYS = 90
+const DEFAULT_AUDIT_RETENTION_DAYS = 365
+const MIN_AUDIT_RETENTION_DAYS = 90
+
+/**
+ * How many days of the audit trail the hub keeps and serves (GOV-02, `REMO_AUDIT_RETENTION_DAYS`,
+ * default 365, floor 90). It only bounds what the feed and the export reach: nothing is ever deleted
+ * on the strength of it.
+ */
+export function auditRetentionDays(): number {
+  const n = Number(process.env.REMO_AUDIT_RETENTION_DAYS)
+  return Number.isFinite(n) && n > 0 ? Math.max(Math.floor(n), MIN_AUDIT_RETENTION_DAYS) : DEFAULT_AUDIT_RETENTION_DAYS
+}
+
+/** Largest window a request may name; a longer one than the retention is cut to the retention. */
+export const RECEIPTS_MAX_DAYS = 3650
 const DETAIL_MAX = 500
 
 /** All of one user's receipts in the window, unsorted. Columns: rid, kind, at, subject, status, detail, repo, url, session_id, task_id. */

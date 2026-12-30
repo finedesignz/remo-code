@@ -33,7 +33,7 @@ export interface ReceiptPage {
   counts?: Record<ReceiptKind, number>
 }
 
-export const RECEIPT_WINDOWS = [7, 30, 90] as const
+export const RECEIPT_WINDOWS = [7, 30, 90, 365] as const
 
 export function fetchReceipts(
   token: string | null,
@@ -43,6 +43,26 @@ export function fetchReceipts(
   if (o.kinds.length > 0) qs.set('kinds', o.kinds.join(','))
   if (o.before) qs.set('before', o.before)
   return hubFetch<ReceiptPage>(token, `/api/receipts?${qs}`)
+}
+
+/** The CSV audit export for the types and period on screen. */
+export async function downloadReceipts(
+  token: string | null,
+  o: { kinds: ReceiptKind[]; days: number },
+): Promise<{ truncated: boolean }> {
+  const qs = new URLSearchParams({ days: String(o.days) })
+  if (o.kinds.length > 0) qs.set('kinds', o.kinds.join(','))
+  const res = await hubFetch<Response>(token, `/api/receipts/export?${qs}`, { raw: true })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const href = URL.createObjectURL(await res.blob())
+  const a = document.createElement('a')
+  a.href = href
+  a.download = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'remo-receipts.csv'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(href), 10_000)
+  return { truncated: res.headers.get('x-receipts-truncated') === 'true' }
 }
 
 /** A refreshed first page over what is already loaded: new rows on top, changed rows updated, older pages kept. */

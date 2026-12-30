@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono'
+import { accountTokenCapCheck } from '../dispatch/account-caps.ts'
 import { z } from 'zod'
 import { createSession, getSession, deleteSession, updateSessionToken, markSessionDisconnected, getPendingPrompts, dismissLocalSession, setSessionAutoNudge, renameSession, setSessionRunnerType, getSessionPtyIdentity, setSessionSkipPermissions, getSessionSkipPermissions, getSessionSkipPermissionsByRepo, getCoolifyAppByRepoKey } from '../db/dal'
 import { sameDir } from '../db/session-handle-dal.ts'
@@ -496,6 +497,9 @@ sessions.post('/heal', async (c) => {
   if (halt.halted) {
     return c.json({ error: 'automation_halted', reason: `automation_halted:${halt.scope}` }, 503)
   }
+  // GOV-05: this route starts work outside every gate list, so the account's daily cap is read here.
+  const ownCap = await accountTokenCapCheck(userId)
+  if (!ownCap.ok) return c.json({ error: 'account_cap', reason: ownCap.reason }, 503)
   // MSESS-08: this start names a directory, not a session, so it has no gate list to refuse it.
   const tree = await checkDirectoryTree(userId, repo)
   if (!tree.ok) return c.json({ error: tree.reason }, tree.reason === 'shared_tree' ? 409 : 503)

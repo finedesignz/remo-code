@@ -15,6 +15,7 @@ import { authMiddleware } from "../auth/middleware.ts";
 import { getTodayTokenCostUsd } from "../db/token-usage-dal.ts";
 import { sql } from "../db/postgres.ts";
 import { RECEIPT_KINDS, RECEIPTS_MAX_DAYS } from "../db/receipts-dal.ts";
+import { RECEIPTS_EXPORT_MAX_ROWS } from "./receipts.ts";
 import { getUserLicenseFields, getPendingPrompts, dismissLocalSession } from "../db/dal.ts";
 import { TASK_TEMPLATES } from "../scheduler/task-templates.ts";
 
@@ -898,7 +899,7 @@ openapi.openapi(taskTemplatesRoute, (c) => {
     request: {
       query: z.object({
         kinds: z.string().optional().openapi({ description: `Comma list of: ${RECEIPT_KINDS.join(", ")} (default all)` }),
-        days: z.coerce.number().int().min(1).max(RECEIPTS_MAX_DAYS).optional().openapi({ description: "Window in days (default 30)" }),
+        days: z.coerce.number().int().min(1).max(RECEIPTS_MAX_DAYS).optional().openapi({ description: "Window in days (default 30), cut to the audit retention (365)" }),
         before: z.string().optional().openapi({ description: "`next_cursor` of the previous page" }),
         limit: z.coerce.number().int().min(1).max(200).optional().openapi({ description: "Page size (default 50)" }),
       }),
@@ -933,6 +934,88 @@ openapi.openapi(taskTemplatesRoute, (c) => {
       },
       400: { description: "Invalid query parameters", ...Err },
       401: { description: "Missing or invalid session", ...Err },
+    },
+  });
+}
+
+openapi.openAPIRegistry.registerPath({
+  method: "get",
+  path: "/api/receipts/export",
+  tags: ["automation"],
+  summary: "Download the caller's receipts as CSV",
+  description:
+    `The audit export: the same rows and tenant scope as GET /api/receipts, newest first, at most ${RECEIPTS_EXPORT_MAX_ROWS} rows. ` +
+    "The X-Receipts-Truncated header is set when older rows did not fit.",
+  security: [{ bearerAuth: [] }],
+  request: {
+    query: z.object({
+      kinds: z.string().optional().openapi({ description: `Comma list of: ${RECEIPT_KINDS.join(", ")} (default all)` }),
+      days: z.coerce.number().int().min(1).max(RECEIPTS_MAX_DAYS).optional().openapi({ description: "Window in days (default 90), cut to the audit retention (365)" }),
+    }),
+  },
+  responses: {
+    200: { description: "CSV file", content: { "text/csv": { schema: z.string() } } },
+    400: { description: "Invalid query parameters", content: { "application/json": { schema: z.object({ error: z.string() }) } } },
+    401: { description: "Missing or invalid session", content: { "application/json": { schema: z.object({ error: z.string() }) } } },
+  },
+});
+
+openapi.openAPIRegistry.registerPath({
+  method: "get",
+  path: "/api/usage/history",
+  tags: ["automation"],
+  summary: "The caller's tokens and estimated cost per day",
+  description:
+    "The spend ledger over time, newest first, bucketed in the account's time zone. Days with no usage are absent. " +
+    "cost_usd is a list-price estimate, not billed dollars.",
+  security: [{ bearerAuth: [] }],
+  request: {
+    query: z.object({
+      days: z.coerce.number().int().min(1).max(366).optional().openapi({ description: "Window in days (default 30)" }),
+    }),
+  },
+  responses: {
+    200: {
+      description: "Days with usage",
+      content: {
+        "application/json": {
+          schema: z.object({
+            timezone: z.string(),
+            cost_is_estimate: z.boolean(),
+            days: z.array(z.object({ day: z.string(), tokens: z.number(), cost_usd: z.number() })),
+          }),
+        },
+      },
+    },
+    400: { description: "Invalid query parameters", content: { "application/json": { schema: z.object({ error: z.string() }) } } },
+    401: { description: "Missing or invalid session", content: { "application/json": { schema: z.object({ error: z.string() }) } } },
+  },
+});
+
+const accountCap = z.number().int().positive().nullable();
+const accountCapsView = z.object({
+  daily_tokens: accountCap,
+  lifetime_injects: accountCap,
+  today_tokens: z.number(),
+  hub: z.object({ daily_tokens: accountCap, lifetime_injects: z.number() }),
+});
+for (const method of ["get", "put"] as const) {
+  openapi.openAPIRegistry.registerPath({
+    method,
+    path: "/api/automation/caps",
+    tags: ["automation"],
+    summary: method === "get" ? "The caller's own automation caps" : "Set the caller's own automation caps",
+    description:
+      "daily_tokens refuses new automated work once today's tokens reach it (over_account_token_cap); " +
+      "lifetime_injects lowers the lifetime counter cap. null = not set. They only lower the hub's limits and never stop running work.",
+    security: [{ bearerAuth: [] }],
+    ...(method === "put"
+      ? { request: { body: { content: { "application/json": { schema: z.object({ daily_tokens: accountCap, lifetime_injects: accountCap }) } } } } }
+      : {}),
+    responses: {
+      200: { description: "Caps", content: { "application/json": { schema: accountCapsView } } },
+      400: { description: "invalid_input or above_hub_cap", content: { "application/json": { schema: z.object({ error: z.string() }) } } },
+      401: { description: "Missing or invalid session", content: { "application/json": { schema: z.object({ error: z.string() }) } } },
     },
   });
 }

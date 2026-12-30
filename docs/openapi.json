@@ -4563,8 +4563,8 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 90,
-              "description": "Window in days (default 30)"
+              "maximum": 3650,
+              "description": "Window in days (default 30), cut to the audit retention (365)"
             },
             "required": false,
             "name": "days",
@@ -4696,6 +4696,431 @@
           },
           "400": {
             "description": "Invalid query parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/receipts/export": {
+      "get": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "Download the caller's receipts as CSV",
+        "description": "The audit export: the same rows and tenant scope as GET /api/receipts, newest first, at most 10000 rows. The X-Receipts-Truncated header is set when older rows did not fit.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma list of: turn, auto_dev, heal, site_work, task_check, limit, switch (default all)"
+            },
+            "required": false,
+            "name": "kinds",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3650,
+              "description": "Window in days (default 90), cut to the audit retention (365)"
+            },
+            "required": false,
+            "name": "days",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "CSV file",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/usage/history": {
+      "get": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "The caller's tokens and estimated cost per day",
+        "description": "The spend ledger over time, newest first, bucketed in the account's time zone. Days with no usage are absent. cost_usd is a list-price estimate, not billed dollars.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 366,
+              "description": "Window in days (default 30)"
+            },
+            "required": false,
+            "name": "days",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Days with usage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "timezone": {
+                      "type": "string"
+                    },
+                    "cost_is_estimate": {
+                      "type": "boolean"
+                    },
+                    "days": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "day": {
+                            "type": "string"
+                          },
+                          "tokens": {
+                            "type": "number"
+                          },
+                          "cost_usd": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "day",
+                          "tokens",
+                          "cost_usd"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "timezone",
+                    "cost_is_estimate",
+                    "days"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/automation/caps": {
+      "get": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "The caller's own automation caps",
+        "description": "daily_tokens refuses new automated work once today's tokens reach it (over_account_token_cap); lifetime_injects lowers the lifetime counter cap. null = not set. They only lower the hub's limits and never stop running work.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Caps",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "daily_tokens": {
+                      "type": "integer",
+                      "nullable": true,
+                      "minimum": 0,
+                      "exclusiveMinimum": true
+                    },
+                    "lifetime_injects": {
+                      "type": "integer",
+                      "nullable": true,
+                      "minimum": 0,
+                      "exclusiveMinimum": true
+                    },
+                    "today_tokens": {
+                      "type": "number"
+                    },
+                    "hub": {
+                      "type": "object",
+                      "properties": {
+                        "daily_tokens": {
+                          "type": "integer",
+                          "nullable": true,
+                          "minimum": 0,
+                          "exclusiveMinimum": true
+                        },
+                        "lifetime_injects": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "daily_tokens",
+                        "lifetime_injects"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "daily_tokens",
+                    "lifetime_injects",
+                    "today_tokens",
+                    "hub"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_input or above_hub_cap",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "Set the caller's own automation caps",
+        "description": "daily_tokens refuses new automated work once today's tokens reach it (over_account_token_cap); lifetime_injects lowers the lifetime counter cap. null = not set. They only lower the hub's limits and never stop running work.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "daily_tokens": {
+                    "type": "integer",
+                    "nullable": true,
+                    "minimum": 0,
+                    "exclusiveMinimum": true
+                  },
+                  "lifetime_injects": {
+                    "type": "integer",
+                    "nullable": true,
+                    "minimum": 0,
+                    "exclusiveMinimum": true
+                  }
+                },
+                "required": [
+                  "daily_tokens",
+                  "lifetime_injects"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Caps",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "daily_tokens": {
+                      "type": "integer",
+                      "nullable": true,
+                      "minimum": 0,
+                      "exclusiveMinimum": true
+                    },
+                    "lifetime_injects": {
+                      "type": "integer",
+                      "nullable": true,
+                      "minimum": 0,
+                      "exclusiveMinimum": true
+                    },
+                    "today_tokens": {
+                      "type": "number"
+                    },
+                    "hub": {
+                      "type": "object",
+                      "properties": {
+                        "daily_tokens": {
+                          "type": "integer",
+                          "nullable": true,
+                          "minimum": 0,
+                          "exclusiveMinimum": true
+                        },
+                        "lifetime_injects": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "daily_tokens",
+                        "lifetime_injects"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "daily_tokens",
+                    "lifetime_injects",
+                    "today_tokens",
+                    "hub"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_input or above_hub_cap",
             "content": {
               "application/json": {
                 "schema": {

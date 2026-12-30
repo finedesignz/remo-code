@@ -9,6 +9,25 @@ row is read from a ledger another subsystem already writes.
 - Reached from the Activity link in the top menu (icons only below 1024 px). Phones have no room for another
   icon in the top bar, so there it is in the profile menu.
 
+## Export (audit)
+
+`GET /api/receipts/export?days=&kinds=` downloads the same rows as CSV (the download button on the Activity
+page uses the types and period on screen). Window in days (default 90, cut to the retention below), at most 10,000 rows, newest
+first; `X-Receipts-Truncated: true` means older rows did not fit. Cells that a spreadsheet would run as a
+formula get a leading `'`. 
+
+## Retention
+
+| Records | Kept | Setting |
+|---|---|---|
+| The audit trail (every source but self-heal) | at least 365 days | `REMO_AUDIT_RETENTION_DAYS` (floor 90) |
+| Self-heal rows | 90 days | `REMO_HEAL_RETENTION_HOURS` (2160, floor 24) |
+
+`REMO_AUDIT_RETENTION_DAYS` bounds how far back the feed and the export reach. No job deletes those ledgers, so
+lowering it hides older rows and raising it brings them back. Self-heal rows really are deleted after their
+setting; a host that sets it keeps its own value. Both defaults were chosen by the coordinating Claude session
+on Dec 25, 2026, not by the owner.
+
 ## Sources
 
 | `kind` | Table | What a row means |
@@ -23,7 +42,7 @@ row is read from a ledger another subsystem already writes.
 
 ## Rules
 
-- Every source filters on the caller's user id and on the window (`days`, 1 to 90, default 30). A new
+- Every source filters on the caller's user id and on the window (`days`, default 30). A new
   source must do both inside its own branch of `feed()`.
 - A global stop shows that it happened, never who did it or why.
 - Links can come from agent output, so only `http(s)` URLs leave the hub.
