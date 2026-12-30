@@ -19,6 +19,7 @@
  * pulls in postgres at module-load; tests that need it run in e2e.
  */
 import { describe, test, expect } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { Cron } from 'croner'
 
 import {
@@ -606,4 +607,23 @@ describe('scheduler/workflows (Phase 11)', () => {
     expect(nextStepInWorkflow('dev')).toBeNull()
     expect(nextStepInWorkflow('triage')).toBeNull()
   })
+})
+
+// MSESS-08: which gates refuse a scheduled run, in which order. Read from source because the
+// senders load postgres; the gate's own behaviour is covered in shared-tree.test.ts.
+describe('scheduler/sender gates', () => {
+  for (const sender of ['agent', 'triage']) {
+    test(`${sender} sender refuses a shared working tree right after the kill switch`, () => {
+      const src = readFileSync(new URL(`../src/scheduler/senders/${sender}.ts`, import.meta.url), 'utf-8')
+      const lists = [...src.matchAll(/\bgates:\s*\[([^\]]*)\]/g)].map((m) => m[1]!.match(/\w+Gate\b/g))
+      expect(lists).toEqual([[
+        'automationKillSwitchGate',
+        'sharedTreeGate',
+        'thresholdGate',
+        'dailyCostCapGate',
+        'dailyTokenCapGate',
+        'automationLifetimeCounterGate',
+      ]])
+    })
+  }
 })

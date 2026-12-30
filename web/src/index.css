@@ -75,6 +75,10 @@ body {
   --scrollbar-thumb: #cbd5e1;
   --scrollbar-hover: #94a3b8;
   --code-bg: #f1f5f9;
+  /* Chat accent token (blue) — the vendorable chat surface uses this instead
+   * of hard-coded bg-blue-*/text-blue-* classes so a host app can retheme it. */
+  --accent: #3b82f6;
+  --accent-hover: #2563eb;
 }
 
 .dark {
@@ -90,6 +94,8 @@ body {
   --scrollbar-thumb: #334155;
   --scrollbar-hover: #475569;
   --code-bg: #0f172a;
+  --accent: #3b82f6;
+  --accent-hover: #2563eb;
 }
 
 /* Auto-growing textarea reset */

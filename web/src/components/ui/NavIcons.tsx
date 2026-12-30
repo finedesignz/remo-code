@@ -77,6 +77,15 @@ export function TasksIcon({ size = 22 }: IconProps = {}) {
   );
 }
 
+/** Activity — a pulse line. */
+export function ActivityIcon({ size = 22 }: IconProps = {}) {
+  return (
+    <svg {...svgProps(size)}>
+      <path d="M21.5 12h-4l-3 8.5-5-17-3 8.5h-4" />
+    </svg>
+  );
+}
+
 /** Settings — gear. */
 export function SettingsIcon({ size = 22 }: IconProps = {}) {
   return (
