@@ -24,6 +24,7 @@ maybe('admin accounts (real Postgres, isolated schema)', () => {
   let dal: typeof import('../src/db/dal.ts')
   let registry: typeof import('../src/ws/registry.ts')
   let operator: string
+  let hashToken: (raw: string) => Promise<string>
 
   beforeAll(async () => {
     const postgres = (await import('postgres')).default
@@ -35,6 +36,7 @@ maybe('admin accounts (real Postgres, isolated schema)', () => {
     ;({ linkTitaniumLogin: link } = await import('../src/db/titanium-link-dal.ts'))
     dal = await import('../src/db/dal.ts')
     registry = await import('../src/ws/registry.ts')
+    ;({ hashToken } = await import('../src/lib/crypto.ts'))
     const { Hono } = await import('hono')
     const { requireAdmin } = await import('../src/auth/require-admin.ts')
     const { adminRouter } = await import('../src/api/admin.ts')
@@ -113,8 +115,58 @@ maybe('admin accounts (real Postgres, isolated schema)', () => {
 
     expect((await call('POST', `/users/${id}/enable`)).body.user.disabled_at).toBeNull()
     expect(await link({ email: 'u@example.com', accountId: 'acc-u' })).toMatchObject({ ok: true })
-    expect(await dal.getAuthSessionByToken(late.token)).not.toBeNull()
+    expect(await dal.getAuthSessionByToken(late.token)).toBeNull()
     expect(await dal.verifyApiKey('hash-u')).toBeNull()
+  })
+
+  test('a key minted while disabled never works, and a disabled admin is not the operator', async () => {
+    const id = (await add('a2@example.com')).body.user.id
+    await sql`UPDATE users SET role = 'admin' WHERE id = ${id}`
+    const { isHubOperator } = await import('../src/auth/ownership.ts')
+    const { verifyApiKeyForExt } = await import('../src/db/ask-dal.ts')
+    const { verifyApiKeyWithCapability } = await import('../src/db/supervisor-dal.ts')
+    const usable = async () => [
+      !!(await dal.verifyApiKey('hash-late')),
+      !!(await dal.verifyApiKeyFull('hash-late')),
+      !!(await verifyApiKeyForExt('hash-late')),
+      (await verifyApiKeyWithCapability('hash-late', 'supervisor')).ok,
+    ]
+    expect(await isHubOperator(id)).toBe(true)
+    await call('POST', `/users/${id}/disable`)
+    expect(await isHubOperator(id)).toBe(false)
+    await sql`INSERT INTO api_keys (user_id, key_hash, name, purpose) VALUES (${id}, 'hash-late', 'k', 'host')`
+    expect(await usable()).toEqual([false, false, false, false])
+    await call('POST', `/users/${id}/enable`)
+    expect(await usable()).toEqual([false, false, false, false])
+  })
+
+  test('a supervisor that signed in before the disable cannot register afterwards', async () => {
+    const id = (await add('s@example.com')).body.user.id
+    await sql`INSERT INTO api_keys (user_id, key_hash, name, purpose) VALUES (${id}, ${await hashToken('raw-s')}, 'k', 'host')`
+    const { handleAgentMessage, createAgentWsData } = await import('../src/ws/agent.ts')
+    const closed: number[] = []
+    const sent: string[] = []
+    const ws = { data: createAgentWsData(), send: (m: string) => sent.push(m), close: (code: number) => closed.push(code) } as any
+    await handleAgentMessage(ws, JSON.stringify({ type: 'auth', role: 'supervisor', api_key: 'raw-s' }))
+    expect(sent.join()).toContain('auth_ok')
+    await call('POST', `/users/${id}/disable`)
+    await handleAgentMessage(ws, JSON.stringify({ type: 'supervisor.hello', hostname: 'h', version: '1', os: 'linux', roots: [] }))
+    clearInterval(ws.data.heartbeatTimer)
+    expect(closed).toEqual([4003])
+    expect(sent.join()).not.toContain('hello_ack')
+    expect(sent.join()).not.toContain('session.start')
+    ;(await import('../src/ws/supervisor-registry.ts')).unregisterSupervisor(ws.data.supervisorId)
+  })
+
+  test('two admins disabling each other at once leaves one enabled', async () => {
+    const other = (await add('a3@example.com')).body.user.id
+    const { setAccountDisabled } = await import('../src/db/accounts-dal.ts')
+    const results = await Promise.all([
+      setAccountDisabled(other, true, operator),
+      setAccountDisabled(operator, true, other),
+    ])
+    expect(results.filter((r) => r === 'actor_disabled')).toHaveLength(1)
+    expect((await sql`SELECT count(*)::int AS n FROM users WHERE disabled_at IS NULL`)[0].n).toBe(1)
   })
 
   test('a non-admin is refused, and the operator cannot disable themselves', async () => {

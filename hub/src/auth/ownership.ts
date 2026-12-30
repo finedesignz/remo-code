@@ -25,12 +25,13 @@ export async function isForeignSession(userId: string, sessionId: string): Promi
  * no per-account row can vouch for, so only this account may use them.
  *
  * Admins qualify. On a hub with no admin at all (accounts that predate roles),
- * the oldest account qualifies. Any error is the caller's error: fail closed.
+ * the oldest account qualifies. A disabled account never does. Any error is the caller's error: fail closed.
  */
 export async function isHubOperator(userId: string): Promise<boolean> {
   const rows = await sql`
     SELECT 1 FROM users u
      WHERE u.id = ${userId}
+       AND u.disabled_at IS NULL
        AND (
          u.role = 'admin'
          OR (

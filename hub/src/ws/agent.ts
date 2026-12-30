@@ -10,6 +10,7 @@ import { hashToken } from '../lib/crypto'
 import { generateToken } from '../utils/token'
 import { registerChannel, unregisterChannel, getChannel, broadcastToSubscribers, broadcastToUser } from './registry'
 import { verifyApiKeyWithCapability, upsertSupervisor, endRun, replaceSupervisorCommands, cleanupStaleSupervisorRows, finalizeOrphanedRunsForSupervisor } from '../db/supervisor-dal'
+import { isAccountDisabled } from '../db/accounts-dal'
 import { ensureSupervisorProject } from '../db/error-capture-dal'
 import { getCapacitySnapshot } from '../sessions/budget'
 import { listSessionsForUserEnriched } from '../sessions/enrich.ts'
@@ -497,6 +498,10 @@ export async function handleAgentMessage(ws: ServerWebSocket<AgentWsData>, raw: 
 
     console.log(`[agent] authenticated session=${session.id} user=${userId} project=${projectDir} cli=${cliKind} reused=${!session.created} repo_keyed=${session.repo_keyed} migrated=${session.migrated ?? false}`)
     registerChannel(session.id, userId, ws as any)
+    if (await isAccountDisabled(userId)) {
+      ws.close(4003, 'account_disabled')
+      return
+    }
 
     // Persist the resolved hostname BEFORE flipping the session online so it is
     // never observable as online+NULL-hostname (a ghost). agent_info (when sent)
@@ -967,6 +972,11 @@ async function handleSupervisorMessage(ws: ServerWebSocket<AgentWsData>, msg: an
     })
     ws.data.supervisorId = row.id
     registerSupervisor({ ws, supervisorId: row.id, userId, apiKeyId, roots: msg.roots, hostname: msg.hostname, accountSlot: msg.account_slot, maxConcurrent: msg.max_concurrent, capabilities: msg.capabilities })
+    // Checked after registering, so a disable either sees this socket or is seen here.
+    if (await isAccountDisabled(userId)) {
+      ws.close(4003, 'account_disabled')
+      return
+    }
     if (corchEnabled()) void import('../corch/dispatcher.ts').then((m) => m.onSupervisorHello(userId)).catch((err) => console.warn(`[corch] supervisor hello hook failed: ${err?.message ?? err}`))
     // Reset state to idle on (re)connect — any previously running session was
     // owned by the supervisor process which has since restarted.

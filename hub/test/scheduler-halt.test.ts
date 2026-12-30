@@ -33,6 +33,7 @@ const state = {
   task: null as any,
 }
 
+mock.module('../src/db/accounts-dal', () => ({ isAccountDisabled: async () => false }))
 mock.module('../src/dispatch/automation-controls.ts', () => ({
   ...automationControlsLeaf(),
   isAutomationHalted: async (args: { userId: string; sessionId?: string }) => {

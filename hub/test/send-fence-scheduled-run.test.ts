@@ -36,6 +36,7 @@ const realDal = await import('../src/db/dal')
 // THIS file's hardcoded 'active' wired into ws/client forever, and the
 // downstream license-gate tests can't drive expired/banned cases.
 ;(globalThis as any).__wsClientLicenseStatusForTests = (globalThis as any).__wsClientLicenseStatusForTests ?? 'active'
+mock.module('../src/db/accounts-dal', () => ({ isAccountDisabled: async () => false }))
 mock.module('../src/db/dal', () => ({
   ...realDal,
   getSession,

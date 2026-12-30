@@ -54,12 +54,13 @@ export function AccountsCard({ token, ownId }: { token: string; ownId: string })
     try {
       await hubFetch(token, path, { method: "POST", json });
       setNotice(done);
-      await load();
       return true;
     } catch (e) {
       setError(accountError(e));
       return false;
     } finally {
+      // Also after a failure: the hub may have stored part of the change.
+      await load();
       setBusy(null);
     }
   };
