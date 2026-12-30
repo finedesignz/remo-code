@@ -58,9 +58,9 @@ interface SessionRow {
  * hostname. If hostname is null on the session row, we fall back to "the
  * user's single online supervisor" when there's exactly one.
  */
-async function pickSupervisorForSession(
+export async function pickSupervisorForSession(
   userId: string,
-  session: SessionRow,
+  session: Pick<SessionRow, 'hostname'>,
 ): Promise<
   | { ok: true; supervisorId: string; hostname: string }
   | { ok: false; reason: 'no_online_supervisor' | 'supervisor_ambiguous'; count?: number }

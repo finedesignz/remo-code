@@ -100,6 +100,8 @@ machine. Connects to `/ws/agent` with an API key; hosts one CLI subprocess per a
 - **Primary vs additional sessions** (MSESS): `sessions.session_handle IS NULL` = the one primary session of a
   directory/repo; non-NULL = an additional session, bound only by that handle (`hub/src/db/session-handle-dal.ts`).
   Any lookup by `project_dir`/`repo_key` that picks a session for automation must filter `session_handle IS NULL`.
+  A person adds one with `POST /api/sessions/:id/additional`, by default in a git worktree the supervisor makes
+  (`hub/src/sessions/worktree.ts`); only a worktree carrying the supervisor's own marker may ever be removed.
   See [docs/github-session-keying.md](docs/github-session-keying.md).
 - **Shared working trees** (MSESS-08, `hub/src/sessions/shared-tree.ts`): create an additional session only through
   `createAdditionalSession`; on an occupied directory it requires the user's acknowledgement
@@ -352,8 +354,9 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   **24**, across every host). Unset, below 1 or not a number means the default; the caps cannot be turned
   off. Enforced in `reserveSessionSlot` under its per-user advisory lock, on top of the host's
   concurrency budget, and refused as `at_capacity` with `scope: 'host' | 'repo' | 'user'` (429 on the
-  routes). Counts one unit per session with an open run on a recently seen supervisor OR connected;
-  the orchestrator and cloud sessions never count, and restarting a live session is always allowed. A start that
+  routes). Counts one unit per session, host and directory, from open runs on a recently seen supervisor,
+  sessions marked connected, and the CLIs connected supervisors list in `session_inventory`;
+  the orchestrator and cloud sessions never count, and a restart does not count the CLI it replaces. A start that
   names only a path gets its run bound to that directory's primary session (never NULL when one exists).
 - **Session-run leak backstop** (`hub/src/sessions/stale-run-reaper.ts`, fix/stop-the-bleed):
   boot-started sweep that closes OPEN `session_runs` rows **that nothing live backs** —

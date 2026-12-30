@@ -1,6 +1,8 @@
 import type { ServerWebSocket } from 'bun'
+import { trackAgentSocket, untrackAgentSocket } from './registry'
 import { AgentInbound } from './agent-protocol'
 import { TermFrame, isTermFrameType, isAgentToHubTermType } from './term-protocol'
+import { bindOpenRunToSession } from '../db/session-caps-dal'
 import { verifyApiKeyWithScope, verifyApiKey, findOrCreateAgentSession, findOrCreateAgentSessionV2, findOrCreateRootlessSession, updateSessionStatus as setSessionStatus, insertMessage, insertAssistantPlaceholder, appendToMessage, finalizeMessage, getUserSystemPrompt, getUserInstructions, recentlyDisconnectedForProjectDir, updateSessionAgentInfo, getSessionHostname, getSupervisorHostnameForApiKey, backfillSessionHostname } from '../db/dal'
 import { bindAgentSessionByHandle } from '../db/session-handle-dal'
 import { isForeignSession } from '../auth/ownership'
@@ -10,7 +12,7 @@ import { hashToken } from '../lib/crypto'
 import { generateToken } from '../utils/token'
 import { registerChannel, unregisterChannel, getChannel, broadcastToSubscribers, broadcastToUser } from './registry'
 import { verifyApiKeyWithCapability, upsertSupervisor, endRun, replaceSupervisorCommands, cleanupStaleSupervisorRows, finalizeOrphanedRunsForSupervisor } from '../db/supervisor-dal'
-import { isAccountDisabled } from '../db/accounts-dal'
+import { closedForDisabledAccount } from './refuse-disabled'
 import { ensureSupervisorProject } from '../db/error-capture-dal'
 import { getCapacitySnapshot } from '../sessions/budget'
 import { listSessionsForUserEnriched } from '../sessions/enrich.ts'
@@ -375,6 +377,7 @@ export async function handleAgentMessage(ws: ServerWebSocket<AgentWsData>, raw: 
       ws.data.role = 'supervisor'
       ws.data.userId = verified.userId
       ws.data.apiKeyId = verified.apiKeyId
+      trackAgentSocket(ws, verified.userId)
       if (ws.data.authTimer) clearTimeout(ws.data.authTimer)
       console.log(`[supervisor] authenticated user=${verified.userId}`)
       ws.send(JSON.stringify({ type: 'auth_ok', role: 'supervisor' }))
@@ -494,14 +497,12 @@ export async function handleAgentMessage(ws: ServerWebSocket<AgentWsData>, raw: 
     ws.data.role = 'agent'
     ws.data.sessionId = session.id
     ws.data.userId = userId
+    trackAgentSocket(ws, userId)
     if (ws.data.authTimer) clearTimeout(ws.data.authTimer)
 
     console.log(`[agent] authenticated session=${session.id} user=${userId} project=${projectDir} cli=${cliKind} reused=${!session.created} repo_keyed=${session.repo_keyed} migrated=${session.migrated ?? false}`)
     registerChannel(session.id, userId, ws as any)
-    if (await isAccountDisabled(userId)) {
-      ws.close(4003, 'account_disabled')
-      return
-    }
+    if (await closedForDisabledAccount(ws, userId)) return
 
     // Persist the resolved hostname BEFORE flipping the session online so it is
     // never observable as online+NULL-hostname (a ghost). agent_info (when sent)
@@ -519,6 +520,18 @@ export async function handleAgentMessage(ws: ServerWebSocket<AgentWsData>, raw: 
     try { await backfillSessionHostname(session.id, effectiveHostname || null) } catch {}
 
     await setSessionStatus(session.id, 'online')
+
+    // MSESS-05: a run for a directory with no session yet was reserved without a
+    // session id. Now that the primary session exists, tie the two together so
+    // the session caps and Stop see them as one. An extra session's run carries
+    // its id from the start. Best effort: a failure must not fail the auth.
+    if (!sessionHandle && projectDir) {
+      try {
+        await bindOpenRunToSession(userId, session.id, projectDir)
+      } catch (e: any) {
+        log.warn('agent.bind_run_failed', { session_id: session.id, error: e?.message })
+      }
+    }
 
     // Phase 05: handle rootless ambient-session advertisement.
     // The agent sends `rootless_sessions: ['claude','codex'?]` to opt-in to
@@ -973,10 +986,7 @@ async function handleSupervisorMessage(ws: ServerWebSocket<AgentWsData>, msg: an
     ws.data.supervisorId = row.id
     registerSupervisor({ ws, supervisorId: row.id, userId, apiKeyId, roots: msg.roots, hostname: msg.hostname, accountSlot: msg.account_slot, maxConcurrent: msg.max_concurrent, capabilities: msg.capabilities })
     // Checked after registering, so a disable either sees this socket or is seen here.
-    if (await isAccountDisabled(userId)) {
-      ws.close(4003, 'account_disabled')
-      return
-    }
+    if (await closedForDisabledAccount(ws, userId)) return
     if (corchEnabled()) void import('../corch/dispatcher.ts').then((m) => m.onSupervisorHello(userId)).catch((err) => console.warn(`[corch] supervisor hello hook failed: ${err?.message ?? err}`))
     // Reset state to idle on (re)connect — any previously running session was
     // owned by the supervisor process which has since restarted.
@@ -1475,6 +1485,7 @@ export async function handleAgentClose(ws: ServerWebSocket<AgentWsData>) {
   log.info('agent.closed', { role: ws.data.role, session_id: ws.data.sessionId, supervisor_id: ws.data.supervisorId })
   if (ws.data.authTimer) clearTimeout(ws.data.authTimer)
   if (ws.data.heartbeatTimer) clearInterval(ws.data.heartbeatTimer)
+  untrackAgentSocket(ws)
 
   if (ws.data.role === 'supervisor' && ws.data.supervisorId) {
     // Drop streaming state for any session this socket was advancing (legacy

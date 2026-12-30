@@ -13,7 +13,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { addAccount, listAccounts, setAccountDisabled } from '../db/accounts-dal';
-import { closeClientsForUser, getChannel, listOnlineAgentSessionsForUser } from '../ws/registry';
+import { closeAgentSocketsForUser, closeClientsForUser, getChannel, listOnlineAgentSessionsForUser } from '../ws/registry';
 import { getSupervisor, listOnlineSupervisorIdsForUser } from '../ws/supervisor-registry';
 import { revokeAllUserCredentials, recordAuthEvent } from '../db/dal';
 import { sourceIpFromHeaders } from '../lib/cidr.ts';
@@ -71,6 +71,7 @@ function closeSockets(userId: string): void {
   for (const ws of sockets) {
     try { ws?.close(4003, 'account_disabled'); } catch {}
   }
+  closeAgentSocketsForUser(userId, 4003, 'account_disabled');
   closeClientsForUser(userId, 4003, 'account_disabled');
 }
 

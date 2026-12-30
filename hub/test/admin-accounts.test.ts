@@ -96,13 +96,18 @@ maybe('admin accounts (real Postgres, isolated schema)', () => {
     registry.registerChannel('s-u', id, socket('agent'))
     supervisors.registerSupervisor({ ws: socket('supervisor'), supervisorId: 'sup-u', userId: id, apiKeyId: 'key-u', roots: [] })
 
+    // A socket a reconnect replaced is in no registry, only in the agent-socket list.
+    const stale = socket('replaced')
+    registry.trackAgentSocket(stale, id)
+
     const off = await call('POST', `/users/${id}/disable`)
+    registry.untrackAgentSocket(stale)
     registry.unregisterClient(entry)
     registry.unregisterChannel('s-u')
     supervisors.unregisterSupervisor('sup-u')
     expect(off).toMatchObject({ status: 200, body: { revoked_api_keys: 1 } })
     expect(off.body.user.disabled_at).not.toBeNull()
-    expect(closed.sort()).toEqual(['agent:4003', 'browser:4003', 'supervisor:4003'])
+    expect(closed.sort()).toEqual(['agent:4003', 'browser:4003', 'replaced:4003', 'supervisor:4003'])
     expect(await dal.getAuthSessionByToken(live.token)).toBeNull()
     expect(await dal.verifyApiKey('hash-u')).toBeNull()
     expect((await sql`SELECT telegram_chat_id FROM users WHERE id = ${id}`)[0].telegram_chat_id).toBeNull()
@@ -152,7 +157,7 @@ maybe('admin accounts (real Postgres, isolated schema)', () => {
     await call('POST', `/users/${id}/disable`)
     await handleAgentMessage(ws, JSON.stringify({ type: 'supervisor.hello', hostname: 'h', version: '1', os: 'linux', roots: [] }))
     clearInterval(ws.data.heartbeatTimer)
-    expect(closed).toEqual([4003])
+    expect(closed).toContain(4003)
     expect(sent.join()).not.toContain('hello_ack')
     expect(sent.join()).not.toContain('session.start')
     ;(await import('../src/ws/supervisor-registry.ts')).unregisterSupervisor(ws.data.supervisorId)

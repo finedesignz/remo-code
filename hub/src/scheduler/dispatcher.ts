@@ -251,6 +251,23 @@ async function fireTask(task: ScheduledTask, opts: FireOpts): Promise<{ runIds: 
   // cannot weaken the kill switch; the main branch below re-checks the flag.
   if (task.task_type === 'task_qc' && !isTaskQcEnabled()) return { runIds }
 
+  // A disabled account runs nothing: hub-run tasks need no key or socket of theirs. No post-run actions, halted or not.
+  if (await isAccountDisabled(userId)) {
+    const run = await insertRunV2({
+      task_id: task.id,
+      user_id: userId,
+      status: 'skipped',
+      scheduled_for: now,
+      target_kind: task.target_kind,
+      target_id: task.target_id,
+      triggered_by_run_id: opts.triggeredByRunId ?? null,
+      error: 'account_disabled',
+    })
+    if (!opts.skipCronUpdate) updateFireTimestamps(task.id, now)
+    runIds.push(run.id)
+    return { runIds }
+  }
+
   // PTYCAP-04-06 (D-09a): kill switch BEFORE every task_type branch and before the spend
   // pre-gates. Deliberately NOT keyed on isManual: Run Now, chain_task, webhook triage
   // and one-time email work (which dispatches as manual) are all machine-initiated
@@ -289,23 +306,6 @@ async function fireTask(task: ScheduledTask, opts: FireOpts): Promise<{ runIds: 
     void onRunFinalized(task, haltRun.id, 'skipped', haltErr)
     if (!opts.skipCronUpdate) updateFireTimestamps(task.id, now)
     runIds.push(haltRun.id)
-    return { runIds }
-  }
-
-  // A disabled account runs nothing: hub-run tasks need no key or socket of theirs. No post-run actions.
-  if (await isAccountDisabled(userId)) {
-    const run = await insertRunV2({
-      task_id: task.id,
-      user_id: userId,
-      status: 'skipped',
-      scheduled_for: now,
-      target_kind: task.target_kind,
-      target_id: task.target_id,
-      triggered_by_run_id: opts.triggeredByRunId ?? null,
-      error: 'account_disabled',
-    })
-    if (!opts.skipCronUpdate) updateFireTimestamps(task.id, now)
-    runIds.push(run.id)
     return { runIds }
   }
 
