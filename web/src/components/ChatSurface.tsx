@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useState, useEffect, useId, useRef, useCallback, useMemo, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { ChatMessage } from '../hooks/useChat'
 import type { ActivityState } from '../hooks/useActivity'
@@ -6,6 +6,7 @@ import { useChatSurface } from '../hooks/useChatSurface'
 import { MessageBubble } from './MessageBubble'
 import { ActivityFeed } from './ActivityFeed'
 import { FileAttachmentBar, type AttachedFile } from './FileAttachmentBar'
+import { hubChatHost, ChatHostError, type ChatHost } from '../lib/chat-host'
 
 export type ChatSurfaceDensity = 'full' | 'cell' | 'mobile-expanded'
 
@@ -44,6 +45,19 @@ interface BaseProps {
   onActivate?: () => void
   /** Parent-owned cancel handler (used by ChatPanel/Layout for density="full"). */
   onCancel?: () => void
+  /** Shown in place of "No messages yet." */
+  emptyState?: ReactNode
+  /** Offered while the conversation is empty. Picking one puts it in the composer; it is not sent. */
+  suggestions?: string[]
+  /** Accessible name of the composer. Default "Message". */
+  composerLabel?: string
+  placeholder?: string
+  /** Longest message the user may send, in characters. Shows a counter and blocks Send above it. */
+  maxLength?: number
+  /** Blocks sending; the user can still type. */
+  sendDisabled?: boolean
+  /** Shown while the browser is offline. */
+  offlineText?: string
 }
 
 interface OwnedDataProps {
@@ -58,6 +72,7 @@ interface OwnedDataProps {
   send?: undefined
   connectionId?: undefined
   seedMessages?: undefined
+  onHistoryError?: undefined
 }
 
 interface SelfOwnedDataProps {
@@ -66,6 +81,8 @@ interface SelfOwnedDataProps {
   send: (msg: object) => void
   connectionId: number
   seedMessages?: ChatMessage[]
+  /** Called when loading the history fails. The surface also shows an error with a Retry button. */
+  onHistoryError?: (error: Error) => void
   messages?: undefined
   loading?: undefined
   activity?: undefined
@@ -74,7 +91,12 @@ interface SelfOwnedDataProps {
   onQuestionRespond?: undefined
 }
 
-export type ChatSurfaceProps = BaseProps & (OwnedDataProps | SelfOwnedDataProps)
+interface HostProps {
+  /** Where slash commands and transcription come from. Default: Remo's hub, using `token`. */
+  host?: ChatHost
+}
+
+export type ChatSurfaceProps = BaseProps & HostProps & (OwnedDataProps | SelfOwnedDataProps)
 
 const MAX_FILES = 5
 const MAX_TEXT_SIZE = 1024 * 1024
@@ -159,7 +181,10 @@ const densityClasses = {
 } as const
 
 export function ChatSurface(props: ChatSurfaceProps) {
-  const { sessionId, density, wsConnected = true, online = true, token, className, onActivate, onCancel } = props
+  const { sessionId, density, wsConnected = true, online = true, token, className, onActivate, onCancel,
+    emptyState, suggestions, composerLabel = 'Message', maxLength, sendDisabled = false,
+    placeholder = density === 'full' ? 'Send a message to Claude... (type / for commands)' : 'Message…',
+    offlineText = 'Offline — messages will send when you’re back online.' } = props
   const isParentOwned = 'messages' in props && props.messages !== undefined
   const d = densityClasses[density]
 
@@ -176,15 +201,18 @@ export function ChatSurface(props: ChatSurfaceProps) {
 
   // Self-owned data path
   const selfOwned = useChatSurface({
-    sessionId,
+    // A parent that owns the data gets no history request from here.
+    sessionId: isParentOwned ? null : sessionId,
     token: token ?? '',
     subscribe: isParentOwned ? (() => () => {}) : props.subscribe!,
     send: isParentOwned ? (() => {}) : props.send!,
     connectionId: isParentOwned ? 0 : props.connectionId!,
     seedMessages: isParentOwned ? undefined : props.seedMessages,
+    onHistoryError: isParentOwned ? undefined : props.onHistoryError,
   })
 
   const messages: ChatMessage[] = isParentOwned ? (props as OwnedDataProps).messages : selfOwned.messages
+  const historyError = !isParentOwned && selfOwned.historyError
   const loading: boolean = isParentOwned ? (props as OwnedDataProps).loading : selfOwned.loading
   const activity: ActivityState = isParentOwned ? (props as OwnedDataProps).activity : selfOwned.activity
   const onSend = isParentOwned
@@ -213,6 +241,15 @@ export function ChatSurface(props: ChatSurfaceProps) {
 
   const [input, setInput] = useState('')
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([])
+  const [sendError, setSendError] = useState<string | null>(null)
+  const submittingRef = useRef(false)
+  /** Set while attachments are read, so the text being sent cannot be edited. */
+  const [reading, setReading] = useState(false)
+  const sessionIdRef = useRef(sessionId)
+  useEffect(() => { sessionIdRef.current = sessionId; setSendError(null) }, [sessionId])
+  const counterId = useId()
+  const tooLong = maxLength !== undefined && input.trim().length > maxLength
+  const canSend = !sendDisabled && !tooLong && (!!input.trim() || attachedFiles.length > 0)
   const [slashItems, setSlashItems] = useState<SlashItem[]>([])
   const [slashIdx, setSlashIdx] = useState(0)
   const [slashOpen, setSlashOpen] = useState(false)
@@ -236,15 +273,22 @@ export function ChatSurface(props: ChatSurfaceProps) {
     return !!m
   }
 
-  // Load synced commands once per token
+  const hubHost = useMemo(() => hubChatHost(token), [token])
+  const host = props.host ?? hubHost
+
+  // Load synced commands once per host
   useEffect(() => {
-    if (!token) return
-    const hubUrl = import.meta.env.VITE_HUB_URL || ''
-    fetch(`${hubUrl}/api/commands`, { headers: { Authorization: `Bearer ${token}` }, credentials: 'include' })
-      .then(r => r.ok ? r.json() : { commands: [] })
-      .then(d => setSlashItems(d.commands || []))
+    // The hub host has nothing to ask without a token: keep what is listed.
+    if (!props.host && !token) return
+    let stale = false
+    // Another app's host never shows the previous host's commands.
+    if (props.host) setSlashItems([])
+    setSlashIdx(0)
+    Promise.resolve().then(() => host.listCommands())
+      .then(items => { if (!stale) { setSlashItems(items); setSlashIdx(0) } })
       .catch(() => {})
-  }, [token])
+    return () => { stale = true }
+  }, [host])
 
   const slashMatch = (() => {
     const m = input.match(/^\/([\w.:-]*)$/)
@@ -289,6 +333,7 @@ export function ChatSurface(props: ChatSurfaceProps) {
   }, [])
 
   function applySlash(item: SlashItem) {
+    if (submittingRef.current) return // the composer is locked while a send reads its files
     const rest = input.replace(/^\/[\w.:-]*/, '')
     const next = `/${item.name}${rest.startsWith(' ') ? '' : ' '}${rest}`
     const caret = item.name.length + 2
@@ -494,46 +539,22 @@ export function ChatSurface(props: ChatSurfaceProps) {
   }, [])
 
   const transcribeBlob = useCallback(async (blob: Blob, type: string) => {
-    if (!token) { setRecError('Not authenticated'); return }
+    if (!props.host && !token) { setRecError('Not authenticated'); return }
     setTranscribing(true)
     setRecError(null)
     try {
-      const hubUrl = import.meta.env.VITE_HUB_URL || ''
       const ext = type.includes('webm') ? 'webm' : (type.includes('mp4') || type.includes('m4a') ? 'm4a' : 'webm')
-      const fd = new FormData()
-      fd.append('audio', blob, `recording.${ext}`)
-      const csrf = (() => {
-        if (typeof document === 'undefined') return null
-        for (const part of (document.cookie || '').split(';')) {
-          const c = part.trim()
-          if (c.startsWith('csrf_token=')) return decodeURIComponent(c.slice('csrf_token='.length))
-        }
-        return null
-      })()
-      const txHeaders: Record<string, string> = { Authorization: `Bearer ${token}` }
-      if (csrf) txHeaders['X-CSRF-Token'] = csrf
-      const resp = await fetch(`${hubUrl}/api/transcribe`, {
-        method: 'POST',
-        headers: txHeaders,
-        body: fd,
-        credentials: 'include',
-      })
-      const data = await resp.json().catch(() => ({} as any))
-      if (!resp.ok) {
-        setRecError(data?.error || `Transcription failed (${resp.status})`)
-        return
-      }
-      const text = (data.text || '').trim()
+      const text = (await host.transcribe(blob, `recording.${ext}`)).trim()
       if (!text) { setRecError('No speech detected'); return }
       setInput(prev => prev ? `${prev}${prev.endsWith(' ') ? '' : ' '}${text}` : text)
       requestAnimationFrame(() => textareaRef.current?.focus())
-    } catch (err: any) {
+    } catch (err) {
       console.error('[remo] transcribe error', err)
-      setRecError('Network error during transcription')
+      setRecError(err instanceof ChatHostError ? err.message : 'Network error during transcription')
     } finally {
       setTranscribing(false)
     }
-  }, [token])
+  }, [host, props.host, token])
 
   const startRecording = useCallback(async () => {
     if (recording || transcribing) return
@@ -593,7 +614,22 @@ export function ChatSurface(props: ChatSurfaceProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if ((!input.trim() && attachedFiles.length === 0) || !sessionId) return
+    if (!canSend || !sessionId || submittingRef.current) return
+    submittingRef.current = true
+    setSendError(null)
+    if (attachedFiles.length) setReading(true)
+    try {
+      await submit(sessionId)
+    } catch (err) {
+      console.error('[remo] send error', err)
+      if (sessionIdRef.current === sessionId) setSendError('Couldn’t read an attached file. Your message was not sent.')
+    } finally {
+      submittingRef.current = false
+      setReading(false)
+    }
+  }
+
+  const submit = async (target: string) => {
     let content = ''
     const images: Array<{ media_type: string; data: string }> = []
     for (const f of attachedFiles) {
@@ -609,9 +645,19 @@ export function ChatSurface(props: ChatSurfaceProps) {
     if (!content && images.length > 0) content = '[Image attached]'
     if (!content) return
     onSend(content, images.length > 0 ? images : undefined)
-    try { localStorage.removeItem(draftKey(sessionId)) } catch {}
+    // Reading files takes time: leave alone a session switched to, or text typed, meanwhile.
+    if (sessionIdRef.current !== target) {
+      try { if (localStorage.getItem(draftKey(target)) === input.slice(0, MAX_DRAFT_SIZE)) localStorage.removeItem(draftKey(target)) } catch {}
+      return
+    }
+    setAttachedFiles(prev => prev.filter(f => !attachedFiles.includes(f)))
+    if (inputRef.current !== input) {
+      // Typed while the files were read: take out only what was sent.
+      setInput(cur => cur.startsWith(input) ? cur.slice(input.length).trimStart() : cur)
+      return
+    }
+    try { localStorage.removeItem(draftKey(target)) } catch {}
     setInput('')
-    setAttachedFiles([])
     slashSuppressedRef.current = false
   }
 
@@ -624,7 +670,7 @@ export function ChatSurface(props: ChatSurfaceProps) {
       if (e.key === 'Escape')    { e.preventDefault(); setSlashOpen(false); slashSuppressedRef.current = true; return }
       if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
         e.preventDefault()
-        applySlash(slashMatch!.matches[slashIdx])
+        applySlash(slashMatch!.matches[Math.min(slashIdx, slashMatch!.matches.length - 1)])
         return
       }
     }
@@ -640,6 +686,23 @@ export function ChatSurface(props: ChatSurfaceProps) {
       handleSubmit(e)
     }
   }
+
+  // What a screen reader hears: a request for input, or that a reply has finished.
+  const [announcement, setAnnouncement] = useState({ text: '', n: 0 })
+  const announce = useCallback((text: string) => setAnnouncement(a => ({ text, n: a.n + 1 })), [])
+  const wasBusyRef = useRef(false)
+  const busy = activity.status !== 'idle'
+  useEffect(() => { wasBusyRef.current = false; announce('') }, [sessionId, announce])
+  useEffect(() => {
+    if (busy) announce('Claude is working.')
+    else if (wasBusyRef.current) announce('Reply finished.')
+    wasBusyRef.current = busy
+  }, [busy, announce])
+  // By request, not by "something is pending": an answered request stays in `activity`.
+  const permissionId = activity.pendingPermission?.request_id
+  const questionId = activity.pendingQuestion?.request_id
+  useEffect(() => { if (permissionId) announce('Claude needs your permission.') }, [permissionId, announce])
+  useEffect(() => { if (questionId) announce('Claude asked a question.') }, [questionId, announce])
 
   // Mobile-expanded outer wrapper: square aspect ratio, dvh cap
   const rootStyle = useMemo<React.CSSProperties | undefined>(() => {
@@ -669,19 +732,40 @@ export function ChatSurface(props: ChatSurfaceProps) {
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className={d.list}
+        className={`${d.list} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500`}
+        // Rows mount while scrolling and text streams in, so the log itself stays quiet;
+        // the status line below announces what matters.
+        role="log"
+        aria-label="Conversation"
+        aria-live="off"
+        aria-busy={loading}
+        tabIndex={0}
       >
         {loading && messages.length === 0 && (
           <div className={`text-center text-[var(--text-muted)] ${d.emptyText}`}>Loading messages...</div>
         )}
-        {!loading && messages.length === 0 && (
+        {!loading && messages.length === 0 && !historyError && (
           <div className={`text-center text-[var(--text-muted)] ${d.emptyText}`}>
-            {density === 'full' ? 'No messages yet. Send a message to Claude.' : 'No messages yet.'}
+            {emptyState ?? (density === 'full' ? 'No messages yet. Send a message to Claude.' : 'No messages yet.')}
+            {!!suggestions?.length && (
+              <div className="mt-3 flex flex-wrap justify-center gap-2">
+                {suggestions.map(s => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => { if (submittingRef.current) return; setInput(s); textareaRef.current?.focus() }}
+                    className="max-w-full px-3 py-2 rounded-lg border border-[var(--border-color)] text-left text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)]/50 transition-colors"
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
         {/* Virtualized rows */}
-        {!loading && messages.length > 0 && (
+        {messages.length > 0 && (
           <div style={{ height: totalSize, width: '100%', position: 'relative' }}>
             {virtualItems.map(vi => {
               const isActivityRow = vi.index === messages.length
@@ -725,6 +809,11 @@ export function ChatSurface(props: ChatSurfaceProps) {
         )}
       </div>
 
+      <div role="status" className="sr-only">
+        {/* Keyed so the same words twice in a row are still read twice. */}
+        <span key={announcement.n}>{announcement.text}</span>
+      </div>
+
       {newCount > 0 && (
         <button
           type="button"
@@ -738,8 +827,17 @@ export function ChatSurface(props: ChatSurfaceProps) {
       <form onSubmit={handleSubmit} className="safe-bottom border-t border-[var(--border-color)]">
         {!wsConnected && (
           <div className="px-3 py-1 text-[11px] text-amber-400 bg-amber-500/10 border-b border-[var(--border-color)]">
-            {online ? 'Reconnecting…' : 'Offline — messages will send when you’re back online.'}
+            {online ? 'Reconnecting…' : offlineText}
           </div>
+        )}
+        {historyError && (
+          <div role="alert" className="px-3 py-1.5 text-xs text-red-400 flex items-center gap-3 border-b border-[var(--border-color)]">
+            Couldn’t load messages.
+            <button type="button" onClick={() => { selfOwned.reloadHistory(); textareaRef.current?.focus() }} className="underline text-[var(--text-secondary)] hover:text-[var(--text-primary)]">Retry</button>
+          </div>
+        )}
+        {sendError && (
+          <div role="alert" className="px-3 py-1.5 text-xs text-red-400 border-b border-[var(--border-color)]">{sendError}</div>
         )}
         <FileAttachmentBar files={attachedFiles} onRemove={handleRemoveFile} />
         {(recording || transcribing || recError) && density === 'full' && (
@@ -755,7 +853,7 @@ export function ChatSurface(props: ChatSurfaceProps) {
             )}
             {!recording && transcribing && <span className="text-[var(--text-muted)]">Transcribing…</span>}
             {!recording && !transcribing && recError && (
-              <span className="text-red-400 flex items-center gap-2">
+              <span role="alert" className="text-red-400 flex items-center gap-2">
                 {recError}
                 <button type="button" onClick={() => setRecError(null)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)]">dismiss</button>
               </span>
@@ -837,6 +935,7 @@ export function ChatSurface(props: ChatSurfaceProps) {
               <textarea
                 ref={textareaRef}
                 value={input}
+                readOnly={reading}
                 onChange={e => {
                   const v = e.target.value
                   const prev = input
@@ -855,7 +954,10 @@ export function ChatSurface(props: ChatSurfaceProps) {
                 onFocus={() => {
                   if (!slashSuppressedRef.current && /^\/[\w.:-]*$/.test(input)) setSlashOpen(true)
                 }}
-                placeholder={density === 'full' ? 'Send a message to Claude... (type / for commands)' : 'Message…'}
+                placeholder={placeholder}
+                aria-label={composerLabel}
+                aria-describedby={maxLength !== undefined ? counterId : undefined}
+                aria-invalid={tooLong || undefined}
                 rows={1}
                 className={`${d.textarea} bg-[var(--bg-input)] border border-[var(--border-color)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-transparent resize-none max-h-32`}
               />
@@ -876,13 +978,18 @@ export function ChatSurface(props: ChatSurfaceProps) {
             ) : (
               <button
                 type="submit"
-                disabled={!input.trim() && attachedFiles.length === 0}
+                disabled={!canSend}
                 className={`${d.sendBtn} bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:hover:bg-[var(--accent)] rounded-lg text-[var(--text-on-accent)] font-medium transition-colors shrink-0`}
               >
                 Send
               </button>
             )}
           </div>
+          {maxLength !== undefined && (
+            <div id={counterId} className={`mt-1 text-right text-[11px] ${tooLong ? 'text-red-400' : 'text-[var(--text-muted)]'}`}>
+              {input.trim().length} / {maxLength}{tooLong ? ' characters: too long to send' : ''}
+            </div>
+          )}
         </div>
       </form>
     </div>

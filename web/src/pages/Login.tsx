@@ -6,6 +6,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   no_account: 'There is no Remo Code account for that email. Ask the owner to add you.',
   account_conflict: 'That email belongs to a Remo Code account linked to a different Titanium account. Contact the owner.',
   account_ambiguous: 'More than one Remo Code account matches that email. Contact the owner.',
+  account_disabled: 'This Remo Code account is disabled. Contact the owner.',
   wrong_app: 'That sign-in was issued for another app. Start again here.',
   exchange_failed: 'The sign-in link is invalid or expired. Start sign-in again.',
   missing_act: 'The sign-in link is incomplete. Start sign-in again.',

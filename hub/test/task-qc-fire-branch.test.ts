@@ -9,6 +9,7 @@ import { setupFireHarness, flush, QC_ID, CONTROL_ID, USER } from './fixtures/tas
 
 const { h, reset } = setupFireHarness()
 const sender = { agent: 0, supervisor: 0 }
+mock.module('../src/db/accounts-dal', () => ({ isAccountDisabled: async () => false }))
 mock.module('../src/scheduler/post-run/dispatcher.ts', () => ({
   afterRun: async (input: any) => { h.afterRunCalls.push(input) },
 }))

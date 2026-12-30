@@ -27,7 +27,6 @@ import { randomUUID } from 'crypto';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { describe } from 'bun:test';
-import { splitSqlStatements } from '../../src/db/migrate.ts';
 import { parseSentinels, type ParsedSentinels } from '../../src/orchestrator/sentinels.ts';
 import type { InjectInput, InjectOutcome } from '../../src/orchestrator/inject.ts';
 import type { MacroCycleDeps } from '../../src/orchestrator/macro-cycle.ts';
@@ -145,6 +144,9 @@ export async function setupHarness(opts?: { dsn?: string }): Promise<Harness> {
   // Apply schema.sql statement-by-statement (same splitter the hub boot uses),
   // best-effort per statement so an already-applied idempotent DDL re-run is fine.
   const ddl = readFileSync(SCHEMA_PATH, 'utf-8');
+  // Imported here: migrate.ts builds the hub's database client from the environment when it loads,
+  // so a test must be able to set DATABASE_URL first.
+  const { splitSqlStatements } = await import('../../src/db/migrate.ts');
   const statements = splitSqlStatements(ddl);
   for (const stmt of statements) {
     try {

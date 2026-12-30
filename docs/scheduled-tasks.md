@@ -412,7 +412,8 @@ THIN adapter that reconstructs the input from `work_runs` + `payload` and calls 
   `work_runs` until terminal or the window lapses; a non-terminal return
   (`queued`/`dispatched`/`verifying`) is a **DEFINED, POLLABLE** state — the
   once-due sweep guarantees the item is dispatched and the work-reaper guarantees
-  it reaches terminal — so the caller simply polls `GET /api/ext/work/:work_id`
+  it reaches terminal (unless the kill switch is holding it: then it stays `queued`
+  until release) — so the caller simply polls `GET /api/ext/work/:work_id`
   until `status` is terminal. It is never a silent race / dropped item.
 - **Enqueue failure is never a phantom queue entry:** if `createTaskV2` throws
   AFTER the `work_runs` row is inserted, the route finalizes that row `failed` and

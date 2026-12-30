@@ -900,6 +900,9 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS titanium_account_id TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_titanium_account_id
   ON users(titanium_account_id) WHERE titanium_account_id IS NOT NULL;
 
+-- TENANT-04: a disabled account cannot sign in and its sessions and keys are revoked. NULL = active.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled_at TIMESTAMPTZ;
+
 CREATE TABLE IF NOT EXISTS auth_sessions (
   id           TEXT PRIMARY KEY,
   user_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -1029,6 +1032,14 @@ DO $$ BEGIN
   ALTER TABLE sessions ADD CONSTRAINT sessions_shared_tree_stated_check
     CHECK (session_handle IS NULL OR concurrent_writes_acknowledged IS NOT NULL) NOT VALID;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- MSESS-07 (WT-04): the branch of the git worktree the hub made for this session in its
+-- project_dir. NULL = the directory is the user's own and is never removed.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS hub_worktree_branch TEXT;
+
+-- MSESS-07: the directory of the session an additional session was started from. Worktrees of a repo with no
+-- repo_key are counted together (caps, default names) through it. NULL = a session that was not started this way.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS tree_base_dir TEXT;
 
 -- One PRIMARY session per repo. Backs the ON CONFLICT in findOrCreateAgentSessionV2.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_user_repo_key_primary
@@ -1676,6 +1687,8 @@ CREATE TABLE IF NOT EXISTS work_runs (
 ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS branch TEXT;
 ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS hub_qc JSONB;
 ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS deploy_status TEXT;
+-- When the prompt was sent: the work reaper's ceiling runs from here, not from the claim or the email.
+ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS dispatched_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_work_runs_user_created ON work_runs(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_work_runs_status ON work_runs(status);
 CREATE INDEX IF NOT EXISTS idx_work_runs_published ON work_runs(published, created_at DESC);

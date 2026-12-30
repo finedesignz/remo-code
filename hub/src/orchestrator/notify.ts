@@ -176,13 +176,16 @@ export async function fanOutNotify(
 
   // Resolve user once (telegram chat id + email + per-channel opt-in). Best-effort.
   let user:
-    | { email?: string | null; telegram_chat_id?: string | number | null; notify_channels?: NotifyChannelPrefs | null }
+    | { email?: string | null; telegram_chat_id?: string | number | null; notify_channels?: NotifyChannelPrefs | null; disabled_at?: Date | string | null }
     | null = null;
   try {
     user = await d.getUserById(userId);
   } catch (err: any) {
     console.warn('[orchestrator.notify] getUserById failed:', err?.message ?? err);
   }
+
+  // A disabled account gets nothing, including about work accepted before the disable.
+  if (user?.disabled_at) return { delivered };
 
   // §7.1: honor the user's per-channel opt-in. Default all-on (a null prefs map,
   // or an unset key, stays opted-IN). If getUserById failed we have no prefs →
