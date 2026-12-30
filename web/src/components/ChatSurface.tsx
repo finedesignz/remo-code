@@ -319,6 +319,7 @@ export function ChatSurface(props: ChatSurfaceProps) {
   }, [])
 
   function applySlash(item: SlashItem) {
+    if (submittingRef.current) return // the composer is locked while a send reads its files
     const rest = input.replace(/^\/[\w.:-]*/, '')
     const next = `/${item.name}${rest.startsWith(' ') ? '' : ' '}${rest}`
     const caret = item.name.length + 2
@@ -762,7 +763,7 @@ export function ChatSurface(props: ChatSurfaceProps) {
                   <button
                     key={s}
                     type="button"
-                    onClick={() => { setInput(s); textareaRef.current?.focus() }}
+                    onClick={() => { if (submittingRef.current) return; setInput(s); textareaRef.current?.focus() }}
                     className="max-w-full px-3 py-2 rounded-lg border border-[var(--border-color)] text-left text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)]/50 transition-colors"
                   >
                     {s}

@@ -272,3 +272,26 @@ test('cell: a finished reply is not extended by deltas still queued', async () =
   expect(h.get().messages[0].content).toBe('AB')
   await h.unmount()
 })
+
+test('Tab cannot complete a command over text that is being sent', async () => {
+  const messages = (globalThis as any).fetch
+  ;(globalThis as any).fetch = (url: string) => url.includes('/api/messages/') ? messages(url)
+    : Promise.resolve({ ok: true, json: async () => ({ commands: [{ name: 'review', description: '', kind: 'command', source: 'user' }] }) })
+  const v = await surface()
+  await requests[0].ok([])
+  const input = v.el.querySelector('input[type=file]')!
+  Object.defineProperty(input, 'files', { value: [new File(['body'], 'a.txt', { type: 'text/plain' })], configurable: true })
+  await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+  await type(v.el, '/rev')
+  expect(v.el.textContent).toContain('/review')
+  const send = [...v.el.querySelectorAll('button')].find((b) => /send/i.test(b.getAttribute('aria-label') ?? b.textContent ?? ''))!
+  await act(async () => {
+    send.click()
+    await Promise.resolve()
+    box(v.el).dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+  })
+  await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+  expect(messagesSent()).toEqual(['[Attached file: a.txt]\nbody\n\n/rev'])
+  expect(box(v.el).value).toBe('')
+  await v.unmount()
+})
