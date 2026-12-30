@@ -87,8 +87,8 @@ maybe('PTYCAP-06 e2e - PTY pre-flight door on real Postgres', () => {
     // Separate worktree folders, as an extra session gets by default.
     const [second, idle] = await Promise.all(handles.map(async (handle, i) => {
       const [row] = await h.sql<{ id: string }[]>`
-        INSERT INTO sessions (user_id, name, project_dir, token_hash, session_handle)
-        VALUES (${h.userId}, ${`msess06-${i}`}, ${`/tmp/msess06-${handle}`}, ${handle}, ${handle}) RETURNING id`
+        INSERT INTO sessions (user_id, name, project_dir, token_hash, session_handle, concurrent_writes_acknowledged)
+        VALUES (${h.userId}, ${`msess06-${i}`}, ${`/tmp/msess06-${handle}`}, ${handle}, ${handle}, false) RETURNING id`
       return row.id
     }))
     const spend = (sessionId: string, tokens: number) => recordTokenUsage({
