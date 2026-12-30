@@ -59,6 +59,7 @@ import { linkTitaniumLogin } from "../db/titanium-link-dal.ts";
 import { deleteAuthSession, recordAuthEvent } from "../db/dal.ts";
 import { createAndSetSession, destroySession, readSessionCookie } from "../session.ts";
 import { clearCsrfCookie, issueCsrfToken, setCsrfCookie } from "../csrf.ts";
+import { sourceIpFromHeaders } from "../lib/cidr.ts";
 
 export const titaniumAuthRouter = new Hono();
 
@@ -94,7 +95,7 @@ const LOGIN_PAGE = "/#/login";
 const loginError = (code: string) => `${LOGIN_PAGE}?error=${encodeURIComponent(code)}`;
 
 function ipOf(c: Context): string | null {
-  return c.req.header("cf-connecting-ip") || c.req.header("x-real-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || null;
+  return sourceIpFromHeaders(c.req.raw.headers);
 }
 
 function clearPendingLogin(c: Context) {
