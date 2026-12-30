@@ -230,6 +230,30 @@ describe('option (a) — the hub pushes the branch; the agent never does', () =>
     expect(verifyingNow.has(INPUT.workId)).toBe(false)
   })
 
+  test('a second reply during publishing is ignored and leaves the protection in place', async () => {
+    finalized.length = 0
+    const second: string[] = []
+    let stillHeld = false
+    await finalizeWorkFromReply(INPUT, reply({ status: 'proposed', branch: BRANCH, commit_shas: ['a1'] }), {
+      finalizeWork: DB.finalizeWork,
+      markWorkVerifying: DB.markWorkVerifying,
+      pushBranch: async () => {
+        for (const late of [reply({ status: 'proposed', branch: BRANCH, commit_shas: ['a1'] }), 'no envelope']) {
+          await finalizeWorkFromReply(INPUT, late, {
+            finalizeWork: async () => { second.push('finalize'); return true },
+            markWorkVerifying: async () => { second.push('mark'); return false },
+          } as any)
+        }
+        stillHeld = verifyingNow.has(INPUT.workId)
+        return { ok: true, head_sha: 'abc123' }
+      },
+      runHubQc: async () => GREEN_QC,
+      publishWork: async () => ({ published: false, deploy_status: 'not_permitted' }) as any,
+    } as any)
+    expect(second).toEqual([])
+    expect(stillHeld).toBe(true)
+  })
+
   test('the branch IS pushed before QC runs (push precedes diff-scope)', async () => {
     finalized.length = 0
     const order: string[] = []

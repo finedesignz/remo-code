@@ -146,6 +146,26 @@ maybeDescribe('deferred work e2e', () => {
     expect(reaped).toContain(bare.workId)
   })
 
+  test('a claim time far in the future does not keep an item open for ever', async () => {
+    const { workId } = await seed(600, 'claimed', -10_000)
+    expect(await reapStaleWork()).toContain(workId)
+  })
+
+  test('releasing a dead session slot does not fail an item being published', async () => {
+    const sent: string[] = []
+    registerChannel(h.sessionId, h.userId, { send: (m: string) => sent.push(m), close() {}, data: {} } as any)
+    try {
+      const { workId } = await seed(5, 'claimed')
+      expect(await dispatch(workId)).toEqual({ kind: 'dispatched' })
+      await h.sql`UPDATE work_runs SET status = 'verifying' WHERE id = ${workId}`
+      const { releaseClosedRun } = await import('../../src/dispatch/pipeline.ts')
+      expect(await releaseClosedRun(h.sessionId, 'dead_session', { token: workId })).toBe(true)
+      expect(await status(workId)).toBe('verifying')
+    } finally {
+      unregisterChannel(h.sessionId)
+    }
+  })
+
   test('a reply being published is not timed out underneath', async () => {
     const { workId } = await seed(46, 'none')
     verifyingNow.add(workId)

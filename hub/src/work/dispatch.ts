@@ -127,6 +127,10 @@ export async function finalizeWorkFromReply(
     ...deps,
   }
   const { workId, nonce, site, projectDir, supervisorId } = input
+  // A second reply for an item the hub is already pushing or publishing is ignored: it must
+  // neither close the row nor lift the first reply's reaper protection. No `await` may sit
+  // between this check and `verifyingNow.add`.
+  if (verifyingNow.has(workId)) return
   const parsed = parseWorkOutput(reply, nonce)
   const raw = (reply ?? '').slice(0, 20_000)
 
@@ -316,7 +320,8 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
       await finalizeWorkFromReply(input, replyContent)
     },
     async markFailed(_token, error) {
-      await finalizeWork(workId, 'failed', { reason: `agent_send_failed: ${error}` })
+      // Only a sent-or-sending row: a row being verified or published is not a send failure.
+      await finalizeWork(workId, 'failed', { reason: `agent_send_failed: ${error}` }, 'dispatched')
     },
   }
 

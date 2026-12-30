@@ -346,10 +346,12 @@ export async function loadOpenWorkRuns(): Promise<
      WHERE w.status IN ('queued', 'dispatched', 'verifying')
        AND NOT (w.status = 'queued' AND COALESCE(t.enabled, false))
   `
-  return rows.map(({ claimed_at, created_at_ms, ...r }) => ({
-    ...r,
-    created_at_ms: Math.max(Number(created_at_ms), Date.parse(claimed_at ?? '') || 0),
-  }))
+  // A claim time well in the future (a hand edit) is ignored, or the row would never age out.
+  const latest = Date.now() + 300_000
+  return rows.map(({ claimed_at, created_at_ms, ...r }) => {
+    const claimed = Date.parse(claimed_at ?? '') || 0
+    return { ...r, created_at_ms: Math.max(Number(created_at_ms), claimed <= latest ? claimed : 0) }
+  })
 }
 
 /** Count this user's work items in the trailing `minutes` — drives `workRateGate`. */
