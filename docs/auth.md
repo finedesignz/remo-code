@@ -67,6 +67,8 @@ Admin role only, under `/api/admin` (changes need a login under 15 minutes old).
 | `POST /api/admin/users/:id/disable` | Sets `users.disabled_at`: sign-in is refused (`account_disabled`), dashboard sessions and api keys are revoked, open sockets closed, the Telegram chat unlinked. Not allowed on yourself (`cannot_disable_self`). |
 | `POST /api/admin/users/:id/enable` | Sign-in works again. Keys stay revoked and Telegram stays unlinked. |
 
+Admins do the same from Settings → Profile → **Accounts** (`web/src/pages/settings/AccountsCard.tsx`); nobody else sees that card.
+
 Disabling does not delete or switch off the account's scheduled tasks or webhooks. With its keys revoked no machine of theirs can connect, so those have nowhere to run; the hub may still record them as failed and send their notifications.
 
 No backfill is needed: existing users are linked by email on their first Titanium login.

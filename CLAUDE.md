@@ -159,7 +159,7 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   token counts under the `$` figures; autosave.
 - **Profile** — display name + timezone (autosave); no Telegram card (the hub `/api/telegram/*`
   bridge still runs — see telegram-bridge.md). Default session falls back to the orchestrator
-  when none is set.
+  when none is set. Admins also get an **Accounts** card there (add, disable, enable; docs/auth.md).
 - **Accent = blue** (orange is CTA-only; never indigo — enforced by `web/test/no-indigo.test.ts`).
   Rationale + tokens live in `~/.claude/design-preferences.md`; do not restate here.
 - **Per-session auto-nudge:** nullable `sessions.auto_nudge` overrides the user global
