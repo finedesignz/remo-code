@@ -268,6 +268,28 @@ maybe('another session on the same repo (real Postgres, isolated schema)', () =>
     expect((await removeWorktree(again.session_id)).status).toBe(404)
   })
 
+  test('a CLI running in the worktree keeps it, even with force', async () => {
+    const { session_id: id, project_dir: dir } = (await add({ branch: 'busy' })).body
+    await call('DELETE', `/api/sessions/${id}`)
+    // The same folder started by path: its run belongs to no session with this directory.
+    expect((await call('POST', `/api/supervisors/${supId}/start`, { repo_path: dir })).status).toBe(200)
+    expect((await removeWorktree(id, { force: true })).body.error).toBe('worktree_in_use')
+    await sql`DELETE FROM session_runs`
+    const inventory = registry.getSupervisor(supId)!.sessionInventory as any[]
+    inventory.push({ session_id: primaryId, project_dir: join(dir, 'sub'), status: 'running' })
+    expect((await removeWorktree(id, { force: true })).body.error).toBe('worktree_in_use')
+    expect(existsSync(dir)).toBe(true)
+    inventory.pop()
+    expect((await removeWorktree(id)).status).toBe(200)
+  })
+
+  test('a heal on an idle directory does not take its own reservation for a live session', async () => {
+    await sql`UPDATE sessions SET status = 'offline'`
+    const healed = await call('POST', '/api/sessions/heal', { repo, branch: 'other', prompt: 'fix it' })
+    expect(healed.status).toBe(202)
+    expect(frames.filter((f) => f.type === 'session.start')).toHaveLength(1)
+  })
+
   test("a directory that is the user's own is never offered or removed", async () => {
     const shared = (await add({ mode: 'same_dir', acknowledge_shared_tree: true })).body.session_id
     for (const id of [shared, primaryId]) {

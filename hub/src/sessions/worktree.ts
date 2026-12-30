@@ -8,13 +8,13 @@
  */
 import { createHash } from 'node:crypto'
 import { sql } from '../db/postgres.ts'
-import { checkSessionCaps } from '../db/session-caps-dal.ts'
+import { checkSessionCaps, normPath } from '../db/session-caps-dal.ts'
 import { sameDir } from '../db/session-handle-dal.ts'
 import { parseSnippet, runSupervisorReadCommand } from '../ext/supervisor-read.ts'
 import { pickSupervisorForSession } from '../telegram/launch.ts'
 import { getChannel, broadcastToUser } from '../ws/registry.ts'
 import {
-  findSupervisorForSession, getSupervisor, sendRequest, supportsSessionHandle,
+  findSupervisorForSession, getSupervisor, getUserRunningClis, sendRequest, supportsSessionHandle,
 } from '../ws/supervisor-registry.ts'
 import { listSessionsForUserEnriched } from './enrich.ts'
 import { createAdditionalSession, isDirectoryLive } from './shared-tree.ts'
@@ -56,8 +56,8 @@ type Host = { ok: true; supervisorId: string; hostname: string } | Refusal
 
 /** Where the session runs now, else the machine it is recorded on. */
 async function hostOf(userId: string, session: { id: string; hostname: string | null }): Promise<Host> {
-  const live = findSupervisorForSession(session.id)
-  const entry = live?.userId === userId ? getSupervisor(live.supervisorId) : null
+  const live = findSupervisorForSession(session.id, userId)
+  const entry = live ? getSupervisor(live.supervisorId) : null
   if (live && entry) return { ok: true, supervisorId: live.supervisorId, hostname: entry.hostname }
   const pick = await pickSupervisorForSession(userId, session)
   if (pick.ok) return pick
@@ -84,8 +84,10 @@ async function requireBranch(supervisorId: string, projectDir: string, branch: s
 /** WT-03 for a start that carries a branch: refused when it would move HEAD under a live session. */
 export async function checkBranchSwitch(input: {
   userId: string; supervisorId: string; hostname: string | null; projectDir: string; branch: string
+  /** The run row this same start already holds, which is not a live session. */
+  ownRunId?: string
 }): Promise<{ ok: true } | Refusal> {
-  if (!(await isDirectoryLive(input.userId, input.projectDir, input.hostname))) return { ok: true }
+  if (!(await isDirectoryLive(input.userId, input.projectDir, input.hostname, input.ownRunId ?? null))) return { ok: true }
   return requireBranch(input.supervisorId, input.projectDir, input.branch)
 }
 
@@ -197,6 +199,19 @@ export async function getHubWorktree(userId: string, sessionId: string): Promise
   return row ? { path: row.path, branch: row.branch } : null
 }
 
+/** Is a run open, or a CLI reported, at or under this directory on this machine? */
+async function runsInside(userId: string, hostname: string, dir: string): Promise<boolean> {
+  const root = normPath(dir)
+  const inside = (p: string) => normPath(p) === root || normPath(p).startsWith(`${root}/`)
+  const sameHost = (h: string | undefined) => h?.toLowerCase() === hostname.toLowerCase()
+  const runs = await sql<{ repo_path: string; hostname: string }[]>`
+    SELECT r.repo_path, s.hostname FROM session_runs r JOIN supervisors s ON s.id = r.supervisor_id
+    WHERE r.user_id = ${userId} AND r.ended_at IS NULL
+  `
+  return runs.some((r) => sameHost(r.hostname) && inside(r.repo_path))
+    || getUserRunningClis(userId).some((c) => sameHost(getSupervisor(c.supervisor_id)?.hostname) && inside(c.repo_path))
+}
+
 /** WT-04: remove the worktree of a session that has been deleted. */
 export async function removeSessionWorktree(input: { userId: string; sessionId: string; force: boolean }): Promise<RouteResult> {
   const { userId, sessionId, force } = input
@@ -207,7 +222,7 @@ export async function removeSessionWorktree(input: { userId: string; sessionId: 
   if (!row) return refuse(404, 'no_hub_worktree')
   if (!row.deleted) return refuse(409, 'session_not_deleted')
   // Deleting closes the run rows at once, but the CLI takes a few seconds to exit.
-  if (getChannel(sessionId) || findSupervisorForSession(sessionId)) return refuse(409, 'session_still_running')
+  if (getChannel(sessionId) || findSupervisorForSession(sessionId, userId)) return refuse(409, 'session_still_running')
   const others = await sql<{ project_dir: string }[]>`
     SELECT project_dir FROM sessions WHERE user_id = ${userId} AND deleted_at IS NULL AND project_dir IS NOT NULL
   `
@@ -215,6 +230,8 @@ export async function removeSessionWorktree(input: { userId: string; sessionId: 
 
   const host = await hostOf(userId, row)
   if (!host.ok) return host
+  // A folder started by path runs under the repo's primary session, so no session row names this directory.
+  if (await runsInside(userId, host.hostname, row.path)) return refuse(409, 'worktree_in_use')
   const r = await runSupervisorReadCommand(
     host.supervisorId, userId, 'session.worktree_remove', [row.path, force ? 'force' : ''], WORKTREE_TIMEOUT_MS,
   )

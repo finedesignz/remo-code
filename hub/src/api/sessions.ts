@@ -528,7 +528,7 @@ sessions.post('/heal', async (c) => {
       // MSESS-07 (WT-03): the supervisor checks this branch out, which must not happen under a live session.
       const switchOk = await checkBranchSwitch({
         userId, supervisorId: pick.supervisor_id, hostname: getSupervisor(pick.supervisor_id)?.hostname ?? null,
-        projectDir: repo, branch,
+        projectDir: repo, branch, ownRunId: run.id,
       })
       if (!switchOk.ok) {
         try {
