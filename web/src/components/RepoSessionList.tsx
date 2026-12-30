@@ -1,6 +1,7 @@
 import type { CodeSession } from '../hooks/useSessions'
 import { isSessionOnline, siblingLabel } from '../lib/session-list'
 import { SessionActionButton } from './SessionActionButton'
+import { SharedTreeBadge } from './SharedTreeBadge'
 import { Tooltip } from './ui/Tooltip'
 
 /**
@@ -35,6 +36,7 @@ export function RepoSessionList({ repoName, sessions, online, onLaunch, onDiscon
             >
               <span className="truncate">{label}</span>
             </a>
+            <SharedTreeBadge count={s.shares_tree_with} />
             {s.session_handle && (running
               ? <SessionActionButton kind="disconnect" label={`Disconnect ${label}`} onClick={() => onDisconnect(s)} />
               : <SessionActionButton kind="play" label={`Start ${label}`} disabled={!online} onClick={() => onLaunch(s)} />)}

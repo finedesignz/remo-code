@@ -11,6 +11,7 @@ import { getBackendSelectorConfig } from '../config'
 import { PtyUsageEmitter, snapshotPreExistingTranscripts } from '../usage/pty-usage-emitter'
 import type { AgentToHub, CliRunner, HubToAgent, PtyLike, RunnerEvent } from './types'
 import { openHubWebSocket } from '../ws-proxy'
+import { FINAL_HANDLE_REJECTIONS } from '../session-handle'
 
 /**
  * Module-level supervisor-owned PTY persistence coordinator (R-PTY-07/27).
@@ -149,7 +150,8 @@ export function ensureAttachmentsGitignored(repoPath: string): void {
 export interface SessionBridgeCallbacks {
   onLog: (level: 'info' | 'warn' | 'error', message: string) => void
   /** Bridge exited (runner died, hub auth rejected, or WS closed beyond retry). */
-  onExit: (info: { code: number | null; reason: string }) => void
+  /** `final`: the hub refused this session handle for good; the owner must not restart the run. */
+  onExit: (info: { code: number | null; reason: string; final?: boolean }) => void
   /** Runner spawned successfully and reported its pid. */
   onSpawned: (info: { pid: number }) => void
   /** Bug A — hub returned a session_id after auth; let ProcessManager stamp
@@ -162,6 +164,8 @@ export interface SessionBridgeCallbacks {
 export interface SessionBridgeOptions {
   runId: string
   repoPath: string
+  /** MSESS-04: set for an extra session on this directory; sent on EVERY auth so a reconnect binds to its own row. */
+  sessionHandle?: string
   apiKey: string
   hubUrl: string
   allowDangerousSkipPermissions: boolean
@@ -179,7 +183,7 @@ export interface SessionBridgeOptions {
   /** Test hook — when set, used instead of `new WebSocket()`. */
   wsFactory?: (url: string) => WebSocket
   /** Test hook — when set, used instead of `new ClaudeRunner()`. */
-  runnerFactory?: (repoPath: string, allowDangerous: boolean, orchestrator?: SessionBridgeOptions['orchestrator']) => CliRunner
+  runnerFactory?: (repoPath: string, allowDangerous: boolean, orchestrator?: SessionBridgeOptions['orchestrator'], sessionHandle?: string) => CliRunner
 }
 
 const RECONNECT_BACKOFF_MS = [1000, 2000, 4000, 8000, 15000]
@@ -306,6 +310,7 @@ export class SessionBridge {
         // ghost session on the hub (live phantom channel, no CLI behind it).
         hostname: resolveHostname(),
         role: 'agent',
+        ...(this.opts.sessionHandle ? { session_handle: this.opts.sessionHandle } : {}),
         agent_info: {
           hostname: resolveHostname(),
           platform: platform(),
@@ -340,6 +345,10 @@ export class SessionBridge {
       this.cb.onLog('warn', `agent-bridge: ws closed code=${code ?? '?'}`)
       this.ws = null
       if (this.stopped) return
+      if (this.opts.sessionHandle && code === 4002) {
+        this.exitFinal('ws_close_4002')
+        return
+      }
       // Terminal-ish auth failures — surface as bridge exit; don't retry forever.
       if (code === 4001 || code === 4002) {
         this.cb.onLog('error', `agent-bridge: terminal close code=${code}; bridge exiting`)
@@ -356,6 +365,16 @@ export class SessionBridge {
     ws.onerror = () => {
       // onclose follows
     }
+  }
+
+  /**
+   * MSESS-04 - this session's handle is no longer valid on the hub. Never reconnects, and above all never retries
+   * without the handle: that would bind this CLI to the repo's primary session.
+   */
+  private exitFinal(reason: string) {
+    if (this.stopped) return
+    this.cb.onLog('error', `agent-bridge: session handle refused (${reason}); not reconnecting`)
+    void this.stop().then(() => this.cb.onExit({ code: null, reason, final: true }))
   }
 
   private scheduleReconnect() {
@@ -376,6 +395,11 @@ export class SessionBridge {
       return
     }
     if (msg.type === 'auth_ok') {
+      // A hub that does not understand handles (a rollback) would bind this socket to the primary session.
+      if (this.opts.sessionHandle && this.sessionId && this.sessionId !== msg.session_id) {
+        this.exitFinal('session_handle_rebound')
+        return
+      }
       this.sessionId = msg.session_id
       this.cb.onLog('info', `agent-bridge: authenticated session=${this.sessionId.slice(0, 8)}`)
       try { this.cb.onSessionId?.(this.sessionId) } catch {}
@@ -385,6 +409,10 @@ export class SessionBridge {
     }
     if (msg.type === 'auth_error') {
       this.cb.onLog('error', `agent-bridge: auth_error: ${msg.error}`)
+      if (this.opts.sessionHandle) {
+        const why = [msg.reason, msg.error].find((r) => r != null && FINAL_HANDLE_REJECTIONS.has(r))
+        if (why) { this.exitFinal(why); return }
+      }
       // hub will close; onclose handles retries unless terminal
       return
     }
@@ -496,8 +524,8 @@ export class SessionBridge {
 
   private ensureRunner(): CliRunner | null {
     if (this.runner) return this.runner
-    const factory = this.opts.runnerFactory ?? ((repo, dangerous, orch) => new ClaudeRunner(repo, dangerous, orch))
-    const runner = factory(this.opts.repoPath, this.opts.allowDangerousSkipPermissions, this.opts.orchestrator)
+    const factory = this.opts.runnerFactory ?? ((repo, dangerous, orch, handle) => new ClaudeRunner(repo, dangerous, orch, handle))
+    const runner = factory(this.opts.repoPath, this.opts.allowDangerousSkipPermissions, this.opts.orchestrator, this.opts.sessionHandle)
     this.runner = runner
     runner.start((e) => this.handleRunnerEvent(e))
     return runner

@@ -149,11 +149,10 @@ maybe('session caps on real Postgres', () => {
   })
   const addSession = async (over: Record<string, any> = {}): Promise<string> => {
     const s = { project_dir: '/repo/app', repo_key: null, status: 'offline', session_handle: null, ...over }
+    const acknowledged = s.session_handle ? true : null
     const [r] = await sql`
-      INSERT INTO sessions (user_id, name, token_hash, project_dir, repo_key, status, session_handle,
-                            concurrent_writes_acknowledged)
-      VALUES (${userId}, 't', ${randomUUID()}, ${s.project_dir}, ${s.repo_key}, ${s.status}, ${s.session_handle},
-              ${s.session_handle === null ? null : true})
+      INSERT INTO sessions (user_id, name, token_hash, project_dir, repo_key, status, session_handle, concurrent_writes_acknowledged)
+      VALUES (${userId}, 't', ${randomUUID()}, ${s.project_dir}, ${s.repo_key}, ${s.status}, ${s.session_handle}, ${acknowledged})
       RETURNING id`
     return r.id
   }

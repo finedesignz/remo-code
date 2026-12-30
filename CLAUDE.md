@@ -88,6 +88,15 @@ machine. Connects to `/ws/agent` with an API key; hosts one CLI subprocess per a
 (spawned lazily on first user message), kept alive between messages for full conversation memory.
 
 - **Session resume** by matching `project_dir` — restart reconnects with full history.
+- **Several sessions per directory** (MSESS-03/04, `supervisor/src/session-handle.ts`): `session.start` may carry a
+  hub-minted UUID `session_handle`; absent = the repo's primary session, unchanged. The supervisor keys its runner,
+  duplicate check and spawn circuit breaker on the handle, echoes it in the `/ws/agent` auth and `session_inventory`,
+  and advertises the `session_handle` capability. A handled stream-json CLI runs with `--session-id <handle>`, then
+  `--resume <handle>` once that transcript exists. A refused handle (close 4002, or `auth_error`
+  `unknown_session_handle` / `session_disconnected` / `session_handle_dir_mismatch`) is final: never retried, and never
+  retried without the handle. `branch`/`pull` pre-flight is skipped while any session is live in the directory.
+  PTY sessions do NOT resume their own CLI conversation after a full app restart (the PTY argv allowlist has no
+  resume flag). **New signed MSI required.**
 - **Primary vs additional sessions** (MSESS): `sessions.session_handle IS NULL` = the one primary session of a
   directory/repo; non-NULL = an additional session, bound only by that handle (`hub/src/db/session-handle-dal.ts`).
   Any lookup by `project_dir`/`repo_key` that picks a session for automation must filter `session_handle IS NULL`.
