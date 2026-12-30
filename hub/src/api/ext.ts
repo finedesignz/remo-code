@@ -309,6 +309,10 @@ ext.post('/sessions/:id/launch', async (c) => {
     return c.json({ error: 'automation_halted', scope: reason.slice('automation_halted:'.length) }, 409)
   }
   switch (res.reason) {
+    case 'shared_tree':
+      return c.json({ error: res.reason }, 409)
+    case 'shared_tree_check_failed':
+      return c.json({ error: res.reason }, 503)
     case 'session_not_found':
       return c.json({ error: 'session_not_found' }, 404)
     case 'no_project_dir':

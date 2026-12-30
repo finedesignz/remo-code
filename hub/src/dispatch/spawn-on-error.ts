@@ -200,7 +200,7 @@ export async function ensureSessionOnline(
     let reservation
     try {
       reservation = await reserveSessionSlot(userId, supervisorId, {
-        sessionId: null,
+        sessionId,
         repoPath: cwd,
         branch: null,
         pulled: false,

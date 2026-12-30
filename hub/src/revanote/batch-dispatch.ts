@@ -405,7 +405,8 @@ async function dispatchBatch(
       return batchId
     },
     async markSkipped(_token, reason) {
-      const isBusy = reason === 'session_busy'
+      // A shared-tree refusal is another session using the repo, not a budget.
+      const isBusy = reason === 'session_busy' || reason.startsWith('shared_tree')
       for (const { ann } of group) {
         // CAS on 'pending': a member a winning single dispatch already
         // claimed/resolved must keep its state, and gets no rejection callback.

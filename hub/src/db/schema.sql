@@ -1030,6 +1030,14 @@ DO $$ BEGIN
     CHECK (session_handle IS NULL OR concurrent_writes_acknowledged IS NOT NULL) NOT VALID;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
+-- MSESS-07 (WT-04): the branch of the git worktree the hub made for this session in its
+-- project_dir. NULL = the directory is the user's own and is never removed.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS hub_worktree_branch TEXT;
+
+-- MSESS-07: the directory of the session an additional session was started from. Worktrees of a repo with no
+-- repo_key are counted together (caps, default names) through it. NULL = a session that was not started this way.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS tree_base_dir TEXT;
+
 -- One PRIMARY session per repo. Backs the ON CONFLICT in findOrCreateAgentSessionV2.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_user_repo_key_primary
   ON sessions(user_id, repo_key)
