@@ -3,7 +3,7 @@
  *
  * launchSessionForUser is shared by MACHINE callers (orchestrator autospawn, scheduler agent
  * lazy launch, ext ask / work ensureOnline, ext launch) and HUMAN callers (Telegram /doctor and
- * /commands). Machine callers must pass `machine: true` so the kill switch refuses them
+ * /commands, the web launch route). Machine callers must pass `machine: true` so the kill switch refuses them
  * during a halt; human callers must never mention it (they must not be blocked by
  * automation controls). Default deny: a call site in any other file fails until classified.
  */
