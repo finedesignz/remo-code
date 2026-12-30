@@ -153,6 +153,7 @@ mock.module('../src/ws/supervisor-registry.ts', () => ({
   },
   updateSupervisorState: async () => {},
   supportsSessionHandle: () => true,
+  getUserRunningClis: () => [],
   listOnlineSupervisorIdsForUser: () =>
     state.supervisorOnline ? [TEST_SUPERVISOR_ID] : [],
   getSupervisor: (supervisorId: string) => {
