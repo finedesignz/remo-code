@@ -280,16 +280,18 @@ export async function getKillSwitchState(args: { userId: string }): Promise<{
  */
 export async function adoptLegacyTriageRows(userId: string): Promise<void> {
   const prefix = `triage:${userId}:`
-  // A row already present under the new key stays behind: moving it would break the unique index.
+  // Every row moves, so none of this account is left on the shared key. A token already present under
+  // the new key is suffixed to satisfy the unique index, and still counts.
   await sql`
     UPDATE automation_inject_ledger AS l
-       SET counter_key = ${prefix} || substr(l.counter_key, 8)
+       SET counter_key = ${prefix} || substr(l.counter_key, 8),
+           token = CASE WHEN EXISTS (
+             SELECT 1 FROM automation_inject_ledger n
+              WHERE n.counter_key = ${prefix} || substr(l.counter_key, 8) AND n.token = l.token)
+             THEN l.token || ':legacy:' || l.id ELSE l.token END
      WHERE l.user_id = ${userId}
        AND starts_with(l.counter_key, 'triage:')
        AND NOT starts_with(l.counter_key, ${prefix})
-       AND NOT EXISTS (
-         SELECT 1 FROM automation_inject_ledger n
-          WHERE n.counter_key = ${prefix} || substr(l.counter_key, 8) AND n.token = l.token)
   `
 }
 

@@ -13,7 +13,10 @@ mock.module('../src/scheduler/dispatcher.ts', () => ({
   removeRunContext: () => {},
   getRunContext: () => null,
 }))
-mock.module('../src/db/postgres.ts', () => ({ sql: async () => [] }))
+const queries: string[] = []
+mock.module('../src/db/postgres.ts', () => ({
+  sql: async (parts: TemplateStringsArray) => (queries.push(parts.join('?')), []),
+}))
 mock.module('../src/db/dal.ts', () => ({
   insertMessage: async () => ({ id: 'm1', created_at: '' }),
 }))
@@ -120,6 +123,14 @@ describe('sendTriage counter key + gates (panel F-5b)', () => {
     await sendTriage(triageTask, triageCtx, payload('app-B'))
     expect(dispatched[0].req.sessionId).toBe('sess-x')
     expect(dispatched[0].req.counterKey).toBe('triage:user-1:app-B')
+  })
+
+  it("moves the account's old shared-key rows before the gates can read the count", async () => {
+    onlineSessions = ['sess-x']
+    queries.length = 0
+    await sendTriage(triageTask, triageCtx, payload('app-A'))
+    // The dispatch spy runs no gate, so any query seen here came from the sender ahead of dispatch.
+    expect(queries.some((q) => q.includes('UPDATE automation_inject_ledger'))).toBe(true)
   })
 
   it('two different applications produce two different keys', async () => {

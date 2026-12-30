@@ -672,7 +672,7 @@ request's `ensureOnline`.
 | Key | Assigned by |
 |---|---|
 | `task:<scheduled_tasks.id>` | scheduler agent sender and every orchestrator inject (online and autospawn) through the resolver: one budget per orchestrator |
-| `triage:<userId>:<application_uuid>` | scheduler triage sender (one budget per account and Coolify application; rows under the old shared `triage:<application_uuid>` key move to their own account's key on its next triage run or counter list) |
+| `triage:<userId>:<application_uuid>` | scheduler triage sender (one budget per account and Coolify application; rows under the old shared `triage:<application_uuid>` key move to their own account's key on its next triage run or counter list; a reset another account made on the old shared key does not carry over, so a count can come out higher) |
 | `heal:<userId>:<repo>` | `POST /api/sessions/heal` |
 | `session:<id>` | where no task exists |
 
