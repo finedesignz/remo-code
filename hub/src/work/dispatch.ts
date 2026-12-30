@@ -424,7 +424,7 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
     case 'dropped_busy':
       return { kind: 'skipped', reason: 'session_busy' }
     case 'skipped':
-      return { kind: 'skipped', reason: outcome.reason, ...(deferred && { deferred }) }
+      return { kind: 'skipped', reason: outcome.reason, ...(deferred ? { deferred: true } : {}) }
     case 'failed':
       return { kind: 'failed', reason: outcome.reason }
   }

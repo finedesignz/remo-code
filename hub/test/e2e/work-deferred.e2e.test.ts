@@ -196,6 +196,55 @@ maybeDescribe('deferred work e2e', () => {
     expect(await reapStaleWork()).toContain(workId)
   })
 
+  test('an item waiting behind a long turn is not timed out, and its clock restarts when sent', async () => {
+    const sent: string[] = []
+    registerChannel(h.sessionId, h.userId, { send: (m: string) => sent.push(m), close() {}, data: {} } as any)
+    try {
+      const head = await seed(5, 'claimed')
+      const waiter = await seed(5, 'claimed')
+      expect(await dispatch(head.workId)).toEqual({ kind: 'dispatched' })
+      expect(await dispatch(waiter.workId)).toEqual({ kind: 'queued' })
+      // Both were claimed long ago; the first has also been running for that long.
+      await h.sql`UPDATE scheduled_tasks SET payload = payload
+        || jsonb_build_object('completed_at', to_jsonb(now() - interval '2 hours'))
+        WHERE id IN (${head.taskId!}, ${waiter.taskId!})`
+      await h.sql`UPDATE work_runs SET created_at = now() - interval '2 hours' WHERE id IN (${head.workId}, ${waiter.workId})`
+      await engage() // a held waiter is not re-armed while the pipeline still has it
+      const reaped = await reapStaleWork()
+      expect(reaped).not.toContain(waiter.workId)
+      expect(reaped).not.toContain(head.workId) // sent a moment ago
+      expect(await enabled(waiter.taskId!)).toBe(false)
+      await h.sql`DELETE FROM automation_kill_switch WHERE user_id = ${h.userId}`
+      await onSessionReply(h.sessionId, 'done')
+      await new Promise((r) => setTimeout(r, 300))
+      expect(sent.filter((m) => m.includes('user_message'))).toHaveLength(2)
+      expect(await reapStaleWork()).not.toContain(waiter.workId)
+      expect(await status(waiter.workId)).toBe('dispatched')
+      await h.sql`UPDATE work_runs SET dispatched_at = now() - interval '46 minutes' WHERE id = ${waiter.workId}`
+      expect(await reapStaleWork()).toContain(waiter.workId)
+      await onSessionReply(h.sessionId, 'done')
+    } finally {
+      unregisterChannel(h.sessionId)
+    }
+  })
+
+  test('an item that has waited longer than a day is timed out and never sent', async () => {
+    const sent: string[] = []
+    registerChannel(h.sessionId, h.userId, { send: (m: string) => sent.push(m), close() {}, data: {} } as any)
+    try {
+      const head = await seed(5, 'claimed')
+      const waiter = await seed(25 * 60, 'claimed', 25 * 60)
+      expect(await dispatch(head.workId)).toEqual({ kind: 'dispatched' })
+      expect(await dispatch(waiter.workId)).toEqual({ kind: 'queued' })
+      expect(await reapStaleWork()).toContain(waiter.workId)
+      await onSessionReply(h.sessionId, 'done')
+      await new Promise((r) => setTimeout(r, 300))
+      expect(sent.filter((m) => m.includes('user_message'))).toHaveLength(1)
+    } finally {
+      unregisterChannel(h.sessionId)
+    }
+  })
+
   test('a waiter whose item closed while it queued is never sent', async () => {
     const sent: string[] = []
     registerChannel(h.sessionId, h.userId, { send: (m: string) => sent.push(m), close() {}, data: {} } as any)

@@ -9,6 +9,8 @@
  * reply landing the instant after a reap writes nothing — exactly one winner.
  */
 import { deferWork, finalizeWork, loadOpenWorkRuns } from '../db/work-dal.ts'
+import { getGraceBuffer } from '../dispatch/grace.ts'
+import { isTokenLiveAnywhere } from '../dispatch/pipeline.ts'
 import { verifyingNow } from './verifying.ts'
 
 function parsePositiveIntEnv(raw: string | undefined, fallback: number): number {
@@ -27,6 +29,13 @@ export function workMaxMs(): number {
   return parsePositiveIntEnv(process.env.REMO_WORK_MAX_MS, 2_700_000)
 }
 
+/**
+ * Longest an unsent item may wait in this process (queued behind the session's other runs, or parked
+ * for a reconnect) before it is timed out. A released backlog takes its turn one at a time, so this
+ * is far above the run ceiling.
+ */
+const WAITING_MAX_MS = 24 * 60 * 60 * 1000
+
 /** Sweep cadence. Default 60s. */
 export function workReaperIntervalMs(): number {
   return parsePositiveIntEnv(process.env.REMO_WORK_REAPER_INTERVAL_MS, 60_000)
@@ -37,12 +46,15 @@ export interface WorkReaperDeps {
   finalizeWork: typeof finalizeWork
   deferWork: typeof deferWork
   isHalted: (args: { userId: string; sessionId: string }) => Promise<boolean>
+  /** True while the dispatch pipeline still holds this item and can send it. */
+  isWaiting: (workId: string) => boolean
 }
 
 const REAL_DEPS: WorkReaperDeps = {
   loadOpenWorkRuns,
   finalizeWork,
   deferWork,
+  isWaiting: (workId) => isTokenLiveAnywhere(workId) || getGraceBuffer().has(workId),
   isHalted: async (args) =>
     (await (await import('../dispatch/automation-controls.ts')).isAutomationHalted(args)).halted,
 }
@@ -68,8 +80,13 @@ export async function reapStaleWork(
     if (!(now - row.created_at_ms >= ceiling)) continue
     if (verifyingNow.has(row.id)) continue
     try {
-      // Claimed but never sent (parked, or waiting behind another run) while halted: hold it.
+      // A waiting item is not hung. Nor is it re-armed: the pipeline still holds it, and a halt is
+      // handled when its turn comes (`markSkipped` / `onParkExpire` defer it then).
+      const waiting = row.status === 'queued' && d.isWaiting(row.id)
+      if (waiting && now - row.created_at_ms < Math.max(ceiling, WAITING_MAX_MS)) continue
+      // Claimed, never sent and no longer held by the pipeline, while halted: hold it.
       if (
+        !waiting &&
         row.status === 'queued' &&
         (await d.isHalted({ userId: row.user_id, sessionId: row.session_id })) &&
         (await d.deferWork(row.id, row.user_id))

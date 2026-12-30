@@ -189,7 +189,8 @@ export async function getWorkRun(workId: string, userId: string): Promise<WorkRu
 /** True when this call is the one that moved the row from `queued` to `dispatched`. */
 export async function markWorkDispatched(workId: string): Promise<boolean> {
   const rows = await sql<{ id: string }[]>`
-    UPDATE work_runs SET status = 'dispatched' WHERE id = ${workId} AND status = 'queued' RETURNING id
+    UPDATE work_runs SET status = 'dispatched', dispatched_at = now()
+     WHERE id = ${workId} AND status = 'queued' RETURNING id
   `
   return rows.length > 0
 }
@@ -337,7 +338,8 @@ export async function deferWork(workId: string, userId: string, beforeSend = fal
  *
  * A `queued` item whose one-time task is still enabled has not been started (the kill switch holds
  * it), so it is left out. Once the task is claimed the clock runs from the claim (`completed_at`),
- * not from when the email arrived, or a released item would be reaped the moment it started.
+ * and once the prompt is sent from `dispatched_at`, not from when the email arrived, or a released
+ * item would be reaped the moment it started.
  * `completed_at` is parsed here and not cast in SQL: a task payload is user-editable, and one bad
  * value must not stop the sweep for everyone.
  */
@@ -352,7 +354,7 @@ export async function loadOpenWorkRuns(): Promise<
     created_at_ms: string; claimed_at: string | null
   }[]>`
     SELECT w.id, w.user_id, w.session_id, w.status,
-           EXTRACT(EPOCH FROM w.created_at) * 1000 AS created_at_ms,
+           EXTRACT(EPOCH FROM GREATEST(w.created_at, w.dispatched_at)) * 1000 AS created_at_ms,
            t.payload->>'completed_at' AS claimed_at
       FROM work_runs w
       LEFT JOIN scheduled_tasks t

@@ -30,11 +30,9 @@ mock.module('../src/scheduler/dispatcher.ts', () => ({
   },
 }))
 
-const rearmed: string[] = []
-mock.module('../src/db/scheduled-tasks-dal.ts', () => ({
-  rearmOnceTask: async (id: string) => { rearmed.push(id); return true },
-}))
+const deferred: string[] = []
 mock.module('../src/db/work-dal.ts', () => ({
+  deferWork: async (workId: string, userId: string) => { deferred.push(`${workId}:${userId}`); return true },
   getWorkRun: async () => state.workRun,
   findWorkSite: async () => state.site,
 }))
@@ -107,18 +105,18 @@ describe('sendWorkTask — thin adapter over dispatchWork', () => {
 
   test('QC R4: halted dispatch re-arms ONLY when this run claimed the once-task', async () => {
     state.dispatchOutcome = { kind: 'skipped', reason: 'automation_halted:user' }
-    rearmed.length = 0
+    deferred.length = 0
     await sendWorkTask(task(), ctx)
-    expect(rearmed).toEqual([])
+    expect(deferred).toEqual([])
     await sendWorkTask(task(), { ...ctx, onceClaimed: true })
-    expect(rearmed).toEqual(['task-work-1'])
+    expect(deferred).toEqual(['work-1:user-1'])
   })
 
   test('a dispatch that already deferred the item is not re-armed again', async () => {
     state.dispatchOutcome = { kind: 'skipped', reason: 'automation_halted:user', deferred: true }
-    rearmed.length = 0
+    deferred.length = 0
     await sendWorkTask(task(), { ...ctx, onceClaimed: true })
-    expect(rearmed).toEqual([])
+    expect(deferred).toEqual([])
     expect(state.finalized).toEqual([{ runId: 'run-1', status: 'skipped', error: 'automation_halted:user' }])
   })
 
