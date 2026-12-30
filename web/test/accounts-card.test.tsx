@@ -106,6 +106,8 @@ describe('AccountsCard', () => {
     await render(<AccountsCard token="t" ownId="me" />)
     await click(byLabel('Enable off@example.com')!)
     expect(host.querySelector('[role="alert"]')!.textContent).toContain('sign in again')
+    // A failed change still re-reads, so a half-stored one shows.
+    expect(calls.filter((c) => c === 'GET /api/admin/users')).toHaveLength(2)
   })
 })
 
