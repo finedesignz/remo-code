@@ -45,6 +45,7 @@ import type { ChatMessage } from '../hooks/useChat'
 import type { CodeSession } from '../hooks/useSessions'
 import { useSessions } from '../hooks/useSessions'
 import { repoSessionList } from '../lib/session-list'
+import { SharedTreeBadge } from './SharedTreeBadge'
 
 const ACTIVE_CELL_KEY = (tabId: string) => `grid:lastActiveCell:${tabId}`
 
@@ -263,6 +264,9 @@ export function GridPage({ token, tabId: tabIdFromUrl }: Props) {
     () => new Map(allSessions.filter(s => s.cloud_session_id).map(s => [s.id, s.cloud_session_id as string])),
     [allSessions],
   )
+  const treeSharers = useMemo(() => new Map(allSessions.map(s => [s.id, s.shares_tree_with])), [allSessions])
+  // Tab membership rows carry the name from when the tab was loaded.
+  const liveSessions = useMemo(() => new Map(allSessions.map(s => [s.id, s])), [allSessions])
   const orchestratorId = useMemo(
     () => allSessions.find((s) => s.is_orchestrator)?.id ?? null,
     [allSessions],
@@ -320,7 +324,8 @@ export function GridPage({ token, tabId: tabIdFromUrl }: Props) {
       }
     }
     return sorted.slice(0, MAX_CELLS_PER_TAB)
-  }, [activeTab, orchestratorId])
+      .map((s) => ({ ...s, name: liveSessions.get(s.session_id)?.name ?? s.name }))
+  }, [activeTab, orchestratorId, liveSessions])
 
   const overflowCount = (activeTab?.sessions.length ?? 0) - visibleSessions.length
 
@@ -640,6 +645,7 @@ export function GridPage({ token, tabId: tabIdFromUrl }: Props) {
                   wsConnected={connected}
                   seedMessages={seedByTab[activeTabId!]?.[s.session_id]}
                   unreadCount={unreadBySession[s.session_id] ?? 0}
+                  sharesTreeWith={treeSharers.get(s.session_id)}
                   ptyInteractive={ptyInteractive && !cloudSessionIds.has(s.session_id)}
                 />
               ))}
@@ -656,7 +662,10 @@ export function GridPage({ token, tabId: tabIdFromUrl }: Props) {
                 status: s.status,
                 last_activity: null,
                 created_at: '',
+                session_handle: liveSessions.get(s.session_id)?.session_handle,
+                name_is_custom: liveSessions.get(s.session_id)?.name_is_custom,
                 cloud_session_id: cloudSessionIds.get(s.session_id) ?? null,
+                shares_tree_with: treeSharers.get(s.session_id),
               }))}
               subscribe={subscribe}
               send={send}
@@ -868,11 +877,12 @@ interface GridCellProps {
   wsConnected: boolean
   seedMessages?: ChatMessage[]
   unreadCount?: number
+  sharesTreeWith?: number
   /** When true, render the raw-terminal TerminalSurface (same as single view) instead of ChatSurface. */
   ptyInteractive?: boolean
 }
 
-function GridCell({ sessionRef, isActive, onActivate, onRemove, canRemove = true, moveTargets = [], onMove, subscribe, send, connectionId, token, wsConnected, seedMessages, unreadCount = 0, ptyInteractive = false }: GridCellProps) {
+function GridCell({ sessionRef, isActive, onActivate, onRemove, canRemove = true, moveTargets = [], onMove, subscribe, send, connectionId, token, wsConnected, seedMessages, unreadCount = 0, sharesTreeWith, ptyInteractive = false }: GridCellProps) {
   const isOnline = sessionRef.status === 'online' || sessionRef.status === 'thinking'
   return (
     <div
@@ -894,6 +904,7 @@ function GridCell({ sessionRef, isActive, onActivate, onRemove, canRemove = true
         <span className="text-xs font-medium text-[var(--text-primary)] truncate flex-1" title={sessionRef.project_dir ?? sessionRef.name}>
           {sessionRef.name}
         </span>
+        <SharedTreeBadge count={sharesTreeWith} />
         {unreadCount > 0 && !isActive && (
           <span
             className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 rounded-full bg-blue-500/20 ring-1 ring-blue-400/40 text-[10px] font-semibold text-blue-300 tabular-nums"
