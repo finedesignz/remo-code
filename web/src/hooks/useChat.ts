@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { recordUserMessage } from '../lib/lastUserMsg'
+import { mergeHistory } from '../lib/merge-history'
 
 export interface ChatMessage {
   id: string
@@ -64,13 +65,18 @@ export function useChat(
       headers: { Authorization: `Bearer ${token}` },
       credentials: 'include',
     })
-      .then(r => r.ok ? r.json() : [])
-      .then(data => {
-        cacheRef.current[sid] = data
+      .then(r => {
+        // A failed refetch must not blank a conversation that is already on screen.
+        if (!r.ok) throw new Error(`history ${r.status}`)
+        return r.json()
+      })
+      .then((data: ChatMessage[]) => {
         // Only apply if user is still on this session
         if (activeSessionRef.current === sid) {
-          setMessages(data)
+          setMessages(prev => (cacheRef.current[sid] = mergeHistory(prev, data, sid)))
           setLoading(false)
+        } else {
+          cacheRef.current[sid] = mergeHistory(cacheRef.current[sid] ?? [], data, sid)
         }
       })
       .catch(() => {
@@ -116,9 +122,14 @@ export function useChat(
 
   // Refetch on WS reconnect (covers text_delta events missed during the
   // disconnect window). connectionId changes on every reconnect.
+  const lastConnectionRef = useRef(connectionId)
   useEffect(() => {
+    const previous = lastConnectionRef.current
+    lastConnectionRef.current = connectionId
     if (!activeSessionId || connectionId === 0) return
-    fetchMessages({ throttle: true })
+    // Only the first connection may reuse a fetch from moments ago: one made before a
+    // reconnect cannot contain what was sent while the socket was down.
+    fetchMessages({ throttle: previous === 0 || previous === connectionId })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connectionId])
 
