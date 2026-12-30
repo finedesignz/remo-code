@@ -35,7 +35,7 @@ const stub: Stub = { focusCount: 0, blurCount: 0 }
 
 mock.module('@xterm/xterm', () => ({
   Terminal: class {
-    textarea: any = { setAttribute() {}, blur() { stub.blurCount++ } }
+    textarea: any = { setAttribute() {}, addEventListener() {}, removeEventListener() {}, blur() { stub.blurCount++ } }
     cols = 80
     rows = 24
     get buffer() { return { active: { baseY: 0, type: 'normal' } } }

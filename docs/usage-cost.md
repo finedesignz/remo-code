@@ -274,9 +274,10 @@ checked against 2.1.358). Each emitter follows its own process there, using the 
 - A transcript is tailed by one emitter at a time. Two terminals in one conversation count it once.
 - A pid that never registers (a Windows `claude.cmd` shim) falls back after 5 seconds to the processes started in the
   same directory since, in start order. More such processes than waiting sessions: warn and count nothing.
-- A CLI too old to write the registry falls back to locating a file created since the spawn, for 60 seconds. With
-  several sessions waiting in one directory, tokens can then be credited to the wrong one of them, never lost or
-  counted twice.
+- A CLI too old to write the registry falls back to locating a file created since the spawn, for 60 seconds, only
+  while the host has no registry file at all. With several sessions waiting in one directory, tokens can then be
+  credited to the wrong one of them, never counted twice. With any registry file present, its tokens are not counted
+  and the supervisor logs a warning.
 
 The daily ceiling needs nothing per session: `getTodayTokenTotal` sums the user's rows whatever session they carry, and
 the pre-flight below checks that sum on every prompt submit. A second terminal on a repo can therefore be opened while
