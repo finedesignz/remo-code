@@ -8,7 +8,15 @@ dist/
 .DS_Store
 Thumbs.db
 *.tsbuildinfo
-.claude/
+# Claude Code local state stays ignored; only shared settings and the warn-only
+# agent guard hooks are committed.
+**/.claude/*
+!/.claude/settings.json
+!/.claude/hooks/
+/.claude/hooks/*
+!/.claude/hooks/agent-guards/
+/.claude/hooks/agent-guards/*
+!/.claude/hooks/agent-guards/*.mjs
 .mcp.json
 supabase/.temp/
 .worktrees/

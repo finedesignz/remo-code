@@ -19,10 +19,13 @@ export interface CoolifyConfig {
 }
 
 /** Read Coolify config from env. Returns null when COOLIFY_TOKEN is unset. */
-export function coolifyConfigFromEnv(): CoolifyConfig | null {
-  const token = process.env.COOLIFY_TOKEN
+export function coolifyConfigFromEnv(
+  env: Record<string, string | undefined> = process.env,
+): CoolifyConfig | null {
+  // Requests add the auth scheme and API prefix themselves.
+  const token = env.COOLIFY_TOKEN?.trim().replace(/^Bearer(?:\s+|$)/i, '')
   if (!token) return null
-  const baseUrl = (process.env.COOLIFY_BASE_URL || DEFAULT_BASE).replace(/\/+$/, '')
+  const baseUrl = (env.COOLIFY_BASE_URL || DEFAULT_BASE).trim().replace(/\/+$/, '').replace(/\/api\/v1$/, '')
   return { token, baseUrl }
 }
 

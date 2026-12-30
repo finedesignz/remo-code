@@ -10,6 +10,8 @@ export type ProcState = 'idle' | 'starting' | 'running' | 'stopping' | 'crashed'
 export interface RunSpec {
   runId: string
   repoPath: string
+  /** MSESS-03: hub-minted UUID of an extra session on this repo. Absent = the repo's primary session. */
+  sessionHandle?: string
   branch: string | null
   initialPrompt: string | null
   apiKey: string
@@ -48,6 +50,8 @@ export type BreakerState = 'open' | 'half_open'
 
 export interface BreakerSnapshotEntry {
   repo_path: string
+  /** Set only when the breaker belongs to an extra session, not the repo's primary one. */
+  session_handle?: string
   state: BreakerState
   /** ISO timestamp the breaker last opened. */
   opened_at: string
@@ -60,6 +64,8 @@ export interface BreakerSnapshotEntry {
 }
 
 interface Breaker {
+  repoPath: string
+  sessionHandle?: string
   state: BreakerState
   openedAt: number
   failedProbes: number
@@ -139,6 +145,21 @@ const SLOT_STALE_GRACE_MS = 30_000
  *  actually spawning `claude` or opening a real WS. */
 export type BridgeFactory = (opts: SessionBridgeOptions, cb: SessionBridgeCallbacks) => SessionBridge
 
+/**
+ * What makes two starts "the same session" (MSESS-03, IDENT-04). An extra session is identified by its handle; the
+ * primary one by its directory, so a repeated start for either still reuses the live runner (the 2026-06-01 leak fix)
+ * while a different session on the same directory gets its own.
+ */
+function sessionKey(spec: Pick<RunSpec, 'repoPath' | 'sessionHandle'>): string {
+  return spec.sessionHandle ? `handle:${spec.sessionHandle}` : `repo:${dirKey(spec.repoPath)}`
+}
+
+/** One key per directory, whatever the spelling: the hub may send one host path with either slash. */
+export function dirKey(path: string): string {
+  const s = path.replace(/\\/g, '/').replace(/\/+$/, '')
+  return process.platform === 'win32' ? s.toLowerCase() : s
+}
+
 interface RunInstance {
   spec: RunSpec
   bridge: SessionBridge | null
@@ -165,7 +186,8 @@ interface RunInstance {
  */
 export class ProcessManager {
   private runs = new Map<string, RunInstance>()
-  /** Circuit breakers, keyed by repoPath. Absent = closed (the healthy default). */
+  /** Circuit breakers, keyed by {@link sessionKey} so one crash-looping session never blocks its siblings.
+   *  Absent = closed (the healthy default). */
   private breakers = new Map<string, Breaker>()
   private cb: ProcessManagerCallbacks
   private cfg: SupervisorConfig
@@ -292,30 +314,47 @@ export class ProcessManager {
     }
   }
 
-  /** True if a crashed-pending-restart entry already targets this repoPath.
+  /** True if a crashed-pending-restart entry already serves this session.
    *  Prevents the N+1 race during the backoff window — the pending restart
    *  will reclaim the slot on its own. */
-  private hasCrashedPendingForRepo(repoPath: string): boolean {
+  private hasCrashedPendingForSession(key: string): boolean {
     for (const r of this.runs.values()) {
-      if (r.state === 'crashed' && r.spec.repoPath === repoPath) return true
+      if (r.state === 'crashed' && sessionKey(r.spec) === key) return true
     }
     return false
   }
 
-  /** True if an ACTIVE ('starting'/'running') entry already targets this
-   *  repoPath. Primary leak fix (2026-06-01): the scheduler/continue-dev
+  /** The ACTIVE ('starting'/'running') run already serving this session, if
+   *  any. Primary leak fix (2026-06-01): the scheduler/continue-dev
    *  rotation re-fires `session.start` for an already-active project every
    *  ~15-30 min with a FRESH run_id. Keyed only on run_id, each repeat minted a
    *  SECOND counted runner for the same project_dir (live evidence: kh-hub x2,
    *  ottolax x2 ...), pinning the cap. A repeated start for an already-active
-   *  project is a duplicate — reuse the live runner, don't mint another. */
-  private activeRunIdForRepo(repoPath: string): string | null {
+   *  project is a duplicate — reuse the live runner, don't mint another.
+   *  MSESS-03: "already active" is per session, so an extra session on the same
+   *  directory (its own handle) is not a duplicate. */
+  private activeRunIdForSession(key: string): string | null {
     for (const r of this.runs.values()) {
-      if ((r.state === 'starting' || r.state === 'running') && r.spec.repoPath === repoPath) {
+      if ((r.state === 'starting' || r.state === 'running') && sessionKey(r.spec) === key) {
         return r.spec.runId
       }
     }
     return null
+  }
+
+  /**
+   * True when any session is live on this directory, including the one being
+   * started again (`start()` refuses that as a duplicate). The caller must then
+   * leave the working tree alone: a checkout or pull would move HEAD under it.
+   * Stranded slots are evicted first, so a dead run doesn't hold the directory.
+   */
+  hasLiveSession(repoPath: string): boolean {
+    this.reconcileSlots()
+    for (const r of this.runs.values()) {
+      if (r.state === 'idle' || r.state === 'stopped') continue
+      if (dirKey(r.spec.repoPath) === dirKey(repoPath)) return true
+    }
+    return false
   }
 
   private writeAudit(
@@ -377,6 +416,7 @@ export class ProcessManager {
   inventorySnapshot(): Array<{
     runId: string
     sessionId: string | null
+    sessionHandle?: string
     cliKind: 'claude' | 'codex'
     projectDir: string
     pid: number | null
@@ -387,6 +427,7 @@ export class ProcessManager {
     const out: Array<{
       runId: string
       sessionId: string | null
+      sessionHandle?: string
       cliKind: 'claude' | 'codex'
       projectDir: string
       pid: number | null
@@ -403,6 +444,7 @@ export class ProcessManager {
       out.push({
         runId: r.spec.runId,
         sessionId: (r as any).sessionId ?? null,
+        ...(r.spec.sessionHandle ? { sessionHandle: r.spec.sessionHandle } : {}),
         cliKind: 'claude',
         projectDir: r.spec.repoPath,
         pid: r.pid,
@@ -422,9 +464,10 @@ export class ProcessManager {
    */
   circuitBreakerSnapshot(): BreakerSnapshotEntry[] {
     const out: BreakerSnapshotEntry[] = []
-    for (const [repoPath, b] of this.breakers) {
+    for (const b of this.breakers.values()) {
       out.push({
-        repo_path: repoPath,
+        repo_path: b.repoPath,
+        ...(b.sessionHandle ? { session_handle: b.sessionHandle } : {}),
         state: b.state,
         opened_at: new Date(b.openedAt).toISOString(),
         failed_probes: b.failedProbes,
@@ -449,9 +492,12 @@ export class ProcessManager {
    */
   private tripBreaker(run: RunInstance, code: number | null, reason: string) {
     const spec = run.spec
-    const prev = this.breakers.get(spec.repoPath)
+    const key = sessionKey(spec)
+    const prev = this.breakers.get(key)
     const failedProbes = prev?.state === 'half_open' ? prev.failedProbes + 1 : (prev?.failedProbes ?? 0)
     const breaker: Breaker = {
+      repoPath: spec.repoPath,
+      sessionHandle: spec.sessionHandle,
       state: 'open',
       openedAt: Date.now(),
       failedProbes,
@@ -459,7 +505,7 @@ export class ProcessManager {
       lastReason: reason,
       probeRunId: null,
     }
-    this.breakers.set(spec.repoPath, breaker)
+    this.breakers.set(key, breaker)
 
     if (prev?.timer) clearTimeout(prev.timer)
     this.setState(run, 'stopped', { runId: spec.runId, lastExit: { code, reason: 'circuit_open' } })
@@ -485,7 +531,7 @@ export class ProcessManager {
       `circuit breaker open — stopping; half-open in ${cooldown}ms (probe ${failedProbes + 1}/${CIRCUIT_MAX_PROBES})`,
       spec.runId,
     )
-    breaker.timer = setTimeout(() => this.halfOpen(spec.repoPath), cooldown)
+    breaker.timer = setTimeout(() => this.halfOpen(key), cooldown)
     ;(breaker.timer as any)?.unref?.()
   }
 
@@ -504,8 +550,8 @@ export class ProcessManager {
    * the probe can never spend outside the gate chain. It closes the breaker if the
    * CLI spawns, and re-opens it (longer cooldown, +1 failed probe) if it crashes.
    */
-  private halfOpen(repoPath: string) {
-    const breaker = this.breakers.get(repoPath)
+  private halfOpen(key: string) {
+    const breaker = this.breakers.get(key)
     if (!breaker) return
     breaker.timer = null
     breaker.state = 'half_open'
@@ -518,7 +564,7 @@ export class ProcessManager {
     // crash history that costs nothing to keep.
     this.cb.onLog(
       'warn',
-      `circuit breaker half-open for ${repoPath} — the next hub-dispatched start is admitted as the probe (no synthetic spawn, no prompt replay)`,
+      `circuit breaker half-open for ${breaker.repoPath} — the next hub-dispatched start is admitted as the probe (no synthetic spawn, no prompt replay)`,
     )
   }
 
@@ -529,19 +575,19 @@ export class ProcessManager {
    * attributed to the probe by `onExit` → `tripBreaker` → `failedProbes + 1`) and
    * only CLOSES once the probe has stayed up for CIRCUIT_PROBE_HEALTHY_MS.
    */
-  private noteProbeSpawned(repoPath: string, runId: string) {
-    const breaker = this.breakers.get(repoPath)
+  private noteProbeSpawned(key: string, runId: string) {
+    const breaker = this.breakers.get(key)
     if (!breaker || breaker.state !== 'half_open') return
     if (breaker.probeRunId !== runId) return
     if (breaker.timer) clearTimeout(breaker.timer)
     const healthyMs = this.circuitProbeHealthyMs ?? CIRCUIT_PROBE_HEALTHY_MS
     breaker.timer = setTimeout(() => {
       // Still the same probe, still half_open, still alive → genuinely healthy.
-      const b = this.breakers.get(repoPath)
+      const b = this.breakers.get(key)
       if (!b || b.state !== 'half_open' || b.probeRunId !== runId) return
       const run = this.runs.get(runId)
       if (!run || (run.state !== 'running' && run.state !== 'starting')) return
-      this.closeBreaker(repoPath, `probe run ${runId} survived ${healthyMs}ms`)
+      this.closeBreaker(key, `probe run ${runId} survived ${healthyMs}ms`)
     }, healthyMs)
     ;(breaker.timer as any)?.unref?.()
   }
@@ -592,7 +638,7 @@ export class ProcessManager {
     const run = this.runs.get(runId)
     this.runs.delete(runId)
     if (!run) return
-    const breaker = this.breakers.get(run.spec.repoPath)
+    const breaker = this.breakers.get(sessionKey(run.spec))
     if (breaker && breaker.probeRunId === runId) {
       breaker.probeRunId = null
       if (breaker.timer) {
@@ -607,13 +653,13 @@ export class ProcessManager {
     }
   }
 
-  /** Close + forget the breaker for a repo (probe survived the health window). */
-  private closeBreaker(repoPath: string, why: string) {
-    const breaker = this.breakers.get(repoPath)
+  /** Close + forget a session's breaker (probe survived the health window). */
+  private closeBreaker(key: string, why: string) {
+    const breaker = this.breakers.get(key)
     if (!breaker) return
     if (breaker.timer) clearTimeout(breaker.timer)
-    this.breakers.delete(repoPath)
-    this.cb.onLog('info', `circuit breaker closed — ${repoPath}: ${why}`)
+    this.breakers.delete(key)
+    this.cb.onLog('info', `circuit breaker closed — ${breaker.repoPath}: ${why}`)
   }
 
   /**
@@ -701,7 +747,8 @@ export class ProcessManager {
     // looping). A HALF-OPEN breaker lets exactly this probe through. The breaker
     // self-heals on its own cooldown timer, and its state is pushed to the hub in
     // the session_inventory frame — it can no longer fail silently.
-    const breaker = this.breakers.get(spec.repoPath)
+    const key = sessionKey(spec)
+    const breaker = this.breakers.get(key)
     if (breaker && breaker.state === 'open') {
       this.cb.onLog('warn', `Refusing start — circuit breaker open for ${spec.repoPath}`, spec.runId)
       this.cb.onStateChange('stopped', {
@@ -743,10 +790,10 @@ export class ProcessManager {
         },
       }
     }
-    // Don't race a crashed-pending-restart entry for the same repo — its
+    // Don't race a crashed-pending-restart entry for the same session — its
     // backoff timer will reclaim the slot. Treat as duplicate to keep the
     // N+1 window during backoff closed.
-    if (this.hasCrashedPendingForRepo(spec.repoPath)) {
+    if (this.hasCrashedPendingForSession(key)) {
       this.cb.onLog('warn', `Refusing start for repo with crashed-pending restart: ${spec.repoPath}`, spec.runId)
       // Tell the hub THIS run was refused (like every other rejection path), so it
       // closes the run row with the real reason instead of leaving it open until the
@@ -768,9 +815,9 @@ export class ProcessManager {
     // Primary leak fix: a repeated start for an already-active project (fresh
     // run_id, same project_dir) is a duplicate — reject instead of minting a
     // second counted runner. The live runner already serves that project.
-    const activeForRepo = this.activeRunIdForRepo(spec.repoPath)
-    if (activeForRepo && activeForRepo !== spec.runId) {
-      this.cb.onLog('warn', `Refusing duplicate start for already-active repo: ${spec.repoPath} (active run ${activeForRepo})`, spec.runId)
+    const activeRun = this.activeRunIdForSession(key)
+    if (activeRun && activeRun !== spec.runId) {
+      this.cb.onLog('warn', `Refusing duplicate start for already-active repo: ${spec.repoPath} (active run ${activeRun})`, spec.runId)
       // Report the per-run rejection for the NEW run id only (the live run is
       // untouched); see the crashed-pending branch above.
       this.cb.onStateChange('stopped', {
@@ -779,7 +826,7 @@ export class ProcessManager {
         lastExit: { code: null, reason: 'duplicate_run' },
       })
       this.writeAudit(spec, false, 'duplicate_run')
-      return { reason: 'duplicate_run', detail: { repo_path: spec.repoPath, active_run_id: activeForRepo } }
+      return { reason: 'duplicate_run', detail: { repo_path: spec.repoPath, active_run_id: activeRun } }
     }
 
     if (slots >= this.cfg.maxConcurrent) {
@@ -851,6 +898,7 @@ export class ProcessManager {
     const opts: SessionBridgeOptions = {
       runId: spec.runId,
       repoPath: spec.repoPath,
+      sessionHandle: spec.sessionHandle,
       apiKey: spec.apiKey,
       hubUrl: spec.hubUrl,
       allowDangerousSkipPermissions: allowDangerous,
@@ -863,11 +911,11 @@ export class ProcessManager {
         this.setState(run, 'running', { runId: spec.runId, repoPath: spec.repoPath, pid: run.pid ?? undefined })
         // Spawning is NOT health (a startup crash-looper spawns every time). Start
         // the probe's survival timer; the breaker only closes if it stays up.
-        this.noteProbeSpawned(spec.repoPath, spec.runId)
+        this.noteProbeSpawned(sessionKey(spec), spec.runId)
       },
       onSessionId: (sessionId) => this.noteSessionIdForRun(spec.runId, sessionId),
       onActivity: () => this.noteActivityForRun(spec.runId),
-      onExit: ({ code, reason }) => {
+      onExit: ({ code, reason, final }) => {
         if (!this.runs.has(spec.runId)) return // already finalized
         this.cb.onLog(code === 0 ? 'info' : 'error', `bridge exited code=${code} reason=${reason}`, spec.runId)
         if (run.userStop) {
@@ -881,12 +929,21 @@ export class ProcessManager {
           this.retireBridge(run)
           return
         }
+        // The hub refused this session handle for good. Restarting would only repeat the refusal, and the run must
+        // never come back without its handle (that would take over the repo's primary session). 'idle', not
+        // 'stopped': the hub reads an unlisted 'stopped' reason as the whole supervisor going down.
+        if (final) {
+          this.setState(run, 'idle', { runId: spec.runId, lastExit: { code, reason } })
+          this.forgetRun(spec.runId, reason)
+          this.retireBridge(run)
+          return
+        }
         // Crash path — apply circuit-breaker + restart cap.
         run.recentCrashes.push(Date.now())
         run.recentCrashes = run.recentCrashes.filter((t) => Date.now() - t < CIRCUIT_WINDOW_MS)
         // A crashing HALF-OPEN probe re-opens the breaker immediately (the whole
         // point of the probe is one attempt), without re-earning the threshold.
-        const probing = this.breakers.get(spec.repoPath)?.state === 'half_open'
+        const probing = this.breakers.get(sessionKey(spec))?.state === 'half_open'
         if (probing || run.recentCrashes.length >= CIRCUIT_THRESHOLD) {
           this.tripBreaker(run, code, reason)
           return
