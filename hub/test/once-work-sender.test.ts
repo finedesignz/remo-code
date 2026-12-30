@@ -114,6 +114,14 @@ describe('sendWorkTask — thin adapter over dispatchWork', () => {
     expect(rearmed).toEqual(['task-work-1'])
   })
 
+  test('a dispatch that already deferred the item is not re-armed again', async () => {
+    state.dispatchOutcome = { kind: 'skipped', reason: 'automation_halted:user', deferred: true }
+    rearmed.length = 0
+    await sendWorkTask(task(), { ...ctx, onceClaimed: true })
+    expect(rearmed).toEqual([])
+    expect(state.finalized).toEqual([{ runId: 'run-1', status: 'skipped', error: 'automation_halted:user' }])
+  })
+
   test('failed dispatch → run finalized failed WITH the reason', async () => {
     state.dispatchOutcome = { kind: 'failed', reason: 'agent_send_failed' }
     await sendWorkTask(task(), ctx)

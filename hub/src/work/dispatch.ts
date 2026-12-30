@@ -48,7 +48,8 @@ import { parseWorkOutput } from './result-schema.ts'
 export type WorkDispatchOutcome =
   | { kind: 'dispatched' }
   | { kind: 'queued' }
-  | { kind: 'skipped'; reason: string }
+  /** `deferred`: the row and its task are already back on the queue; do not re-arm again. */
+  | { kind: 'skipped'; reason: string; deferred?: boolean }
   | { kind: 'failed'; reason: string }
 
 export interface DispatchWorkInput {
@@ -299,6 +300,7 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
   // True while THIS attempt is the one that marked the row `dispatched` and may undo it. A
   // refusal of any other attempt says nothing about a turn that was already sent.
   let marked = false
+  let deferred = false
   const store: RunStore = {
     // The work row already exists (the route inserted it so the caller gets an id
     // immediately), so the pipeline's finalize key IS the work id.
@@ -310,7 +312,10 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
       // that can be refused (first attempt, grace replay, promoted waiter).
       const mine = marked
       marked = false
-      if (reason.startsWith('automation_halted:') && (await deferWork(workId, userId, mine))) return
+      if (reason.startsWith('automation_halted:') && (await deferWork(workId, userId, mine))) {
+        deferred = true
+        return
+      }
       await finalizeWork(workId, 'skipped', { reason }, mine ? 'dispatched' : 'queued')
     },
     async markDispatched() {
@@ -419,7 +424,7 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
     case 'dropped_busy':
       return { kind: 'skipped', reason: 'session_busy' }
     case 'skipped':
-      return { kind: 'skipped', reason: outcome.reason }
+      return { kind: 'skipped', reason: outcome.reason, ...(deferred && { deferred }) }
     case 'failed':
       return { kind: 'failed', reason: outcome.reason }
   }

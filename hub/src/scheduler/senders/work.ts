@@ -81,7 +81,8 @@ export async function sendWorkTask(task: ScheduledTask, ctx: RunCtxLike): Promis
       // PTYCAP-04-06 (panel F-4): a kill-switch refusal of a CLAIMED one-time work task must
       // not burn the client's work. Restore the claim (the once-due sweep re-fires it after
       // release); this attempt's run is recorded as skipped, never as completed work.
-      if (ctx.onceClaimed === true && outcome.reason.startsWith('automation_halted:')) {
+      // Not after a deferral: the task is already re-armed, and a sweep may have claimed it since.
+      if (ctx.onceClaimed === true && !outcome.deferred && outcome.reason.startsWith('automation_halted:')) {
         try { await rearmOnceTask(task.id) } catch (err: any) {
           console.error(`[scheduler.work] once re-arm failed task=${task.id}: ${err?.message ?? err}`)
         }

@@ -103,7 +103,7 @@ maybeDescribe('deferred work e2e', () => {
   test('a halt after the claim keeps the item queued and re-arms its task', async () => {
     const { workId, taskId } = await seed(5, 'claimed')
     await engage()
-    expect(await dispatch(workId)).toEqual({ kind: 'skipped', reason: 'automation_halted:user' })
+    expect(await dispatch(workId)).toEqual({ kind: 'skipped', reason: 'automation_halted:user', deferred: true })
     expect(await status(workId)).toBe('queued')
     expect(await enabled(taskId!)).toBe(true)
     // A second refusal (a grace replay, a promoted waiter) must not finalize it either.
