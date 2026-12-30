@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { hubFetch } from '../lib/api'
 
 export interface AgentInfo {
@@ -184,19 +184,30 @@ export function useSessions(
   // websocket. These helpers swallow HubFetchError into a small typed result
   // so callers can branch on `error` strings without try/catch noise.
 
+  // Creates with no answer yet, so a retry with the same choices reuses its request_id.
+  const unanswered = useRef(new Map<string, string>())
+
   // MSESS-09 — creates another session on the repo of `baseId`; launchSession starts it.
   const createRepoSession = useCallback(async (
     baseId: string,
     body: NewSessionInput,
   ): Promise<{ ok: true; id: string } | { ok: false; error: string; cap?: number; scope?: string }> => {
     if (!token) return { ok: false, error: 'unauthorized' }
+    const key = `${baseId}:${JSON.stringify(body)}`
+    const request_id = unanswered.current.get(key) ?? crypto.randomUUID()
+    unanswered.current.set(key, request_id)
     try {
-      const r = await hubFetch<{ session_id: string }>(token, `/api/sessions/${baseId}/additional`, { method: 'POST', json: body })
+      const r = await hubFetch<{ session_id: string }>(token, `/api/sessions/${baseId}/additional`, { method: 'POST', json: { ...body, request_id } })
+      unanswered.current.delete(key)
       return { ok: true, id: r.session_id }
     } catch (err: any) {
-      return { ok: false, error: (err?.body?.error as string) ?? 'unknown', cap: err?.body?.cap, scope: err?.body?.scope }
+      const code = err?.body?.error
+      // No refusal from the hub (network, proxy timeout): the session may exist. Show it if so.
+      if (typeof code !== 'string') { void fetchSessions(); return { ok: false, error: 'no_answer' } }
+      unanswered.current.delete(key)
+      return { ok: false, error: code, cap: err.body.cap, scope: err.body.scope }
     }
-  }, [token])
+  }, [token, fetchSessions])
 
   const launchSession = useCallback(async (
     id: string,

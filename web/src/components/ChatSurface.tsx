@@ -236,6 +236,8 @@ export function ChatSurface(props: ChatSurfaceProps) {
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([])
   const [sendError, setSendError] = useState<string | null>(null)
   const submittingRef = useRef(false)
+  /** Set while attachments are read, so the text being sent cannot be edited. */
+  const [reading, setReading] = useState(false)
   const sessionIdRef = useRef(sessionId)
   useEffect(() => { sessionIdRef.current = sessionId; setSendError(null) }, [sessionId])
   const counterId = useId()
@@ -624,6 +626,7 @@ export function ChatSurface(props: ChatSurfaceProps) {
     if (!canSend || !sessionId || submittingRef.current) return
     submittingRef.current = true
     setSendError(null)
+    if (attachedFiles.length) setReading(true)
     try {
       await submit(sessionId)
     } catch (err) {
@@ -631,6 +634,7 @@ export function ChatSurface(props: ChatSurfaceProps) {
       if (sessionIdRef.current === sessionId) setSendError('Couldn’t read an attached file. Your message was not sent.')
     } finally {
       submittingRef.current = false
+      setReading(false)
     }
   }
 
@@ -940,6 +944,7 @@ export function ChatSurface(props: ChatSurfaceProps) {
               <textarea
                 ref={textareaRef}
                 value={input}
+                readOnly={reading}
                 onChange={e => {
                   const v = e.target.value
                   const prev = input

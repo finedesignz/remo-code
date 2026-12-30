@@ -10,6 +10,7 @@ const { act } = React
 const { createRoot } = await import('react-dom/client')
 const { NewSessionModal, newSessionError } = await import('../src/components/NewSessionModal')
 const { repoBaseSession, repoRowSessions, remoteIsRepo } = await import('../src/lib/session-list')
+const { useSessions } = await import('../src/hooks/useSessions')
 
 const REPO = { repo_key: 'github://acme/app', status: 'offline', last_activity: null, created_at: '', hostname: 'box' }
 const primary: any = { id: 'p', name: 'app', session_handle: null, project_dir: 'C:/gh/app', ...REPO }
@@ -91,5 +92,31 @@ describe('another clone of the same repo', () => {
     expect(remoteIsRepo('https://github.com/o/app-web.git', 'o/app')).toBe(false)
     expect(remoteIsRepo('git@github.com:o/app.git', 'o/app')).toBe(true)
     expect(remoteIsRepo('https://github.com/O/App/', 'o/app')).toBe(true)
+  })
+})
+
+describe('a create with no answer', () => {
+  const real = globalThis.fetch
+  afterEach(() => { (globalThis as any).fetch = real })
+  test('is retried with the same request_id, and a refusal ends that', async () => {
+    const sent: string[] = []
+    const answers: Array<() => Response> = [
+      () => { throw new TypeError('connection lost') },
+      () => Response.json({ error: 'at_capacity' }, { status: 429 }),
+      () => Response.json({ session_id: 's' }),
+    ]
+    ;(globalThis as any).fetch = async (url: string, init: any) => {
+      if (!String(url).includes('/additional')) return Response.json([])
+      sent.push(JSON.parse(init.body).request_id)
+      return answers.shift()!()
+    }
+    let api: any
+    const Host = () => { api = useSessions('t'); return null }
+    await act(async () => { root.render(React.createElement(Host)) })
+    const results: any[] = []
+    for (let i = 0; i < 3; i++) await act(async () => { results.push(await api.createRepoSession('p', { mode: 'worktree' })) })
+    expect(results.map((r) => r.error ?? r.id)).toEqual(['no_answer', 'at_capacity', 's'])
+    expect(sent[1]).toBe(sent[0])
+    expect(sent[2]).not.toBe(sent[1])
   })
 })

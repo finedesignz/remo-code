@@ -152,6 +152,17 @@ maybeDescribe('several sessions on one repo (MSESS-11)', () => {
     expect(rows.find((r) => r.id === primaryId)?.tree_base_dir).toBeNull()
   })
 
+  test('a create repeated with the same request_id makes one session', async () => {
+    connectSupervisor()
+    const body = { mode: 'same_dir', acknowledge_shared_tree: true, request_id: randomUUID() }
+    const create = () => call('POST', `/api/sessions/${primaryId}/additional`, body)
+    const [a, b] = await Promise.all([create(), create()])
+    const c = await create()
+    expect(a.status).toBeLessThan(300)
+    expect([b.body.session_id, c.body.session_id]).toEqual([a.body.session_id, a.body.session_id])
+    expect((await h.sql`SELECT id FROM sessions WHERE user_id = ${h.userId}`).length).toBe(2)
+  })
+
   test('QC-01: two sockets on one directory get two sessions, two runs and two histories', async () => {
     const extra = await addSession()
     const a = await connectAgent()

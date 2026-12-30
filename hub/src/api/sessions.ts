@@ -255,19 +255,43 @@ const AdditionalSessionBody = z.object({
   branch: z.string().trim().min(1).max(200).optional(),
   name: SessionName.optional(),
   acknowledge_shared_tree: z.boolean().default(false),
+  /** The same value on a retry, so a create whose answer was lost is not made twice. */
+  request_id: z.string().uuid().optional(),
 })
+
+// Creates by user, base session and request_id. In memory: the hub is one process, and a restart only
+// loses the protection for a retry that spans it. A refusal is forgotten, so it can be tried again.
+const CREATE_REQUEST_TTL_MS = 10 * 60_000
+const createRequests = new Map<string, ReturnType<typeof createRepoSession>>()
+
+function createOnce(key: string, create: () => ReturnType<typeof createRepoSession>) {
+  const seen = createRequests.get(key)
+  if (seen) return seen
+  const made = create()
+  createRequests.set(key, made)
+  const forget = () => { createRequests.delete(key) }
+  made.then((r) => {
+    if (r.status >= 300) forget()
+    else setTimeout(forget, CREATE_REQUEST_TTL_MS).unref?.()
+  }, forget)
+  return made
+}
 
 sessions.post('/:id/additional', async (c) => {
   const parsed = AdditionalSessionBody.safeParse(await c.req.json().catch(() => ({})))
   if (!parsed.success) return c.json({ error: 'invalid_input', detail: parsed.error.issues[0]?.message }, 400)
-  const r = await createRepoSession({
-    userId: c.get('userId') as string,
-    baseSessionId: c.req.param('id'),
+  const userId = c.get('userId') as string
+  const baseSessionId = c.req.param('id')
+  const create = () => createRepoSession({
+    userId,
+    baseSessionId,
     mode: parsed.data.mode,
     branch: parsed.data.branch,
     name: parsed.data.name,
     acknowledgeSharedTree: parsed.data.acknowledge_shared_tree,
   })
+  const { request_id } = parsed.data
+  const r = await (request_id ? createOnce(`${userId}:${baseSessionId}:${request_id}`, create) : create())
   return c.json(r.body, r.status)
 })
 

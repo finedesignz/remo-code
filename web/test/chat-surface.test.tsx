@@ -251,10 +251,13 @@ test('typing while an attachment is read keeps only the new text', async () => {
   await act(async () => {
     box(v.el).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
   })
+  // Locked for the person; text added by code (dictation) is kept.
+  expect(box(v.el).readOnly).toBe(true)
   await type(v.el, 'delete the table please')
   await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
   expect(messagesSent()).toEqual(['[Attached file: a.txt]\nbody\n\ndelete the table'])
   expect(box(v.el).value).toBe('please')
+  expect(box(v.el).readOnly).toBe(false)
   await v.unmount()
 })
 
