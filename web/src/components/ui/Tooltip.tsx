@@ -6,6 +6,8 @@ export interface TooltipProps {
   label: string;
   children: ReactNode;
   className?: string;
+  /** `end` lines the tip up with the control's right edge, for controls near the right side. */
+  align?: "center" | "end";
 }
 
 /**
@@ -15,7 +17,7 @@ export interface TooltipProps {
  * wrapped control still needs its own `aria-label` — this only supplies the
  * visible/role=tooltip affordance.
  */
-export function Tooltip({ label, children, className }: TooltipProps) {
+export function Tooltip({ label, children, className, align = "center" }: TooltipProps) {
   const tipId = useId();
   const [open, setOpen] = useState(false);
 
@@ -30,7 +32,8 @@ export function Tooltip({ label, children, className }: TooltipProps) {
         id={tipId}
         role="tooltip"
         className={cn(
-          "pointer-events-none absolute left-1/2 top-full z-50 mt-1.5 -translate-x-1/2 whitespace-nowrap",
+          "pointer-events-none absolute top-full z-50 mt-1.5 whitespace-nowrap",
+          align === "end" ? "right-0" : "left-1/2 -translate-x-1/2",
           "rounded-lg border border-[var(--border-color)]/60 bg-[var(--bg-secondary)] px-2 py-1 text-[11px] text-[var(--text-secondary)] shadow-lg",
           "opacity-0 transition-opacity duration-150",
           "group-hover:opacity-100 group-focus-within:opacity-100",
