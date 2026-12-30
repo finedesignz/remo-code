@@ -83,12 +83,17 @@ for (const action of ['disable', 'enable'] as const) {
     const actorId = c.get('userId') as string;
     // Otherwise the only operator could lock themselves out for good.
     if (action === 'disable' && id.data === actorId) return c.json({ error: 'cannot_disable_self' }, 409);
-    const user = await setAccountDisabled(id.data, action === 'disable');
+    const user = await setAccountDisabled(id.data, action === 'disable', actorId);
+    if (user === 'actor_disabled') return c.json({ error: 'account_disabled' }, 403);
     if (!user) return c.json({ error: 'not_found' }, 404);
     let counts = {};
     if (action === 'disable') {
-      counts = await revokeAllUserCredentials(user.id);
-      closeSockets(user.id);
+      // The account is already refused everywhere; open sockets close even if the revoke fails.
+      try {
+        counts = await revokeAllUserCredentials(user.id);
+      } finally {
+        closeSockets(user.id);
+      }
     }
     try {
       await recordAuthEvent({

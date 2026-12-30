@@ -83,7 +83,7 @@ export function closeClientsForUser(userId: string, code: number, reason: string
   let n = 0
   for (const c of clients) {
     if (c.userId !== userId) continue
-    c.ws.close(code, reason)
+    try { c.ws.close(code, reason) } catch {}
     n++
   }
   return n

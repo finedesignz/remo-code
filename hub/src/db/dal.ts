@@ -962,7 +962,9 @@ export async function markStreamingMessagesAsInterrupted() {
 
 export async function verifyApiKey(keyHash: string) {
   const rows = await sql`
-    SELECT user_id FROM api_keys WHERE key_hash = ${keyHash} AND revoked_at IS NULL LIMIT 1
+    SELECT user_id FROM api_keys WHERE key_hash = ${keyHash} AND revoked_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = api_keys.user_id AND u.disabled_at IS NOT NULL)
+    LIMIT 1
   `;
   if (!rows[0]) return null;
   await sql`UPDATE api_keys SET last_used_at = now() WHERE key_hash = ${keyHash} AND revoked_at IS NULL`;
@@ -1000,7 +1002,9 @@ export async function verifyApiKeyFull(
 ): Promise<{ id: string; user_id: string; scopes: string[] | null; purpose: string } | null> {
   const rows = await sql<{ id: string; user_id: string; scopes: string[] | null; purpose: string }[]>`
     SELECT id, user_id, scopes, purpose FROM api_keys
-    WHERE key_hash = ${keyHash} AND revoked_at IS NULL LIMIT 1
+    WHERE key_hash = ${keyHash} AND revoked_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = api_keys.user_id AND u.disabled_at IS NOT NULL)
+    LIMIT 1
   `;
   if (!rows[0]) return null;
   await sql`UPDATE api_keys SET last_used_at = now() WHERE key_hash = ${keyHash} AND revoked_at IS NULL`;

@@ -8,6 +8,7 @@
  *
  * No retries by design — the only safety net is the offline-grace replay.
  */
+import { isAccountDisabled } from '../db/accounts-dal'
 import type { ScheduledTask, RunStatus } from '../db/scheduled-tasks-dal.ts'
 import {
   getTaskById,
@@ -288,6 +289,23 @@ async function fireTask(task: ScheduledTask, opts: FireOpts): Promise<{ runIds: 
     void onRunFinalized(task, haltRun.id, 'skipped', haltErr)
     if (!opts.skipCronUpdate) updateFireTimestamps(task.id, now)
     runIds.push(haltRun.id)
+    return { runIds }
+  }
+
+  // A disabled account runs nothing: hub-run tasks need no key or socket of theirs. No post-run actions.
+  if (await isAccountDisabled(userId)) {
+    const run = await insertRunV2({
+      task_id: task.id,
+      user_id: userId,
+      status: 'skipped',
+      scheduled_for: now,
+      target_kind: task.target_kind,
+      target_id: task.target_id,
+      triggered_by_run_id: opts.triggeredByRunId ?? null,
+      error: 'account_disabled',
+    })
+    if (!opts.skipCronUpdate) updateFireTimestamps(task.id, now)
+    runIds.push(run.id)
     return { runIds }
   }
 
