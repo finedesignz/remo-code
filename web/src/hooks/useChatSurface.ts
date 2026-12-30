@@ -167,6 +167,8 @@ export function useChatSurface({
 
       if (msg.type === 'message') {
         const incoming = msg.message as ChatMessage
+        // Apply queued deltas first, or they would be appended on top of the finished text.
+        batcher.flushSync()
         setMessages(prev => {
           const idx = prev.findIndex(m => m.id === incoming.id)
           if (idx === -1) return [...prev, incoming]

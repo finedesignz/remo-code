@@ -171,15 +171,12 @@ function sessionsOfRepo(sessions: CodeSession[], repo: RepoRef): CodeSession[] {
 }
 
 /**
- * The session another one is created from: the repo's primary on this machine, if it has one.
- * The hub creates the new session in the base session's folder, so a session that lives in one of
- * `otherClones` (another listed clone on this machine) is never used for this folder.
+ * The session another one is created from: the repo's primary that lives in this row's folder, or none.
+ * The hub creates the new session in the base session's folder, so a primary that lives anywhere else
+ * (another clone, listed or not) is never used for this row.
  */
-export function repoBaseSession(sessions: CodeSession[], repo: RepoRef, otherClones: string[] = []): CodeSession | null {
-  const own = sessionsOfRepo(sessions, repo).filter((s) => !s.session_handle)
-  return own.find((s) => samePath(s.project_dir, repo.path))
-    ?? own.find((s) => !otherClones.some((p) => !samePath(p, repo.path) && samePath(s.project_dir, p)))
-    ?? null
+export function repoBaseSession(sessions: CodeSession[], repo: RepoRef): CodeSession | null {
+  return sessionsOfRepo(sessions, repo).find((s) => !s.session_handle && samePath(s.project_dir, repo.path)) ?? null
 }
 
 /** Whether a git remote URL points at exactly this GitHub `owner/repo`. */

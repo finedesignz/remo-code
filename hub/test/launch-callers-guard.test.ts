@@ -172,7 +172,7 @@ describe('MSESS-11: every session start goes through the session caps', () => {
     })
   })
 
-  test('every session.start sender reserves a run first', () => {
+  test('every file that sends session.start also reserves a run', () => {
     // The orchestrator launcher is the exception named above.
     const senders = rel().filter((f) =>
       f !== 'ws/supervisor-protocol.ts' && f !== 'orchestrator/auto-launch.ts' && /['"`]session\.start['"`]/.test(code(f)))

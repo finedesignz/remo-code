@@ -522,7 +522,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
         status,
         lastSeen,
         sessions: repoRowSessions(sessions, { ident: repoIdent, path: l.path, hostname: activeSupervisor?.hostname ?? null }),
-        baseSessionId: repoBaseSession(sessions, { ident: repoIdent, path: l.path, hostname: activeSupervisor?.hostname ?? null }, localDeduped.filter((o) => !isWorktreeOrNonCanonicalRepo(o)).map((o) => o.path))?.id,
+        baseSessionId: repoBaseSession(sessions, { ident: repoIdent, path: l.path, hostname: activeSupervisor?.hostname ?? null })?.id,
         repoIdent,
       })
     }

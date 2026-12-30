@@ -656,7 +656,11 @@ export function ChatSurface(props: ChatSurfaceProps) {
       return
     }
     setAttachedFiles(prev => prev.filter(f => !attachedFiles.includes(f)))
-    if (inputRef.current !== input) return
+    if (inputRef.current !== input) {
+      // Typed while the files were read: take out only what was sent.
+      setInput(cur => cur.startsWith(input) ? cur.slice(input.length).trimStart() : cur)
+      return
+    }
     try { localStorage.removeItem(draftKey(target)) } catch {}
     setInput('')
     slashSuppressedRef.current = false

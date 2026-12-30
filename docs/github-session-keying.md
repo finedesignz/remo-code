@@ -144,6 +144,12 @@ A hub deploy alone does not give anyone a second running session. The supervisor
 Order: deploy the hub, release the supervisor, confirm every host reports the new version and the `session_handle`
 capability, then turn on `REMO_MSESS_UI`.
 
+**Fix before turning `REMO_MSESS_UI` on (open).** The "+" picks its base session by `sessions.hostname` (the first
+host that ever connected the repo, never updated), but the hub creates the new session on the host where the base
+session is live (`hostOf` in `hub/src/sessions/worktree.ts`). With one repo on two hosts, a "+" clicked on one
+host's page can start the session on the other, where that page does not list it. The request has to carry the
+clicked host, and the hub has to refuse (or use it) when `hostOf` resolves elsewhere.
+
 Proven before release by `hub/test/e2e/msess-multi-session.e2e.test.ts` (two sessions on one directory stay
 separate; starts, refusals, stops and a disconnect leave no open run) and by the cap guard in
 `hub/test/launch-callers-guard.test.ts`. Still to prove: two CLI processes on one path on a real host.
@@ -156,7 +162,7 @@ separate; starts, refusals, stops and a disconnect leave no open run) and by the
 - `nestByRepo` puts a repo's sessions under one sidebar heading once it has two or more. A repo with one session keeps its plain row. Cloud sessions are not nested.
 - `sessionTitle` is the label for places that show one session; `siblingLabel` is the shorter one under a repo heading.
 - `repoRowSessions` lists a repo's sessions under its row on the Connections page, for that machine only. The row's own Start and Disconnect stay with the primary; each additional session has its own.
-- The "+" on a Connections repo row (`NewSessionModal`) calls `POST /api/sessions/:id/additional` on the repo's primary (`repoBaseSession`) and then launches the new session. It shows only when the hub has `REMO_MSESS_UI` on (`GET /api/client-config` → `multi_session_ui`; default off until MSESS-05 and 06 are live), and only for a repo that already has a primary session on that machine. The web app does not yet offer to remove a session's worktree after the session is deleted.
+- The "+" on a Connections repo row (`NewSessionModal`) calls `POST /api/sessions/:id/additional` on the repo's primary (`repoBaseSession`) and then launches the new session. It shows only when the hub has `REMO_MSESS_UI` on (`GET /api/client-config` → `multi_session_ui`; default off until MSESS-05 and 06 are live), and only for a repo whose primary session on that machine lives in that row's folder. The web app does not yet offer to remove a session's worktree after the session is deleted.
 
 **Index rollout.** Uniqueness covers primaries only: `idx_sessions_user_project_primary` and `idx_sessions_user_repo_key_primary`. The stricter indexes they replaced (`idx_sessions_user_project_unique`, `idx_sessions_user_repo_key`) allowed one session per directory and repo, additional ones included, and are dropped at boot. A hub older than #582 (`b63f3f87`) cannot upsert sessions without them, so rolling back past #582 means recreating both first. That only works while no live additional session shares a directory or repo with another live session; disconnect those first.
 

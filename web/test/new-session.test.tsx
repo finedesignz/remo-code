@@ -78,11 +78,14 @@ describe('a folder with no GitHub repo', () => {
 describe('another clone of the same repo', () => {
   const base = { id: 'a', project_dir: 'D:\\a\\app', hostname: null, repo_key: 'github://o/app', session_handle: null, kind: 'repo' } as any
   const ref = { ident: 'github://o/app', path: 'D:\\b\\app', hostname: null }
-  test('does not lend its session to this folder', () => {
-    expect(repoBaseSession([base], ref, ['D:\\a\\app', 'D:\\b\\app'])).toBeNull()
+  // The scanner marks a second clone non-canonical and the page hides it, so the rule must not
+  // depend on which folders are listed.
+  test('does not lend its session to this folder, listed or not', () => {
+    expect(repoBaseSession([base], ref)).toBeNull()
   })
-  test('a primary in an unlisted folder is still used', () => {
-    expect(repoBaseSession([base], ref, ['D:\\b\\app'])?.id).toBe('a')
+  test('the primary of this folder is used when another clone also has a session', () => {
+    const here = { ...base, id: 'b', project_dir: 'd:/b/app/' }
+    expect(repoBaseSession([base, here], ref)?.id).toBe('b')
   })
   test('a remote matches only its exact repo', () => {
     expect(remoteIsRepo('https://github.com/o/app-web.git', 'o/app')).toBe(false)
