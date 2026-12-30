@@ -43,15 +43,15 @@ maybeDescribe('account caps e2e', () => {
     expect((await gate()).ok).toBe(true)
   })
 
-  test('a run skipped by the account cap does not count toward max_runs', async () => {
+  test('a run skipped by an account cap or a spent turn counter does not count toward max_runs', async () => {
     const { countFiresForTask } = await import('../../src/db/scheduled-tasks-dal.ts')
     const [task] = await h.sql`
       INSERT INTO scheduled_tasks (user_id, name, task_type, target_kind, cron_expression, prompt)
       VALUES (${h.userId}, 'capped', 'dev', 'all_agents', '0 9 * * *', 'p') RETURNING id`
-    for (const error of ['over_account_token_cap:600>=500', 'account_cap_error', 'over_daily_cost_cap'])
+    for (const error of ['over_account_token_cap:600>=500', 'account_cap_error', 'lifetime_inject_exhausted:1>=1', 'over_daily_cost_cap', null])
       await h.sql`INSERT INTO scheduled_task_runs (task_id, user_id, status, scheduled_for, error, target_kind)
                   VALUES (${task.id}, ${h.userId}, 'skipped', now(), ${error}, 'all_agents')`
-    expect(await countFiresForTask(task.id)).toBe(1)
+    expect(await countFiresForTask(task.id)).toBe(2)
   })
 
   test('a lifetime cap lowers the counter cap for the gate and the reservation', async () => {
