@@ -817,7 +817,7 @@ receipt. The session stays open and work already done stays.
   the hour before the run started (the interrupt could hit a person's turn, so every doubt counts as
   in use). Prompts older than the hour, up to 6 hours, count too when they were sent since the session
   was last idle for 10 minutes, which covers a person queued behind a long run. The hub learns this from
-  status frames in memory, so after a restart only the hour applies until the session is next quiet. The
+  status frames in memory, so while no quiet time is known (after a restart) all 6 hours count. The
   other side of this: a cancelled turn in a session that never pauses that long afterwards holds Stop
   for up to 6 hours. A queued turn silent for more than 10 minutes is still not covered.
   Also left running: a session with no open agent socket.
@@ -828,6 +828,8 @@ receipt. The session stays open and work already done stays.
 - A source records the stop as the owner's, not as a failed send: no send-failure alert, and a
   Revanote comment gets `action_taken: stopped_by_owner`. If the run row can't be written, the route
   answers `recorded: false` for it and the card says so.
+- A stopped CORCH item ends `blocked` / `stopped_by_owner` with no attempt used, so releasing the switch
+  does not start it again.
 - A stopped scheduled run fires only its `notify_*` follow-up actions. Deploy verify, chain, GitHub
   issue and webhook actions are skipped.
 

@@ -86,8 +86,9 @@ const taskId = (run: ArmedRun): string | null =>
  * interrupting a person is not.
  *
  * (c) looks back an hour, because a cancelled turn never gets a reply. A person queued behind a
- * longer run is older than that, so prompts since the session was last quiet are counted too. A turn
- * cancelled in a session that runs back to back since then therefore holds Stop for up to 6 hours.
+ * longer run is older than that, so prompts since the session was last quiet are counted too, and all of
+ * the long window while no quiet time is known. A turn cancelled in a session that has not gone quiet
+ * since therefore holds Stop for up to 6 hours.
  */
 export async function sessionInUse(run: ArmedRun, now: number = Date.now()): Promise<boolean> {
   const age = (now - run.startedAt) / 1000 + CLOCK_SLACK_S
@@ -110,7 +111,8 @@ export async function sessionInUse(run: ArmedRun, now: number = Date.now()): Pro
            m.created_at >= start.at AS during,
            m.created_at > start.at - make_interval(secs => ${UNANSWERED_WINDOW_S}) AS recent,
            m.id IN (SELECT id FROM latest_reply) AS latest,
-           m.created_at > now() - make_interval(secs => ${quietAge}::float8) AS since_quiet
+           -- Never seen quiet (e.g. since a restart): every prompt in the long window counts.
+           COALESCE(m.created_at > now() - make_interval(secs => ${quietAge}::float8), true) AS since_quiet
       FROM messages m, start, stopped
      WHERE m.session_id = ${run.sessionId}
        -- A hub-written report answers no prompt.

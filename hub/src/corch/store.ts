@@ -89,6 +89,8 @@ export interface EndRequeueInput {
   waitReason: string | null
   /** Used only when consumeAttempt is false. */
   notBefore: NotBefore
+  /** STOP-01: end the item as blocked (no attempt used), so nothing dispatches it again by itself. */
+  block?: boolean
 }
 
 export type EndResult =
@@ -608,7 +610,11 @@ export const corchStore: CorchStore = {
       if (ended.length === 0) return { changed: false }
       const itemId = ended[0]!.work_item_id
       let row: { status: CorchWorkItem['status']; attempts: number }[]
-      if (i.consumeAttempt) {
+      if (i.block) {
+        row = await tx`
+          UPDATE corch_work_items SET status = 'blocked', wait_reason = ${i.waitReason}, not_before = NULL, updated_at = now()
+          WHERE id = ${itemId} AND status = 'running' RETURNING status, attempts`
+      } else if (i.consumeAttempt) {
         // New attempts = attempts + 1; blocked at max_attempts, else backoff 60s * 5^(newAttempts - 1).
         row = await tx`
           UPDATE corch_work_items SET

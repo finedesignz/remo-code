@@ -545,7 +545,8 @@ export function createCorchDispatcher(deps: CorchDeps) {
       // dropped_busy. It is a dispatch failure (attempt + backoff, LD-8), not a no-deadline refusal.
       markSkipped: async (_token, reason) =>
         reason === 'session_busy' ? endFailure(c, 'dropped_busy', true) : endRefusal(c, reason, true),
-      // STOP-01: the owner's stop is not the item's failure: back to the queue, no attempt used.
+      // STOP-01: a stopped item must not start again when the switch is released, so it ends blocked. The
+      // owner's stop is not the item's failure: no attempt used.
       markStopped: async (_token, reason) => {
         sendable.delete(c.runId)
         const r = await deps.store.endRunAndRequeue(c.runId, {
@@ -553,6 +554,7 @@ export function createCorchDispatcher(deps: CorchDeps) {
           consumeAttempt: false,
           waitReason: reason,
           notBefore: null,
+          block: true,
         })
         if (!r.changed) return
         deps.publishQueue?.(c.userId)

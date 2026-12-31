@@ -232,6 +232,13 @@ maybeDescribe('stop runs in progress e2e', () => {
     await expectLeftInUse()
   })
 
+  test('a person queued behind a long run is not interrupted when no quiet time is known', async () => {
+    await say('user', '3 hours') // the long run's prompt
+    await say('user', '2 hours') // a person, queued behind it
+    await say('assistant', '5 minutes')
+    await expectLeftInUse()
+  })
+
   test("a queued turn that stays silent for minutes is still the person's", async () => {
     await quietFourHoursAgo()
     await say('user', '3 hours')
