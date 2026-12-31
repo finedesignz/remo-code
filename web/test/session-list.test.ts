@@ -11,6 +11,10 @@ import {
   repoSessionList,
   isSessionOnline,
   isWorktreeOrNonCanonicalRepo,
+  nestByRepo,
+  repoRowSessions,
+  sessionTitle,
+  siblingLabel,
 } from '../src/lib/session-list'
 import type { CodeSession } from '../src/hooks/useSessions'
 
@@ -112,5 +116,47 @@ describe('isWorktreeOrNonCanonicalRepo (Connections filter)', () => {
     ]
     const visible = repos.filter((r) => !isWorktreeOrNonCanonicalRepo(r))
     expect(visible.map((r) => r.path)).toEqual(['C:/gh/app'])
+  })
+})
+
+describe('several sessions per repo', () => {
+  const REPO = { repo_key: 'github://acme/app', github_owner: 'acme', github_repo: 'app', status: 'online', hostname: 'desk' }
+  const primary = mk({ id: 'p', name: 'app', project_dir: 'C:/gh/app', ...REPO })
+  const second = mk({ id: 's2', name: 'app #2', project_dir: 'C:/gh/app', session_handle: 'h2', ...REPO })
+  const tenth = mk({ id: 's10', name: 'app #10', project_dir: 'C:/gh/app-x', session_handle: 'h10', ...REPO })
+  const other = mk({ id: 'o', name: 'zeta', project_dir: 'C:/gh/zeta', status: 'online', repo_key: 'github://acme/zeta', github_owner: 'acme', github_repo: 'zeta' })
+  const ids = (list: CodeSession[]) => list.map((s) => s.id)
+
+  test('additional sessions are never collapsed, and follow their primary in number order', () => {
+    expect(ids(repoSessionList([other, tenth, second, primary]))).toEqual(['p', 's2', 's10', 'o'])
+  })
+
+  test('titles: a chosen name wins, otherwise the primary shows its repo', () => {
+    const renamed = { ...primary, name: 'Release', name_is_custom: true }
+    expect([primary, second, renamed].map(sessionTitle)).toEqual(['acme/app', 'app #2', 'Release'])
+    expect([primary, second, renamed].map(siblingLabel)).toEqual(['app', 'app #2', 'Release'])
+  })
+
+  test('one heading per repo that has several sessions; other rows stay as they are', () => {
+    const cloud = mk({ id: 'c', repo_key: 'github://acme/app', cloud_session_id: 'cse_1' })
+    const nests = nestByRepo([tenth, second, primary, other, cloud])
+    expect(nests.map((n) => [n.label, ids(n.sessions)])).toEqual([
+      ['acme/app', ['p', 's2', 's10']], [null, ['o']], [null, ['c']],
+    ])
+  })
+
+  test('a folder without a GitHub repo nests by directory', () => {
+    const a = mk({ id: 'a', project_dir: 'D:/work' })
+    const b = mk({ id: 'b', name: 'work #2', project_dir: 'D:/work', session_handle: 'h' })
+    expect(nestByRepo([a, b]).map((n) => [n.label, ids(n.sessions)])).toEqual([['work', ['a', 'b']]])
+  })
+
+  test('Connections row: all sessions of the repo on that machine, none while there is only the primary', () => {
+    const repo = { ident: 'github://acme/app', path: 'c:\\gh\\app', hostname: 'DESK' }
+    const elsewhere = { ...second, id: 'e', hostname: 'laptop' }
+    expect(ids(repoRowSessions([other, tenth, elsewhere, second, primary], repo))).toEqual(['p', 's2', 's10'])
+    expect(repoRowSessions([primary, other, elsewhere], repo)).toEqual([])
+    // The hub cannot see the GitHub repo, so the row only knows its path.
+    expect(ids(repoRowSessions([tenth, second, primary], { ...repo, ident: 'path://c:/gh/app' }))).toEqual(['p', 's2', 's10'])
   })
 })

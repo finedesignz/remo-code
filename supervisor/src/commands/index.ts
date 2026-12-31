@@ -12,6 +12,7 @@ import { runErrorSetupApply } from './error-setup-apply'
 import { runTeabRun, runTeabStatus } from './teab-run'
 import { runSessionTranscriptTail, runSessionMemory } from './session-read'
 import { runCorchWorktreeEnsure, runCorchWorktreeRemove, runCorchPrLookup } from './corch-worktree'
+import { runSessionWorktreeEnsure, runSessionWorktreeRemove } from './session-worktree'
 import { runWorkPushBranch, runWorkDiffScope, runWorkBuild, runWorkPublish } from './work-git'
 
 export interface CommandResult {
@@ -63,6 +64,9 @@ const HANDLERS: Record<string, CommandHandler> = {
   'corch.worktree_ensure': (args) => runCorchWorktreeEnsure(args),
   'corch.worktree_remove': (args) => runCorchWorktreeRemove(args),
   'corch.pr_lookup': (args) => runCorchPrLookup(args),
+  // MSESS-07 - worktrees for a person's additional sessions, driven by hub/src/api/additional-sessions.ts.
+  'session.worktree_ensure': (args) => runSessionWorktreeEnsure(args),
+  'session.worktree_remove': (args) => runSessionWorktreeRemove(args),
 }
 
 export function getHandler(name: string): CommandHandler | null {
@@ -81,8 +85,8 @@ const NATIVE: Array<{ name: string; description: string }> = [
   { name: 'work_diff_scope', description: 'READ-ONLY: file list + head sha of a work/<id> branch vs the default branch' },
   { name: 'work_build', description: 'Run the operator-configured build cmd against a work/<id> branch (deploy creds scrubbed)' },
   { name: 'work_publish', description: 'HUB-ONLY: ff-only merge a work/<id> branch into the default branch + run the operator publish cmd' },
-  // corch.* are deliberately NOT advertised: the generic scheduled-task sender runs only advertised commands, so a
-  // scheduled task can never reach them. Only the hub's CORCH workspace sender (allowlisted RPC) does.
+  // corch.* and session.worktree_* are deliberately NOT advertised: the generic scheduled-task sender runs only advertised commands, so a
+  // scheduled task can never reach them. Only their own hub callers (allowlisted RPC) do.
 ]
 
 export function nativeSupervisorCommands(): ScannedCommand[] {

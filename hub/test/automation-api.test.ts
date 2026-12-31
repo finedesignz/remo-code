@@ -29,6 +29,8 @@ mock.module('../src/db/postgres.ts', () => ({
   },
 }))
 mock.module('../src/dispatch/automation-controls.ts', () => ({
+  lifetimeInjectCap: () => 1000,
+  effectiveLifetimeCap: async () => 1000,
   engageKillSwitch: async (a: any) => {
     calls.push({ fn: 'engage', args: a })
     return { engaged: true, alreadyEngaged: engageAlready }
@@ -44,6 +46,12 @@ mock.module('../src/dispatch/automation-controls.ts', () => ({
   resetLifetimeCounter: async (a: any) => {
     calls.push({ fn: 'reset', args: a })
     return resetResult
+  },
+}))
+mock.module('../src/db/automation-counters-dal.ts', () => ({
+  listLifetimeCounters: async (userId: string) => {
+    calls.push({ fn: 'list', args: { userId } })
+    return { counters: [{ counter_key: 'task:t1', kind: 'task', name: 'Nightly', used: 3, last_inject_at: '2026-01-01T00:00:00.000Z' }], total: 1 }
   },
 }))
 
@@ -358,6 +366,16 @@ describe('POST /lifetime/reset', () => {
     expect((await post(app, '/lifetime/reset', {})).status).toBe(400)
     expect((await post(app, '/lifetime/reset', { counter_key: 5 })).status).toBe(400)
     expect(last('reset')).toBeUndefined()
+  })
+})
+
+describe('GET /lifetime', () => {
+  test('lists the caller\'s own counters with the cap', async () => {
+    calls.length = 0
+    const res = await appAs('u1', 'user').request('/api/automation/lifetime')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ cap: 1000, total: 1, counters: [{ counter_key: 'task:t1', used: 3 }] })
+    expect(calls.filter((c) => c.fn === 'list').map((c) => c.args)).toEqual([{ userId: 'u1' }])
   })
 })
 

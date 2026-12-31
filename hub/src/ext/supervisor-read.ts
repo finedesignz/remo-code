@@ -36,6 +36,9 @@ export const EXT_READ_COMMANDS = [
   'corch.worktree_ensure',
   'corch.worktree_remove',
   'corch.pr_lookup',
+  // MSESS-07: issued ONLY by hub/src/sessions/worktree.ts, for a signed-in person.
+  'session.worktree_ensure',
+  'session.worktree_remove',
 ] as const
 export type ExtReadCommand = (typeof EXT_READ_COMMANDS)[number]
 
@@ -78,7 +81,8 @@ export async function runSupervisorReadCommand(
     return { exit_code: 1, error: 'command_not_allowed' }
   }
   const entry = getSupervisor(supervisorId)
-  if (!entry) return { exit_code: 1, error: 'supervisor_offline' }
+  // Ids reach here from stored task payloads: never send to another account's computer.
+  if (!entry || (entry.userId && entry.userId !== userId)) return { exit_code: 1, error: 'supervisor_offline' }
 
   const runId = `extread_${randomUUID()}`
   return await new Promise<ExtCommandResult>((resolve) => {

@@ -148,6 +148,8 @@ describe('buildDefaultEmailActions', () => {
 })
 
 // ── Layer 2: integration through fireWithContext ────────────────────────────
+mock.module('../src/db/accounts-dal', () => ({ isAccountDisabled: async () => false }))
+
 let configuredActions: any[] = []
 const realStDal = await import(`../src/db/scheduled-tasks-dal.ts?real=${Date.now()}`)
 mock.module('../src/db/scheduled-tasks-dal.ts', () => ({

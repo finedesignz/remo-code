@@ -1,12 +1,12 @@
 /**
  * Phase 12 W3 — shared nav helpers for the top-level pages.
  *
- * The 3 pages (Home / Tasks / Settings) each render `<AppShell>` with the same
+ * The 4 pages (Home / Tasks / Activity / Settings) each render `<AppShell>` with the same
  * nav items. Active-state is derived from `window.location.hash`.
  */
 import type { AppShellNavItem, AppShellSubTab } from "../../components/ui/AppShell";
 
-export type TopRoute = "home" | "tasks" | "settings";
+export type TopRoute = "home" | "tasks" | "activity" | "settings";
 
 /**
  * Optional sub-tab wiring for the active page — attached to the matching nav
@@ -25,14 +25,15 @@ export interface SubTabConfig {
  */
 export function activeTopRoute(hash: string = window.location.hash): TopRoute {
   if (hash.startsWith("#/tasks")) return "tasks";
+  if (hash.startsWith("#/activity")) return "activity";
   if (hash.startsWith("#/settings")) return "settings";
-  // Legacy redirects all resolve to one of the three above before they reach
+  // Legacy redirects all resolve to one of the four above before they reach
   // this helper, so anything else maps to home.
   return "home";
 }
 
 /**
- * Build the 3 nav items with `active` flipped based on the current hash.
+ * Build the 4 nav items with `active` flipped based on the current hash.
  *
  * When `subTabs` is provided, its sub-tab config is attached to the matching
  * nav item so AppShell renders them as a dropdown off that item (replacing the
@@ -42,6 +43,7 @@ export function buildTopNav(active: TopRoute, subTabs?: SubTabConfig): AppShellN
   const items: AppShellNavItem[] = [
     { key: "home", label: "Home", href: "#/", active: active === "home" },
     { key: "tasks", label: "Tasks", href: "#/tasks", active: active === "tasks" },
+    { key: "activity", label: "Activity", href: "#/activity", active: active === "activity" },
     { key: "settings", label: "Settings", href: "#/settings", active: active === "settings" },
   ];
   if (subTabs) {

@@ -101,6 +101,8 @@ export function createProofFakeSql() {
     state.statements.push(text)
     if (state.failOn && state.failOn(text)) throw new Error('fake_sql_failure')
 
+    if (text.includes('policy_daily_token_cap')) return [] // GOV-05: no account caps set
+
     if (text.includes('pg_advisory_xact_lock')) {
       state.lockCalls++
       return []

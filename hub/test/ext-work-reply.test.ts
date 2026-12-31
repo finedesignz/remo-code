@@ -14,6 +14,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-at-least-32-char
 import { describe, test, expect } from 'bun:test'
 import type { WorkSite } from '../src/db/work-dal.ts'
 import { finalizeWorkFromReply } from '../src/work/dispatch.ts'
+import { verifyingNow } from '../src/work/verifying.ts'
 
 interface Finalized {
   status: string
@@ -198,6 +199,59 @@ describe('option (a) — the hub pushes the branch; the agent never does', () =>
     expect(last.status).toBe('needs_human')
     expect(last.patch.blocker).toBe('branch_push_failed')
     expect(qcCalls).toBe(0)
+  })
+
+  test('a reply for a row that is already terminal pushes and publishes nothing', async () => {
+    finalized.length = 0
+    const calls: string[] = []
+    await finalizeWorkFromReply(INPUT, reply({ status: 'proposed', branch: BRANCH, commit_shas: ['a1'] }), {
+      finalizeWork: DB.finalizeWork,
+      markWorkVerifying: async () => false,
+      pushBranch: async () => { calls.push('push'); return { ok: true, head_sha: 'abc123' } },
+      runHubQc: async () => { calls.push('qc'); return GREEN_QC },
+      publishWork: async () => { calls.push('publish'); return {} as any },
+    } as any)
+    expect(calls).toEqual([])
+    expect(finalized).toEqual([])
+  })
+
+  test('the item is marked as being published for the whole push, QC and publish', async () => {
+    finalized.length = 0
+    const held: boolean[] = []
+    const note = () => held.push(verifyingNow.has(INPUT.workId))
+    await finalizeWorkFromReply(INPUT, reply({ status: 'proposed', branch: BRANCH, commit_shas: ['a1'] }), {
+      finalizeWork: DB.finalizeWork,
+      markWorkVerifying: DB.markWorkVerifying,
+      pushBranch: async () => { note(); return { ok: true, head_sha: 'abc123' } },
+      runHubQc: async () => { note(); return GREEN_QC },
+      publishWork: async () => { note(); return { published: false, deploy_status: 'not_permitted' } as any },
+    } as any)
+    expect(held).toEqual([true, true, true])
+    expect(verifyingNow.has(INPUT.workId)).toBe(false)
+  })
+
+  test('a second reply during publishing is ignored and leaves the protection in place', async () => {
+    finalized.length = 0
+    const second: string[] = []
+    let stillHeld = false
+    await finalizeWorkFromReply(INPUT, reply({ status: 'proposed', branch: BRANCH, commit_shas: ['a1'] }), {
+      finalizeWork: DB.finalizeWork,
+      markWorkVerifying: DB.markWorkVerifying,
+      pushBranch: async () => {
+        for (const late of [reply({ status: 'proposed', branch: BRANCH, commit_shas: ['a1'] }), 'no envelope']) {
+          await finalizeWorkFromReply(INPUT, late, {
+            finalizeWork: async () => { second.push('finalize'); return true },
+            markWorkVerifying: async () => { second.push('mark'); return false },
+          } as any)
+        }
+        stillHeld = verifyingNow.has(INPUT.workId)
+        return { ok: true, head_sha: 'abc123' }
+      },
+      runHubQc: async () => GREEN_QC,
+      publishWork: async () => ({ published: false, deploy_status: 'not_permitted' }) as any,
+    } as any)
+    expect(second).toEqual([])
+    expect(stillHeld).toBe(true)
   })
 
   test('the branch IS pushed before QC runs (push precedes diff-scope)', async () => {

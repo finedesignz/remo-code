@@ -16,6 +16,7 @@ import type { HealSink, HealTerminalOutcome } from '../src/heal/sinks/types.ts'
 const REPO = 'github://acme/web'
 const GATE_ORDER = [
   'automation_kill_switch',
+  'shared_tree',
   'threshold',
   'daily_cost_cap',
   'daily_token_cap',
@@ -276,7 +277,7 @@ describe('autospawn_starting: a crash between the reservation and the launched o
 })
 
 describe('governed autospawn: happy path', () => {
-  test('exactly one launch (machine true); gates, reserve, ledger all BEFORE launch; park with the same token and seven gates', async () => {
+  test('exactly one launch (machine true); gates, reserve, ledger all BEFORE launch; park with the same token and the full gate list', async () => {
     const { deps, rec } = mk()
     const out = await routeHeal(event(), deps)
     expect(out).toEqual({ kind: 'autospawn_launched' })

@@ -18,6 +18,7 @@ const st = {
   halted: true,
 }
 
+mock.module('../src/db/accounts-dal', () => ({ isAccountDisabled: async () => false }))
 mock.module('../src/db/postgres.ts', () => ({ sql: async () => [] }))
 mock.module('../src/db/scheduled-tasks-dal.ts', () => ({
   updateRunStatus: async () => ({}),

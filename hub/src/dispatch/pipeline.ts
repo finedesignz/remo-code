@@ -235,6 +235,9 @@ const activeBySession = new Map<string, ActiveHook>()
 const waiterCtx = new Map<string, { req: DispatchRequest; deps: PipelineDeps }>()
 const waiterKey = (sessionId: string, token: string) => `${sessionId}\0${token}`
 
+/** Waiters being promoted: out of `waiterCtx` and not yet holding the slot, but still live. */
+const promoting = new Set<string>()
+
 export function getQueue(): SessionQueue {
   return queue
 }
@@ -250,7 +253,8 @@ export function getQueue(): SessionQueue {
 export function isTokenLive(sessionId: string, token: string): boolean {
   const active = activeBySession.get(sessionId)
   if (active && active.req.token === token) return true
-  return waiterCtx.has(waiterKey(sessionId, token))
+  const key = waiterKey(sessionId, token)
+  return waiterCtx.has(key) || promoting.has(key)
 }
 
 /**
@@ -263,7 +267,7 @@ export function isTokenLiveAnywhere(token: string): boolean {
   for (const active of activeBySession.values()) {
     if (active.req.token === token) return true
   }
-  for (const key of waiterCtx.keys()) {
+  for (const key of [...waiterCtx.keys(), ...promoting]) {
     if (key.endsWith(`\0${token}`)) return true
   }
   return false
@@ -768,12 +772,15 @@ async function releaseAndPromote(sessionId: string): Promise<void> {
     console.error(`[dispatch] promoted waiter has no context session=${sessionId} token=${next}`)
     return releaseAndPromote(sessionId)
   }
+  promoting.add(key)
   try {
     const out = await dispatch(waiter.req, waiter.deps)
     // A skipped promotion never took the slot; keep draining.
     if (out.kind === 'skipped') await releaseAndPromoteIfIdle(sessionId)
   } catch (err: any) {
     console.error(`[dispatch] promoted re-dispatch failed session=${sessionId} token=${next}: ${err?.message ?? err}`)
+  } finally {
+    promoting.delete(key)
   }
 }
 

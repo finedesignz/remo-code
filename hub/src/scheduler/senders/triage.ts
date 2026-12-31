@@ -30,6 +30,7 @@
  * Bypasses `resolveTargets`: triage tasks have no fixed target_kind/target_id
  * and the dispatcher calls us directly.
  */
+import { adoptLegacyTriageRows } from '../../dispatch/automation-controls.ts'
 import type { ScheduledTask } from '../../db/scheduled-tasks-dal.ts'
 import { resolveRepoKeyedAgentSession } from '../../sessions/repo-routing.ts'
 import { getChannel, broadcastToSubscribers, listOnlineAgentSessionsForUser } from '../../ws/registry.ts'
@@ -48,6 +49,7 @@ import {
   automationKillSwitchGate,
   automationLifetimeCounterGate,
 } from '../../dispatch/automation-controls.ts'
+import { sharedTreeGate } from '../../sessions/shared-tree.ts'
 
 export interface TriagePayload {
   application_uuid: string
@@ -150,6 +152,7 @@ export async function sendTriage(
     // PTYCAP-04: kill switch first, lifetime counter last; the three existing gates unchanged.
     gates: [
       automationKillSwitchGate,
+      sharedTreeGate,
       thresholdGate,
       dailyCostCapGate,
       dailyTokenCapGate,
@@ -174,15 +177,18 @@ export async function sendTriage(
     },
   }
 
-  // PTYCAP-04 (D-05, panel F-5b): one lifetime budget per Coolify APPLICATION, set on both
+  // PTYCAP-04 (D-05, panel F-5b): one lifetime budget per account and Coolify APPLICATION, set on both
   // routing branches (repo-keyed and capacity fallback converge here). application_uuid is a
   // mandatory TriagePayload field, so a noisy application cannot brick triage for the rest.
+  // Before the gates read the count, so an earlier budget is not forgotten. A failure throws.
+  await adoptLegacyTriageRows(ctx.userId)
+
   const req: DispatchRequest = {
     userId: ctx.userId,
     sessionId,
     token: ctx.runId,
     prompt,
-    counterKey: `triage:${payload.application_uuid}`,
+    counterKey: `triage:${ctx.userId}:${payload.application_uuid}`,
     origin: 'scheduler',
   }
   const outcome = await dispatch(req, deps)

@@ -251,7 +251,7 @@ tagged by source.
 Claude CLI (interactive PTY/TUI)  writes its OWN per-project transcript JSONL
    (on the SUPERVISOR host, same file the CLI always wrote — not a new capture)
    ↓  supervisor: PtyUsageEmitter (usage/pty-usage-emitter.ts)
-   ↓    tails it via tailJsonl (usage/pty-transcript-tail.ts), one pinned file per session
+   ↓    tails it via tailJsonl (usage/pty-transcript-tail.ts), the conversation its own CLI is in
 agent→hub WS  `usage_event`  { session_id, model, tokens, cost_usd (estimated),
                                 cost_source:'estimated', runner_type:'pty-interactive', ts }
    ↓  hub/src/ws/agent.ts  (RECORD only — same handler, same code path as stream-json)
@@ -260,6 +260,31 @@ recordTokenUsage()  →  INSERT token_usage(runner_type)  +  UPSERT token_usage_
 GET /api/usage/cost  → same aggregates as today; getTodayTokenTotalByRunner() gives a
                         per-runner-type split read for anything that wants it
 ```
+
+### Which transcript belongs to which terminal (MSESS-06)
+
+Sessions on one directory share one transcript folder, so a new file there does not say which terminal wrote it. The
+CLI does: while it runs it keeps `~/.claude/sessions/<pid>.json` with its current conversation id, and rewrites it on
+`/clear` and `/resume` (`supervisor/src/usage/claude-session-registry.ts`; the file is the CLI's own and undocumented,
+checked against 2.1.358). Each emitter follows its own process there, using the pid the PTY host reports in its
+`spawned` frame:
+
+- A conversation is counted however long after opening the first prompt comes, and after every `/clear`.
+- Records stamped before this session joined a conversation are skipped, so resuming one does not recount its history.
+- A transcript is tailed by one emitter at a time. Two terminals in one conversation count it once.
+- A pid that never registers (a Windows `claude.cmd` shim) falls back after 5 seconds to the processes started in the
+  same directory since, in start order. More such processes than waiting sessions: warn and count nothing.
+- A CLI too old to write the registry falls back to locating a file created since the spawn, for 60 seconds, only
+  while the host has no registry file at all. With several sessions waiting in one directory, tokens can then be
+  credited to the wrong one of them, never counted twice. With any registry file present, its tokens are not counted
+  and the supervisor logs a warning.
+
+The daily ceiling needs nothing per session: `getTodayTokenTotal` sums the user's rows whatever session they carry, and
+the pre-flight below checks that sum on every prompt submit. A second terminal on a repo can therefore be opened while
+over the ceiling (an idle one spends nothing), but its first prompt is refused.
+
+Known gap: a restarted supervisor that reattaches to a surviving PTY counts from the reattach on, not the seconds it
+was down.
 
 ### Why the tail is supervisor-side, not hub-side
 
@@ -298,8 +323,8 @@ both record correctly — the zod field itself stays `undefined` when absent (se
   daily cap.
 - **The hub's `sessions.transcript_path` / `setSessionPtyIdentity()` (the Session-Ask
   API's transcript-tail source) remains unwired to this accounting path.**
-  `PtyUsageEmitter` resolves and pins its own transcript path independently
-  (`resolveTranscriptPath()`, capture-once locator) rather than reading or writing
+  `PtyUsageEmitter` finds its own transcript independently (see "Which transcript
+  belongs to which terminal") rather than reading or writing
   the hub's already-known path. The two are different consumers with different
   trust models — Session-Ask is an on-demand hub-triggered read, this is a
   continuously-tailing supervisor-local process — and unifying them was out of
@@ -672,7 +697,7 @@ request's `ensureOnline`.
 | Key | Assigned by |
 |---|---|
 | `task:<scheduled_tasks.id>` | scheduler agent sender and every orchestrator inject (online and autospawn) through the resolver: one budget per orchestrator |
-| `triage:<application_uuid>` | scheduler triage sender (one budget per Coolify application) |
+| `triage:<userId>:<application_uuid>` | scheduler triage sender (one budget per account and Coolify application; rows under the old shared `triage:<application_uuid>` key move to their own account's key on its next triage run or counter list; a reset another account made on the old shared key does not carry over, so a count can come out higher) |
 | `heal:<userId>:<repo>` | `POST /api/sessions/heal` |
 | `session:<id>` | where no task exists |
 
@@ -722,6 +747,7 @@ break-glass that engages global regardless of the database (a restart is needed 
 | `GET /api/automation/kill-switch` | session | env flag, global row (a non-admin sees only `{engaged: true}`), caller's user row, session rows (with `session_name` and `session_deleted`) |
 | `POST /api/automation/kill-switch/engage` | session, NO step-up, ACTIVE license | row only; never stops a running session or cancels an in-flight turn |
 | `POST /api/automation/kill-switch/release` | session + login under 15 min old | fires the event-driven resume of deferred work for that scope |
+| `GET /api/automation/lifetime` | session | the cap, `total`, and up to 100 of the caller's counters with a non-zero count, highest first; `used` is what the gate counts since the last reset |
 | `POST /api/automation/lifetime/reset` | session + login under 15 min old | appends a reset marker; answers `{ok, counter_key}`; 404 with no ledger rows |
 
 **Web control (Milestone GOV).** Settings > Usage opens with an Automation card
@@ -764,7 +790,9 @@ The door reserves after the governors with `{counterKey, turnToken}` supplied on
 - Per-key 1000 lifetime: a 15 minute cron needs an owner reset about every ten days.
 - A halt detected after a once-task claim RE-ARMS the task (no burned client work); the
   once-work sender re-arms and finalizes that attempt as skipped. The once-due sweep
-  cadence is unchanged.
+  cadence is unchanged. A work item's `work_runs` row goes back to `queued` with the re-arm
+  (`deferWork`, also for a grace replay or a promoted waiter), and the work reaper leaves a
+  held item alone until release.
 - Releasing ANY scope resumes the deferred orchestrator orphans in that scope.
 - With the PTY flag ON, the ask, work and Telegram governed lists carry no counter key, so
   the `lifetime_counter` governor refuses `lifetime_counter_key_missing` until Phase 5/7
@@ -870,3 +898,28 @@ Release: hub/web `0.1.0`. The supervisor half is a PENDING release: PTYCAP-01, -
 `supervisor/` after the last tag `supervisor-v0.14.5`, and `tauri.conf.json` is already at `0.15.1`
 (the corrected PTY usage emitter). It reaches installed hosts only when a signed `supervisor-v0.15.1`
 tag is cut. Every PTYCAP flag ships OFF; flipping any of them in prod is an owner-only cutover.
+
+## Spend history (GOV-03)
+
+`GET /api/usage/history?days=` (1 to 366, default 30) returns tokens (all four buckets) and estimated cost per
+day in the account's time zone, newest first, read from `token_usage` (no job deletes it). The Activity page's
+Spend tab (`#/activity?tab=spend`, `web/src/components/SpendHistory.tsx`) shows it. Per organization waits for
+milestone TENANT.
+
+## Account caps (GOV-05)
+
+Two caps an account sets for itself in Settings > Usage, both off until set (`GET`/`PUT /api/automation/caps`,
+`users.policy_daily_token_cap`, `users.policy_lifetime_inject_cap`). They only **lower** the hub's limits.
+
+| Cap | Effect |
+|---|---|
+| Tokens per day | Once today's tokens (all four buckets, your own typing included in the count) reach it, new automated work is refused with `over_account_token_cap:<used>>=<cap>`. |
+| Automated turns per task | The lifetime counter cap for your counters is this number if it is lower than the hub's. |
+
+The token cap is read by `killSwitchCheck` (on every machine dispatch list and no human one) and by a
+scheduler pre-gate. It never stops a running session or turn, and it does not stop a session from being started;
+the turn sent to it is what gets refused. A read error refuses (`account_cap_error`). Code:
+`hub/src/dispatch/account-caps.ts`.
+
+Raising or removing a cap needs a sign-in from the last 15 minutes; setting or lowering one does not. The chat API
+(`chat:session` keys) and `POST /api/sessions/heal` check the cap too, and the chat API also honours the stop switch.
