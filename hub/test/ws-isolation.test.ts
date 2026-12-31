@@ -213,6 +213,41 @@ maybe('account isolation over the live channels (real Postgres, isolated schema)
     expect(a.browser.sent.map((m) => m.type)).toContain('message')
   })
 
+  // Both accounts use the same slot name, host name, folder and GitHub repo, so only the account keeps them apart.
+  test('a slot quota report writes the sender’s own row, never the other account’s', async () => {
+    for (const x of [a, b]) supervisors.getSupervisor(x.sup)!.accountSlot = 'slot-1'
+    const report = (pct: number) => ({ type: 'slot_quota_report', account_slot: 'slot-1', five_h_pct: pct, seven_d_pct: pct, resets_5h: null, resets_7d: null, fetched_at: new Date().toISOString() })
+    const rows = (x: Account) => sql`SELECT account_id, five_h_pct::float8 AS pct, source FROM corch_quota_accounts WHERE user_id = ${x.user}`
+    await deliver('supervisor', b, report(11))
+    const theirs = await rows(b)
+    expect(theirs.map((r: any) => r.pct)).toEqual([11])
+
+    await deliver('supervisor', a, report(99))
+    expect((await rows(a)).map((r: any) => r.pct)).toEqual([99])
+    expect(await rows(b)).toEqual(theirs)
+  })
+
+  test('a repo inventory writes the sender’s own rows, never the other account’s', async () => {
+    supervisors.getSupervisor(a.sup)!.hostname = 'host-b'
+    const github = { owner: 'acme', repo: 'shared' }
+    await sql`UPDATE sessions SET repo_key = 'github://acme/shared', github_owner = 'acme', github_repo = 'shared' WHERE id = ${b.session}`
+    await sql`INSERT INTO pending_local_repos (user_id, hostname, project_dir, is_git_repo) VALUES (${b.user}, 'host-b', '/w/plain', false)`
+    const pending = (x: Account) => sql`SELECT * FROM pending_local_repos WHERE user_id = ${x.user}`
+    const before = [await state(b), JSON.stringify(await pending(b))]
+    for (const s of [a.browser, a.channel, a.host, b.browser, b.channel, b.host]) s.sent.length = 0
+
+    const repo = (local_path: string, git_origin_github: typeof github | null) =>
+      ({ local_path, is_git_repo: true, is_worktree: false, worktree_parent_path: null, git_remote: null, git_origin_github })
+    await deliver('supervisor', a, { type: 'supervisor.repo_inventory', scanned_at: new Date().toISOString(), repos: [repo('/w/b', github), repo('/w/plain', null)] })
+    await Bun.sleep(30)
+
+    nothingCrossed()
+    expect([await state(b), JSON.stringify(await pending(b))]).toEqual(before)
+    // The sender got its own rows from the same frame, so it did reach the writes.
+    expect((await pending(a)).map((r: any) => r.project_dir)).toEqual(['/w/plain'])
+    expect((await sql`SELECT id FROM sessions WHERE user_id = ${a.user} AND repo_key = 'github://acme/shared'`).length).toBe(1)
+  })
+
   test('a browser sign-in gets its own account’s sessions and nothing of another’s', async () => {
     const { createAuthSession } = await import('../src/db/dal.ts')
     const window = { utilization: 42, resets_at: new Date().toISOString() }
