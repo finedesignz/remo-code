@@ -81,7 +81,7 @@ mock.module('../src/ws/supervisor-registry.ts', () => ({
   getSupervisor: (id: string) => ({ userId: id === 'sup-z' ? 'u9' : 'u1', ws: { send: (m: string) => s.sent.push(JSON.parse(m)) } }),
   listSupervisors: () => [{ id: 'sup-1' }, { id: 'sup-z' }],
 }))
-mock.module('../src/db/dal.ts', () => ({ getSessionSkipPermissionsByRepo: async () => false }))
+mock.module('../src/db/dal.ts', () => ({ getSessionSkipPermissionsByRepo: async () => false, getSessionSkipPermissions: async () => false }))
 mock.module('../src/orchestrator/auto-launch.ts', () => ({
   launchOrchestrator: async (a: any) => {
     s.orchestratorCalls.push(a)

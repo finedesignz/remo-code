@@ -11,6 +11,7 @@
  *   task_check task_qc_findings                    scheduled-task problems found or fixed
  *   limit      ledger page/reset rows, cap_hit_events, token_cap_alarms
  *   switch     automation_kill_switch              stops and resumes
+ *              automation_stopped_runs             runs in progress that the owner stopped
  *
  * Every branch filters on the caller's user id AND the time window, so the feed is bounded and
  * tenant-scoped at the source. A global stop shows as such, never who did it or why.
@@ -42,7 +43,21 @@ export interface ReceiptCursor {
   id: string
 }
 
-export const RECEIPTS_MAX_DAYS = 90
+const DEFAULT_AUDIT_RETENTION_DAYS = 365
+const MIN_AUDIT_RETENTION_DAYS = 90
+
+/**
+ * How many days of the audit trail the hub keeps and serves (GOV-02, `REMO_AUDIT_RETENTION_DAYS`,
+ * default 365, floor 90). It only bounds what the feed and the export reach: nothing is ever deleted
+ * on the strength of it.
+ */
+export function auditRetentionDays(): number {
+  const n = Number(process.env.REMO_AUDIT_RETENTION_DAYS)
+  return Number.isFinite(n) && n > 0 ? Math.max(Math.floor(n), MIN_AUDIT_RETENTION_DAYS) : DEFAULT_AUDIT_RETENTION_DAYS
+}
+
+/** Largest window a request may name; a longer one than the retention is cut to the retention. */
+export const RECEIPTS_MAX_DAYS = 3650
 const DETAIL_MAX = 500
 
 /** All of one user's receipts in the window, unsorted. Columns: rid, kind, at, subject, status, detail, repo, url, session_id, task_id. */
@@ -113,6 +128,11 @@ function feed(userId: string, days: number) {
       FROM automation_kill_switch k
       CROSS JOIN LATERAL (VALUES ('stopped', k.engaged_at), ('resumed', k.released_at)) AS e(status, at)
      WHERE (k.scope = 'global' OR k.user_id = ${userId}) AND e.at >= ${since}
+    UNION ALL
+    SELECT 'stoprun:' || x.id, 'switch', x.stopped_at, 'run', 'run_stopped', NULL::text,
+           NULL::text, NULL::text, x.session_id, x.task_id
+      FROM automation_stopped_runs x
+     WHERE x.user_id = ${userId} AND x.stopped_at >= ${since}
   `
 }
 

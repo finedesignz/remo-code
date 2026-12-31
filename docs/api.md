@@ -1432,7 +1432,9 @@ fetch('https://app.remo-code.com/api/automation/kill-switch',
       "engaged": true,
       "reason": "string",
       "engaged_by": "string",
-      "engaged_at": "string"
+      "engaged_at": "string",
+      "session_name": "string",
+      "session_deleted": true
     }
   ]
 }
@@ -1503,6 +1505,8 @@ Status Code **200**
 |»» reason|string¦null|true|none|none|
 |»» engaged_by|string|true|none|none|
 |»» engaged_at|string|true|none|none|
+|»» session_name|string¦null|true|none|none|
+|»» session_deleted|boolean|true|none|none|
 
 #### Enumerated Values
 
@@ -1808,6 +1812,106 @@ To perform this operation, you must be authenticated by means of one of the foll
 bearerAuth
 </aside>
 
+## List the caller's lifetime automation counters that have a non-zero count
+
+> Code samples
+
+```shell
+# You can also use wget
+curl -X GET https://app.remo-code.com/api/automation/lifetime \
+  -H 'Accept: application/json' \
+  -H 'Authorization: Bearer {access-token}'
+
+```
+
+```javascript
+
+const headers = {
+  'Accept':'application/json',
+  'Authorization':'Bearer {access-token}'
+};
+
+fetch('https://app.remo-code.com/api/automation/lifetime',
+{
+  method: 'GET',
+
+  headers: headers
+})
+.then(function(res) {
+    return res.json();
+}).then(function(body) {
+    console.log(body);
+});
+
+```
+
+`GET /api/automation/lifetime`
+
+> Example responses
+
+> 200 Response
+
+```json
+{
+  "cap": 0,
+  "total": 0,
+  "counters": [
+    {
+      "counter_key": "string",
+      "kind": "task",
+      "name": "string",
+      "used": 0,
+      "last_inject_at": "string"
+    }
+  ]
+}
+```
+
+<h3 id="list-the-caller's-lifetime-automation-counters-that-have-a-non-zero-count-responses">Responses</h3>
+
+|Status|Meaning|Description|Schema|
+|---|---|---|---|
+|200|[OK](https://tools.ietf.org/html/rfc7231#section-6.3.1)|The cap, and up to 100 counters with the highest count first. used is what the lifetime gate counts since the key's last reset. total also counts keys past the list limit.|Inline|
+|401|[Unauthorized](https://tools.ietf.org/html/rfc7235#section-3.1)|Missing or invalid JWT|Inline|
+
+<h3 id="list-the-caller's-lifetime-automation-counters-that-have-a-non-zero-count-responseschema">Response Schema</h3>
+
+Status Code **200**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» cap|number|true|none|none|
+|» total|integer|true|none|none|
+|» counters|[object]|true|none|none|
+|»» counter_key|string|true|none|none|
+|»» kind|string|true|none|none|
+|»» name|string¦null|true|none|none|
+|»» used|integer|true|none|none|
+|»» last_inject_at|string|true|none|none|
+
+#### Enumerated Values
+
+|Property|Value|
+|---|---|
+|kind|task|
+|kind|session|
+|kind|heal|
+|kind|triage|
+|kind|task_qc|
+|kind|corch|
+|kind|other|
+
+Status Code **401**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+<aside class="warning">
+To perform this operation, you must be authenticated by means of one of the following methods:
+bearerAuth
+</aside>
+
 ## Append a lifetime-counter reset marker (requires a login under 15 minutes old)
 
 > Code samples
@@ -1910,6 +2014,208 @@ Status Code **400**
 |error|re_auth_required|
 
 Status Code **404**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+<aside class="warning">
+To perform this operation, you must be authenticated by means of one of the following methods:
+bearerAuth
+</aside>
+
+## The caller's automated runs in progress that the stop switch covers
+
+> Code samples
+
+```shell
+# You can also use wget
+curl -X GET https://app.remo-code.com/api/automation/running \
+  -H 'Accept: application/json' \
+  -H 'Authorization: Bearer {access-token}'
+
+```
+
+```javascript
+
+const headers = {
+  'Accept':'application/json',
+  'Authorization':'Bearer {access-token}'
+};
+
+fetch('https://app.remo-code.com/api/automation/running',
+{
+  method: 'GET',
+
+  headers: headers
+})
+.then(function(res) {
+    return res.json();
+}).then(function(body) {
+    console.log(body);
+});
+
+```
+
+`GET /api/automation/running`
+
+> Example responses
+
+> 200 Response
+
+```json
+{
+  "runs": [
+    {
+      "session_id": "string",
+      "session_name": "string",
+      "task_name": "string",
+      "left": "in_use",
+      "recorded": true
+    }
+  ]
+}
+```
+
+<h3 id="the-caller's-automated-runs-in-progress-that-the-stop-switch-covers-responses">Responses</h3>
+
+|Status|Meaning|Description|Schema|
+|---|---|---|---|
+|200|[OK](https://tools.ietf.org/html/rfc7231#section-6.3.1)|Runs|Inline|
+|401|[Unauthorized](https://tools.ietf.org/html/rfc7235#section-3.1)|Missing or invalid JWT|Inline|
+
+<h3 id="the-caller's-automated-runs-in-progress-that-the-stop-switch-covers-responseschema">Response Schema</h3>
+
+Status Code **200**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» runs|[object]|true|none|none|
+|»» session_id|string|true|none|none|
+|»» session_name|string¦null|true|none|none|
+|»» task_name|string¦null|true|none|none|
+|»» left|string¦null|true|none|Why the run is left running; null = it can be stopped|
+|»» recorded|boolean|false|none|false = interrupted, but the run could not be written down as stopped|
+
+#### Enumerated Values
+
+|Property|Value|
+|---|---|
+|left|in_use|
+|left|terminal|
+|left|offline|
+
+Status Code **401**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+<aside class="warning">
+To perform this operation, you must be authenticated by means of one of the following methods:
+bearerAuth
+</aside>
+
+## Interrupt those runs (own account only; a session a person is using is left running)
+
+> Code samples
+
+```shell
+# You can also use wget
+curl -X POST https://app.remo-code.com/api/automation/running/stop \
+  -H 'Accept: application/json' \
+  -H 'Authorization: Bearer {access-token}'
+
+```
+
+```javascript
+
+const headers = {
+  'Accept':'application/json',
+  'Authorization':'Bearer {access-token}'
+};
+
+fetch('https://app.remo-code.com/api/automation/running/stop',
+{
+  method: 'POST',
+
+  headers: headers
+})
+.then(function(res) {
+    return res.json();
+}).then(function(body) {
+    console.log(body);
+});
+
+```
+
+`POST /api/automation/running/stop`
+
+> Example responses
+
+> 200 Response
+
+```json
+{
+  "stopped": [
+    {
+      "session_id": "string",
+      "session_name": "string",
+      "task_name": "string",
+      "left": "in_use",
+      "recorded": true
+    }
+  ],
+  "left": [
+    {
+      "session_id": "string",
+      "session_name": "string",
+      "task_name": "string",
+      "left": "in_use",
+      "recorded": true
+    }
+  ]
+}
+```
+
+<h3 id="interrupt-those-runs-(own-account-only;-a-session-a-person-is-using-is-left-running)-responses">Responses</h3>
+
+|Status|Meaning|Description|Schema|
+|---|---|---|---|
+|200|[OK](https://tools.ietf.org/html/rfc7231#section-6.3.1)|What was stopped and what was left running|Inline|
+|401|[Unauthorized](https://tools.ietf.org/html/rfc7235#section-3.1)|Missing or invalid JWT|Inline|
+
+<h3 id="interrupt-those-runs-(own-account-only;-a-session-a-person-is-using-is-left-running)-responseschema">Response Schema</h3>
+
+Status Code **200**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» stopped|[object]|true|none|none|
+|»» session_id|string|true|none|none|
+|»» session_name|string¦null|true|none|none|
+|»» task_name|string¦null|true|none|none|
+|»» left|string¦null|true|none|Why the run is left running; null = it can be stopped|
+|»» recorded|boolean|false|none|false = interrupted, but the run could not be written down as stopped|
+|» left|[object]|true|none|none|
+|»» session_id|string|true|none|none|
+|»» session_name|string¦null|true|none|none|
+|»» task_name|string¦null|true|none|none|
+|»» left|string¦null|true|none|Why the run is left running; null = it can be stopped|
+|»» recorded|boolean|false|none|false = interrupted, but the run could not be written down as stopped|
+
+#### Enumerated Values
+
+|Property|Value|
+|---|---|
+|left|in_use|
+|left|terminal|
+|left|offline|
+|left|in_use|
+|left|terminal|
+|left|offline|
+
+Status Code **401**
 
 |Name|Type|Required|Restrictions|Description|
 |---|---|---|---|---|
@@ -2038,6 +2344,392 @@ Status Code **200**
 |kind|task_check|
 |kind|limit|
 |kind|switch|
+
+Status Code **400**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+Status Code **401**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+<aside class="warning">
+To perform this operation, you must be authenticated by means of one of the following methods:
+bearerAuth
+</aside>
+
+## Download the caller's receipts as CSV
+
+> Code samples
+
+```shell
+# You can also use wget
+curl -X GET https://app.remo-code.com/api/receipts/export \
+  -H 'Accept: text/csv' \
+  -H 'Authorization: Bearer {access-token}'
+
+```
+
+```javascript
+
+const headers = {
+  'Accept':'text/csv',
+  'Authorization':'Bearer {access-token}'
+};
+
+fetch('https://app.remo-code.com/api/receipts/export',
+{
+  method: 'GET',
+
+  headers: headers
+})
+.then(function(res) {
+    return res.json();
+}).then(function(body) {
+    console.log(body);
+});
+
+```
+
+`GET /api/receipts/export`
+
+The audit export: the same rows and tenant scope as GET /api/receipts, newest first, at most 10000 rows. The X-Receipts-Truncated header is set when older rows did not fit.
+
+<h3 id="download-the-caller's-receipts-as-csv-parameters">Parameters</h3>
+
+|Name|In|Type|Required|Description|
+|---|---|---|---|---|
+|kinds|query|string|false|none|
+|days|query|integer|false|none|
+
+> Example responses
+
+> 200 Response
+
+> 400 Response
+
+```json
+{
+  "error": "string"
+}
+```
+
+<h3 id="download-the-caller's-receipts-as-csv-responses">Responses</h3>
+
+|Status|Meaning|Description|Schema|
+|---|---|---|---|
+|200|[OK](https://tools.ietf.org/html/rfc7231#section-6.3.1)|CSV file|string|
+|400|[Bad Request](https://tools.ietf.org/html/rfc7231#section-6.5.1)|Invalid query parameters|Inline|
+|401|[Unauthorized](https://tools.ietf.org/html/rfc7235#section-3.1)|Missing or invalid session|Inline|
+
+<h3 id="download-the-caller's-receipts-as-csv-responseschema">Response Schema</h3>
+
+Status Code **400**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+Status Code **401**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+<aside class="warning">
+To perform this operation, you must be authenticated by means of one of the following methods:
+bearerAuth
+</aside>
+
+## The caller's tokens and estimated cost per day
+
+> Code samples
+
+```shell
+# You can also use wget
+curl -X GET https://app.remo-code.com/api/usage/history \
+  -H 'Accept: application/json' \
+  -H 'Authorization: Bearer {access-token}'
+
+```
+
+```javascript
+
+const headers = {
+  'Accept':'application/json',
+  'Authorization':'Bearer {access-token}'
+};
+
+fetch('https://app.remo-code.com/api/usage/history',
+{
+  method: 'GET',
+
+  headers: headers
+})
+.then(function(res) {
+    return res.json();
+}).then(function(body) {
+    console.log(body);
+});
+
+```
+
+`GET /api/usage/history`
+
+The spend ledger over time, newest first, bucketed in the account's time zone. Days with no usage are absent. cost_usd is a list-price estimate, not billed dollars.
+
+<h3 id="the-caller's-tokens-and-estimated-cost-per-day-parameters">Parameters</h3>
+
+|Name|In|Type|Required|Description|
+|---|---|---|---|---|
+|days|query|integer|false|none|
+
+> Example responses
+
+> 200 Response
+
+```json
+{
+  "timezone": "string",
+  "cost_is_estimate": true,
+  "days": [
+    {
+      "day": "string",
+      "tokens": 0,
+      "cost_usd": 0
+    }
+  ]
+}
+```
+
+<h3 id="the-caller's-tokens-and-estimated-cost-per-day-responses">Responses</h3>
+
+|Status|Meaning|Description|Schema|
+|---|---|---|---|
+|200|[OK](https://tools.ietf.org/html/rfc7231#section-6.3.1)|Days with usage|Inline|
+|400|[Bad Request](https://tools.ietf.org/html/rfc7231#section-6.5.1)|Invalid query parameters|Inline|
+|401|[Unauthorized](https://tools.ietf.org/html/rfc7235#section-3.1)|Missing or invalid session|Inline|
+
+<h3 id="the-caller's-tokens-and-estimated-cost-per-day-responseschema">Response Schema</h3>
+
+Status Code **200**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» timezone|string|true|none|none|
+|» cost_is_estimate|boolean|true|none|none|
+|» days|[object]|true|none|none|
+|»» day|string|true|none|none|
+|»» tokens|number|true|none|none|
+|»» cost_usd|number|true|none|none|
+
+Status Code **400**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+Status Code **401**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+<aside class="warning">
+To perform this operation, you must be authenticated by means of one of the following methods:
+bearerAuth
+</aside>
+
+## The caller's own automation caps
+
+> Code samples
+
+```shell
+# You can also use wget
+curl -X GET https://app.remo-code.com/api/automation/caps \
+  -H 'Accept: application/json' \
+  -H 'Authorization: Bearer {access-token}'
+
+```
+
+```javascript
+
+const headers = {
+  'Accept':'application/json',
+  'Authorization':'Bearer {access-token}'
+};
+
+fetch('https://app.remo-code.com/api/automation/caps',
+{
+  method: 'GET',
+
+  headers: headers
+})
+.then(function(res) {
+    return res.json();
+}).then(function(body) {
+    console.log(body);
+});
+
+```
+
+`GET /api/automation/caps`
+
+daily_tokens refuses new automated work once today's tokens reach it (over_account_token_cap); lifetime_injects lowers the lifetime counter cap. null = not set. They only lower the hub's limits and never stop running work.
+
+> Example responses
+
+> 200 Response
+
+```json
+{
+  "daily_tokens": 1,
+  "lifetime_injects": 1,
+  "today_tokens": 0,
+  "hub": {
+    "daily_tokens": 1,
+    "lifetime_injects": 0
+  }
+}
+```
+
+<h3 id="the-caller's-own-automation-caps-responses">Responses</h3>
+
+|Status|Meaning|Description|Schema|
+|---|---|---|---|
+|200|[OK](https://tools.ietf.org/html/rfc7231#section-6.3.1)|Caps|Inline|
+|400|[Bad Request](https://tools.ietf.org/html/rfc7231#section-6.5.1)|invalid_input or above_hub_cap|Inline|
+|401|[Unauthorized](https://tools.ietf.org/html/rfc7235#section-3.1)|Missing or invalid session|Inline|
+
+<h3 id="the-caller's-own-automation-caps-responseschema">Response Schema</h3>
+
+Status Code **200**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» daily_tokens|integer¦null|true|none|none|
+|» lifetime_injects|integer¦null|true|none|none|
+|» today_tokens|number|true|none|none|
+|» hub|object|true|none|none|
+|»» daily_tokens|integer¦null|true|none|none|
+|»» lifetime_injects|number|true|none|none|
+
+Status Code **400**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+Status Code **401**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» error|string|true|none|none|
+
+<aside class="warning">
+To perform this operation, you must be authenticated by means of one of the following methods:
+bearerAuth
+</aside>
+
+## Set the caller's own automation caps
+
+> Code samples
+
+```shell
+# You can also use wget
+curl -X PUT https://app.remo-code.com/api/automation/caps \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json' \
+  -H 'Authorization: Bearer {access-token}'
+
+```
+
+```javascript
+const inputBody = '{
+  "daily_tokens": 1,
+  "lifetime_injects": 1
+}';
+const headers = {
+  'Content-Type':'application/json',
+  'Accept':'application/json',
+  'Authorization':'Bearer {access-token}'
+};
+
+fetch('https://app.remo-code.com/api/automation/caps',
+{
+  method: 'PUT',
+  body: inputBody,
+  headers: headers
+})
+.then(function(res) {
+    return res.json();
+}).then(function(body) {
+    console.log(body);
+});
+
+```
+
+`PUT /api/automation/caps`
+
+daily_tokens refuses new automated work once today's tokens reach it (over_account_token_cap); lifetime_injects lowers the lifetime counter cap. null = not set. They only lower the hub's limits and never stop running work.
+
+> Body parameter
+
+```json
+{
+  "daily_tokens": 1,
+  "lifetime_injects": 1
+}
+```
+
+<h3 id="set-the-caller's-own-automation-caps-parameters">Parameters</h3>
+
+|Name|In|Type|Required|Description|
+|---|---|---|---|---|
+|body|body|object|false|none|
+|» daily_tokens|body|integer¦null|true|none|
+|» lifetime_injects|body|integer¦null|true|none|
+
+> Example responses
+
+> 200 Response
+
+```json
+{
+  "daily_tokens": 1,
+  "lifetime_injects": 1,
+  "today_tokens": 0,
+  "hub": {
+    "daily_tokens": 1,
+    "lifetime_injects": 0
+  }
+}
+```
+
+<h3 id="set-the-caller's-own-automation-caps-responses">Responses</h3>
+
+|Status|Meaning|Description|Schema|
+|---|---|---|---|
+|200|[OK](https://tools.ietf.org/html/rfc7231#section-6.3.1)|Caps|Inline|
+|400|[Bad Request](https://tools.ietf.org/html/rfc7231#section-6.5.1)|invalid_input or above_hub_cap|Inline|
+|401|[Unauthorized](https://tools.ietf.org/html/rfc7235#section-3.1)|Missing or invalid session|Inline|
+
+<h3 id="set-the-caller's-own-automation-caps-responseschema">Response Schema</h3>
+
+Status Code **200**
+
+|Name|Type|Required|Restrictions|Description|
+|---|---|---|---|---|
+|» daily_tokens|integer¦null|true|none|none|
+|» lifetime_injects|integer¦null|true|none|none|
+|» today_tokens|number|true|none|none|
+|» hub|object|true|none|none|
+|»» daily_tokens|integer¦null|true|none|none|
+|»» lifetime_injects|number|true|none|none|
 
 Status Code **400**
 

@@ -47,6 +47,7 @@ import {
   automationKillSwitchGate,
   automationLifetimeCounterGate,
 } from '../../dispatch/automation-controls.ts'
+import { sharedTreeGate } from '../../sessions/shared-tree.ts'
 import { getGraceBuffer } from '../../dispatch/grace.ts'
 import { launchSessionForUser } from '../../telegram/launch.ts'
 import { log } from '../../observability/logger'
@@ -364,6 +365,11 @@ export async function sendAgentTask(task: ScheduledTask, ctx: RunCtxLike): Promi
       await finalizeRun(token, 'failed', `agent_send_failed: ${errMsg}`)
       clearActive(sessionId, token)
     },
+    async markStopped(token, reason) {
+      await finalizeRun(token, 'cancelled', reason, { only_if_active: true })
+      removeRunContext(token)
+      clearActive(sessionId, token)
+    },
   }
 
   const deps: PipelineDeps = {
@@ -376,6 +382,7 @@ export async function sendAgentTask(task: ScheduledTask, ctx: RunCtxLike): Promi
     // req.counterKey). The three existing gates keep their order.
     gates: [
       automationKillSwitchGate,
+      sharedTreeGate,
       thresholdGate,
       dailyCostCapGate,
       dailyTokenCapGate,

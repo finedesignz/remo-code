@@ -900,6 +900,9 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS titanium_account_id TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_titanium_account_id
   ON users(titanium_account_id) WHERE titanium_account_id IS NOT NULL;
 
+-- TENANT-04: a disabled account cannot sign in and its sessions and keys are revoked. NULL = active.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled_at TIMESTAMPTZ;
+
 CREATE TABLE IF NOT EXISTS auth_sessions (
   id           TEXT PRIMARY KEY,
   user_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -1018,6 +1021,25 @@ ALTER TABLE sessions ADD COLUMN IF NOT EXISTS session_handle UUID;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_user_handle_unique
   ON sessions(user_id, session_handle)
   WHERE session_handle IS NOT NULL;
+
+-- MSESS-08 (RISK-01): an additional session states whether it shares its directory
+-- with another one. true = the user acknowledged concurrent writes; false = it has the
+-- directory to itself; NULL = a primary session. No default, so none is created silently.
+-- NOT VALID: every new or updated row is checked, but a row from an earlier build cannot
+-- stop the hub from booting.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS concurrent_writes_acknowledged BOOLEAN;
+DO $$ BEGIN
+  ALTER TABLE sessions ADD CONSTRAINT sessions_shared_tree_stated_check
+    CHECK (session_handle IS NULL OR concurrent_writes_acknowledged IS NOT NULL) NOT VALID;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- MSESS-07 (WT-04): the branch of the git worktree the hub made for this session in its
+-- project_dir. NULL = the directory is the user's own and is never removed.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS hub_worktree_branch TEXT;
+
+-- MSESS-07: the directory of the session an additional session was started from. Worktrees of a repo with no
+-- repo_key are counted together (caps, default names) through it. NULL = a session that was not started this way.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS tree_base_dir TEXT;
 
 -- One PRIMARY session per repo. Backs the ON CONFLICT in findOrCreateAgentSessionV2.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_user_repo_key_primary
@@ -1472,6 +1494,11 @@ CREATE INDEX IF NOT EXISTS idx_token_usage_daily_user_day ON token_usage_daily(u
 --   unconditionally (NULL means inherit the per-user default, not "always on").
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS auto_nudge BOOLEAN;
 
+-- MSESS-09: TRUE once the user renamed the session. Until then `name` of a primary
+--   session is only the folder name it was created with, and the web shows its
+--   owner/repo instead. Additional sessions (session_handle set) always show `name`.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS name_is_custom BOOLEAN NOT NULL DEFAULT false;
+
 -- sessions.dangerously_skip_permissions: per-session toggle to bypass the CLI's
 --   tool-permission prompts (--dangerously-skip-permissions). NULL or FALSE means
 --   OFF; only TRUE requests skip. NEW sessions now DEFAULT ON (SET DEFAULT TRUE
@@ -1660,6 +1687,8 @@ CREATE TABLE IF NOT EXISTS work_runs (
 ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS branch TEXT;
 ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS hub_qc JSONB;
 ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS deploy_status TEXT;
+-- When the prompt was sent: the work reaper's ceiling runs from here, not from the claim or the email.
+ALTER TABLE work_runs ADD COLUMN IF NOT EXISTS dispatched_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_work_runs_user_created ON work_runs(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_work_runs_status ON work_runs(status);
 CREATE INDEX IF NOT EXISTS idx_work_runs_published ON work_runs(published, created_at DESC);
@@ -1905,6 +1934,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_task_qc_findings_dedupe
 -- PTYCAP-08 QC round 1: a digest marks the proposal rows it contained as delivered, so a
 -- failed send (or a same-day re-run) re-reports them instead of losing them. Additive.
 ALTER TABLE task_qc_findings ADD COLUMN IF NOT EXISTS digest_sent_at TIMESTAMPTZ;
+
+-- STOP-01 (Milestone GOV): automated runs the owner stopped while they were in progress. Append-only;
+-- the receipts feed reads it. No session FK so the record outlives a deleted session.
+CREATE TABLE IF NOT EXISTS automation_stopped_runs (
+  id         TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  user_id    TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  task_id    TEXT,
+  run_token  TEXT NOT NULL,
+  stopped_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_automation_stopped_runs_user ON automation_stopped_runs(user_id, stopped_at DESC);
+CREATE INDEX IF NOT EXISTS idx_automation_stopped_runs_session ON automation_stopped_runs(session_id, stopped_at DESC);
+
+-- GOV-05: the caps an account sets for itself. NULL = not set; they only lower the hub's limits.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS policy_daily_token_cap BIGINT CHECK (policy_daily_token_cap > 0);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS policy_lifetime_inject_cap INTEGER CHECK (policy_lifetime_inject_cap > 0);
 
 -- PTYCAP-07 self-heal event ledger. One row per heal claim; the atomic claim
 -- (tx advisory lock + real time-window check) lives in heal-events-dal.ts, the

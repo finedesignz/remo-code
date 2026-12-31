@@ -9,12 +9,15 @@
  * legitimate path must still work (the guard is selective, not a blanket
  * refusal).
  */
-import { describe, test, expect } from 'bun:test'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs'
+import { afterAll, describe, test, expect } from 'bun:test'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { basename, dirname, join } from 'path'
 import { resolveSessionDir } from '../src/commands/session-read'
 import { PtyUsageEmitter, type PtyUsageEventFrame } from '../src/usage/pty-usage-emitter'
+
+/** No CLI process registry, so these cases exercise the locate-by-new-file path on any machine. */
+const NO_REGISTRY = join(tmpdir(), 'pty-usage-no-registry')
 
 function wait(ms: number) {
   return new Promise((r) => setTimeout(r, ms))
@@ -36,9 +39,16 @@ function makeHome(): { home: string; restore: () => void } {
   }
 }
 
+// Bun's homedir() ignores a HOME changed at runtime, so session dirs land under the REAL ~/.claude/projects: remove them.
+const sessionDirs: string[] = []
+afterAll(() => {
+  for (const d of sessionDirs) rmSync(d, { recursive: true, force: true })
+})
+
 function seedSessionFile(projectDir: string): string {
   const r = resolveSessionDir(projectDir)
   if (!r.ok) throw new Error(`test setup: resolveSessionDir failed: ${r.error}`)
+  sessionDirs.push(r.dir)
   mkdirSync(r.dir, { recursive: true })
   const file = join(r.dir, 'sess.jsonl')
   writeFileSync(
@@ -62,7 +72,7 @@ describe('PtyUsageEmitter — transcript path containment (ASVS V4)', () => {
       emitter.start({
         sessionId: 'sess-rel',
         projectDir: 'relative/path/not/absolute',
-        cliKind: 'claude',
+        cliKind: 'claude', registryDir: NO_REGISTRY,
         emit: (f) => captured.push(f),
         onLog: (lvl, m) => logs.push([lvl, m]),
       })
@@ -85,7 +95,7 @@ describe('PtyUsageEmitter — transcript path containment (ASVS V4)', () => {
       emitter.start({
         sessionId: 'sess-traverse',
         projectDir: traversal,
-        cliKind: 'claude',
+        cliKind: 'claude', registryDir: NO_REGISTRY,
         emit: (f) => captured.push(f),
         onLog: (lvl, m) => logs.push([lvl, m]),
       })
@@ -108,7 +118,7 @@ describe('PtyUsageEmitter — transcript path containment (ASVS V4)', () => {
       emitter.start({
         sessionId: 'sess-nul',
         projectDir: nulPath,
-        cliKind: 'claude',
+        cliKind: 'claude', registryDir: NO_REGISTRY,
         emit: (f) => captured.push(f),
         onLog: (lvl, m) => logs.push([lvl, m]),
       })
@@ -133,7 +143,7 @@ describe('PtyUsageEmitter — transcript path containment (ASVS V4)', () => {
       emitter.start({
         sessionId: 'sess-escape',
         projectDir,
-        cliKind: 'claude',
+        cliKind: 'claude', registryDir: NO_REGISTRY,
         emit: (f) => captured.push(f),
         onLog: (lvl, m) => logs.push([lvl, m]),
         // Points containment at a DIFFERENT directory than the one the file was
@@ -158,7 +168,7 @@ describe('PtyUsageEmitter — transcript path containment (ASVS V4)', () => {
       const projectDir = process.platform === 'win32' ? 'C:/fake/pty-legit' : '/fake/pty-legit'
       const file = seedSessionFile(projectDir)
       const captured: PtyUsageEventFrame[] = []
-      emitter.start({ sessionId: 'sess-legit', projectDir, cliKind: 'claude', emit: (f) => captured.push(f) })
+      emitter.start({ sessionId: 'sess-legit', projectDir, cliKind: 'claude', registryDir: NO_REGISTRY, emit: (f) => captured.push(f) })
       // fix/pty-usage-tail-from-start: this file already has content (a
       // legitimate record of THIS session — no other session could have
       // written it) at attach time. The tailer now tails from offset 0 on
@@ -186,7 +196,7 @@ describe('PtyUsageEmitter — transcript path containment (ASVS V4)', () => {
     const { restore } = makeHome()
     const emitter = new PtyUsageEmitter()
     try {
-      emitter.start({ sessionId: 'sess-safe', projectDir: '../traversal', cliKind: 'claude', emit: () => {} })
+      emitter.start({ sessionId: 'sess-safe', projectDir: '../traversal', cliKind: 'claude', registryDir: NO_REGISTRY, emit: () => {} })
       await wait(100)
       expect(() => emitter.stop()).not.toThrow()
       expect(() => emitter.stop()).not.toThrow() // idempotent
@@ -194,4 +204,75 @@ describe('PtyUsageEmitter — transcript path containment (ASVS V4)', () => {
       restore()
     }
   })
+})
+
+/** Creating a symlink needs elevation on Windows; the Linux CI runner always can, so these cases run there. */
+const CAN_SYMLINK = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'pty-symlink-probe-'))
+  try {
+    symlinkSync(join(dir, 'target'), join(dir, 'link'))
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})()
+
+test('the Linux CI runner can create symlinks, so the cases below never skip everywhere', () => {
+  if (process.platform === 'linux') expect(CAN_SYMLINK).toBe(true)
+})
+
+// Issue #396. Unlike the projectsBase() mismatch above, these use the DEFAULT base and a real link, so only the
+// realpath check stands between the emitter and the target.
+describe.skipIf(!CAN_SYMLINK)('PtyUsageEmitter: a real symlink out of the projects base', () => {
+  const RECORD =
+    JSON.stringify({
+      type: 'assistant',
+      uuid: 'u-outside',
+      message: { usage: { input_tokens: 5, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } },
+    }) + '\n'
+
+  async function expectRefused(link: (sessionDir: string, outside: string) => void) {
+    const { restore } = makeHome()
+    const outside = mkdtempSync(join(tmpdir(), 'pty-symlink-outside-'))
+    const projectDir = `/fake/${basename(outside)}` // unique per case
+    const emitter = new PtyUsageEmitter()
+    const logs: string[] = []
+    const captured: PtyUsageEventFrame[] = []
+    try {
+      writeFileSync(join(outside, 'secret.jsonl'), RECORD)
+      const r = resolveSessionDir(projectDir)
+      if (!r.ok) throw new Error(r.error)
+      sessionDirs.push(r.dir)
+      link(r.dir, outside)
+      emitter.start({
+        sessionId: 'sess-symlink',
+        projectDir,
+        cliKind: 'claude', registryDir: NO_REGISTRY,
+        emit: (f) => captured.push(f),
+        onLog: (_lvl, m) => logs.push(m),
+      })
+      await wait(700)
+      expect(logs.some((m) => m.includes('path_escape'))).toBe(true)
+      expect((emitter as any).current).toBeNull() // the reader was never opened, so no content was touched
+      expect(captured).toEqual([])
+    } finally {
+      emitter.stop()
+      restore()
+      rmSync(outside, { recursive: true, force: true })
+    }
+  }
+
+  test('a symlinked transcript file is refused before it is opened', () =>
+    expectRefused((dir, outside) => {
+      mkdirSync(dir, { recursive: true })
+      symlinkSync(join(outside, 'secret.jsonl'), join(dir, 'sess.jsonl'))
+    }))
+
+  test('a symlinked session directory is refused before its transcript is opened', () =>
+    expectRefused((dir, outside) => {
+      mkdirSync(dirname(dir), { recursive: true })
+      symlinkSync(outside, dir)
+    }))
 })

@@ -10,6 +10,7 @@
  * is automation (`external-chat`, server-inferred): daily cost + token caps, and a
  * pty-interactive session is refused (never driven by an automation actor).
  */
+import { automationKillSwitchGate } from '../dispatch/automation-controls.ts'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { config } from '../config.ts'
@@ -23,6 +24,7 @@ import { getChannel, unregisterChannel, broadcastToSubscribers, tapSessionEvents
 import { CHAT_ACTOR } from '../auth/chat-api-key.ts'
 import { verifyApiKeyForExt } from '../db/ask-dal.ts'
 import { hasExplicitScope, SCOPE_CHAT_SESSION } from '../auth/scopes.ts'
+import { boundedArray } from '../lib/zod-bounded'
 
 export const chat = new Hono()
 
@@ -34,15 +36,17 @@ const HEARTBEAT_MS = 15_000
 const SendBody = z.object({
   content: z.string().trim().min(1).max(1_000_000),
   id: z.string().uuid().optional(),
-  images: z.array(z.object({
+  images: boundedArray(z.object({
     media_type: z.string().regex(/^image\/[\w.+-]+$/),
     data: z.string().max(10_000_000),
-  })).max(5).optional(),
+  }), 5).optional(),
 })
 const PermissionBody = z.object({ request_id: z.string().min(1).max(256), approved: z.boolean() })
 const QuestionBody = z.object({ request_id: z.string().min(1).max(256), answer: z.string().max(100_000) })
 
-const SPEND_GATES: DispatchGate[] = [thresholdGate, dailyCostCapGate, dailyTokenCapGate]
+// A chat key is a server driving a session, so the stop switch and the account's cap apply (first, as on every
+// machine list).
+const SPEND_GATES: DispatchGate[] = [automationKillSwitchGate, thresholdGate, dailyCostCapGate, dailyTokenCapGate]
 
 /** Case-insensitive, separator- and trailing-slash-insensitive path key. */
 export function normalizeProjectDir(p: string): string {

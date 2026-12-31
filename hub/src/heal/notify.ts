@@ -32,8 +32,8 @@ export const REAL_NOTIFY_DEPS: NotifyDeps = {
   claim: async (id) => (await import('../db/heal-events-dal.ts')).claimHealNotification(id),
   resolveOwnerEmail: async (userId) => {
     const { getUserById } = await import('../db/dal.ts');
-    const user = (await getUserById(userId)) as { email?: string } | null;
-    return user?.email ?? null;
+    const user = (await getUserById(userId)) as { email?: string; disabled_at?: unknown } | null;
+    return user?.disabled_at ? null : (user?.email ?? null);
   },
   send: async (msg) => (await import('../lib/email.ts')).sendEmail(msg),
 };

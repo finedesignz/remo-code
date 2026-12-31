@@ -12,6 +12,7 @@
  * actions per child finalize, route through the aggregator (T8.7) which
  * collects all child results and fires actions ONCE with an aggregate.
  */
+import { STOP_REASON } from '../../dispatch/stop-reason.ts'
 import type { ScheduledTask, RunStatus } from '../../db/scheduled-tasks-dal.ts'
 import { log } from '../../observability/logger'
 import { listActionsForTask } from '../../db/scheduled-tasks-dal.ts'
@@ -33,6 +34,7 @@ import { report as aggregatorReport } from './aggregator.ts'
 import { surfaceProposal } from './propose-notify.ts'
 import { reportSelfErrorToAgentautofix, reportTriageFindingToAgentautofix, scrub } from '../../agentautofix/reporter.ts'
 import { INTERNAL_TRIAGE_TASK_NAME, claimTriageFindingForward } from '../../db/dal.ts'
+import { isAccountDisabled } from '../../db/accounts-dal'
 import { parseTriageOutput, type TriageResult } from '../triage-schema.ts'
 
 type ChainAction = Extract<PostRunAction, { type: 'chain_task' }>
@@ -324,6 +326,8 @@ export async function defaultFailureEmailApplies(task: ScheduledTask): Promise<b
 }
 
 export async function fireWithContext(args: FireCtxArgs): Promise<void> {
+  // A disabled account's finished runs do nothing afterwards: no email, chain, report or routing.
+  if (await isAccountDisabled(args.task.user_id)) return
   if (suppressTaskQc(args)) return
   // Awaited (errors contained) so the AAF forward + fallback email finish inside the
   // post-run lifecycle instead of being orphaned when the caller releases.
@@ -577,7 +581,9 @@ async function recordQcVerifiedFindings(args: FireCtxArgs): Promise<void> {
   }
 }
 
-function conditionMatches(action: PostRunAction, args: FireCtxArgs): boolean {
+export function conditionMatches(action: PostRunAction, args: { status: RunStatus; error?: string | null }): boolean {
+  // A run the owner stopped starts no further work; only the notifications still go out.
+  if (args.error === STOP_REASON && !action.type.startsWith('notify_')) return false
   switch (action.on) {
     case 'always': return true
     case 'success': return args.status === 'success'
@@ -612,6 +618,8 @@ async function executeAction(
   templateVars: Record<string, unknown>,
 ): Promise<void> {
   try {
+    // Checked here too: a delayed action fires long after the run, possibly after the account was disabled.
+    if (await isAccountDisabled(args.task.user_id)) return
     switch (action.type) {
       case 'chain_task':
         await executeChain(action, {

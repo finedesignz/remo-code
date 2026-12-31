@@ -412,7 +412,8 @@ THIN adapter that reconstructs the input from `work_runs` + `payload` and calls 
   `work_runs` until terminal or the window lapses; a non-terminal return
   (`queued`/`dispatched`/`verifying`) is a **DEFINED, POLLABLE** state — the
   once-due sweep guarantees the item is dispatched and the work-reaper guarantees
-  it reaches terminal — so the caller simply polls `GET /api/ext/work/:work_id`
+  it reaches terminal (unless the kill switch is holding it: then it stays `queued`
+  until release) — so the caller simply polls `GET /api/ext/work/:work_id`
   until `status` is terminal. It is never a silent race / dropped item.
 - **Enqueue failure is never a phantom queue entry:** if `createTaskV2` throws
   AFTER the `work_runs` row is inserted, the route finalizes that row `failed` and
@@ -476,9 +477,10 @@ Bounds stop a task cleanly and **auto-disable** it:
 - `until` — stop at/after an absolute instant.
 - `max_runs` — stop after N **total** fires (any status: a skipped/quota-capped
   fire still consumes a slot; counted via `countFiresForTask` = `COUNT(*)` of
-  `scheduled_task_runs` for the task), EXCEPT runs the kill switch refused
-  (`status='skipped'`, `error` starting `automation_halted:`): nothing was attempted,
-  so a halt can never exhaust a bounded task (PTYCAP-04).
+  `scheduled_task_runs` for the task), EXCEPT runs refused by the kill switch, the
+  account's own cap or a spent turn counter (`status='skipped'`, `error` starting
+  `automation_halted:`, `over_account_token_cap:` or `lifetime_inject_exhausted:`, or
+  `account_cap_error`): nothing was attempted, so these can never exhaust a bounded task.
 - `for: {count, unit}` — convenience, **normalized to `until = start_at +
   count*unit` at save time** (`normalizeRulesForStorage` in the API create/patch
   handlers). Storage only ever carries `until`; the editor re-derives the
@@ -704,6 +706,25 @@ teab ceiling with it — no second knob to keep in sync.
 
 ---
 
+## Shared working trees (MSESS-08)
+
+The agent and triage senders both carry `sharedTreeGate` right after the kill switch, so a
+scheduled run never writes in a checkout that another session is also using. The run finalizes
+`skipped` (no message is sent) with one of these errors:
+
+- `shared_tree`: the target session was created as an additional session on an occupied
+  directory, or another live session works in the same directory on the same machine and at
+  least one of the two is an additional session.
+- `shared_tree_check_failed`: the check could not run (database error). It fails closed; the
+  hub log has the cause under `[shared-tree]`.
+
+The check runs again when a queued run is promoted. A primary session is eligible again as soon
+as the additional sessions in its directory have ended; a session created as a sharer never is.
+As with every `skipped` run, `on:'failure'` post-run actions still match. The gate order is pinned
+in `hub/test/scheduler.test.ts`. Rules: [github-session-keying.md](github-session-keying.md).
+
+---
+
 ## Daily cost cap
 
 Each user has `users.daily_cost_cap_usd` (default 10.0000). On every fire,
@@ -783,7 +804,8 @@ adapter that calls `dispatch(req, deps)`.
 agent ws branch calls `dispatch.onSessionReply(sessionId, content)` →
 `RunStore.onFinalize` (→ `finalizeRun(success)`, which fires the post-run
 pipeline) → the pipeline promotes the queued waiter and **re-dispatches it
-through the full gate list again** (`[thresholdGate, dailyCostCapGate]`). A user
+through the full gate list again** (kill switch, shared tree, threshold, cost cap,
+token cap, lifetime counter). A user
 who crossed the cost cap while queued is therefore skipped on promotion (IR-2) —
 this replaces the legacy `session-queue.setOnPromote` + `onSessionIdleAndPromote`
 seam (now dead; `dispatcher.init()` is a retained no-op).
@@ -1298,8 +1320,8 @@ When adding a new templated task type, drop the prompt body into
    `hub/src/db/scheduled-tasks-dal.ts`.
 2. Add a sender at `hub/src/scheduler/senders/<name>.ts`. For a SESSION-targeted
    type, model it on the Round-2 `senders/agent.ts` adapter: build a `RunStore`
-   over the existing run row + `PipelineDeps` (gates `[thresholdGate,
-   dailyCostCapGate]`, `isOnline`, `replay`, `onParkExpire`, `send`) and call
+   over the existing run row + `PipelineDeps` (the same `gates` list as the
+   agent sender, `isOnline`, `replay`, `onParkExpire`, `send`) and call
    `dispatch(req, deps)` from `hub/src/dispatch/pipeline.ts`. Finalize lands via
    `RunStore.onFinalize` (driven by `dispatch.onSessionReply` in
    `hub/src/ws/agent.ts`), which calls

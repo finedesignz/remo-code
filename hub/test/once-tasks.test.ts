@@ -29,6 +29,7 @@ const state = {
   task: null as any,
 }
 
+mock.module('../src/db/accounts-dal', () => ({ isAccountDisabled: async () => false }))
 mock.module('../src/db/scheduled-tasks-dal.ts', () => ({
   getTaskById: async (_id: string) => state.task,
   insertRunV2: async (input: any) => {

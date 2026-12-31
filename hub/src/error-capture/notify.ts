@@ -69,6 +69,7 @@ export async function notifyThrottled(
   let to: string | undefined
   try {
     const user = await getUserById(project.user_id)
+    if (user?.disabled_at) return
     to = user?.email ?? undefined
   } catch (err: any) {
     console.error('[error-capture.notify] user lookup failed:', err?.message)

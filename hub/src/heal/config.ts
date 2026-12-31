@@ -40,9 +40,12 @@ export function healMaxPerTaskDay(): number {
   return positiveKnob('REMO_HEAL_MAX_PER_TASK_DAY', 3);
 }
 
-/** Retention floors at 24h (AM-F3-3): a shorter window would drop dedupe state early. */
+/**
+ * How long self-repair records are kept: 90 days unless the owner changes it (GOV-02). Floors at 24h
+ * (AM-F3-3): a shorter window would drop dedupe state early.
+ */
 export function healRetentionHours(): number {
-  return Math.max(24, positiveKnob('REMO_HEAL_RETENTION_HOURS', 48));
+  return Math.max(24, positiveKnob('REMO_HEAL_RETENTION_HOURS', 90 * 24));
 }
 
 /**

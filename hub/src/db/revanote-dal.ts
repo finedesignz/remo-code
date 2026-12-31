@@ -104,7 +104,7 @@ export interface CallbackAttemptRow {
 
 export async function getUserRevanoteWebhookSecret(userId: string): Promise<string | null> {
   const rows = await sql<{ revanote_webhook_secret: string | null }[]>`
-    SELECT revanote_webhook_secret FROM users WHERE id = ${userId}
+    SELECT revanote_webhook_secret FROM users WHERE id = ${userId} AND disabled_at IS NULL
   `
   return rows[0]?.revanote_webhook_secret ?? null
 }

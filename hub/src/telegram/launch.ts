@@ -17,6 +17,7 @@
  * Returns a discriminated union the doctor flow translates into a
  * Telegram reply. No reply is sent from this module.
  */
+import { checkSessionTree } from '../sessions/shared-tree.ts'
 import { sql } from '../db/postgres.ts'
 import {
   listSupervisorsForUser,
@@ -41,6 +42,7 @@ export type LaunchResult =
   | { ok: false; reason: 'send_failed'; error: string }
   | { ok: false; reason: 'internal_error'; error: string }
   | { ok: false; reason: `automation_halted:${string}` }
+  | { ok: false; reason: 'shared_tree' | 'shared_tree_check_failed' }
 
 interface SessionRow {
   id: string
@@ -56,9 +58,9 @@ interface SessionRow {
  * hostname. If hostname is null on the session row, we fall back to "the
  * user's single online supervisor" when there's exactly one.
  */
-async function pickSupervisorForSession(
+export async function pickSupervisorForSession(
   userId: string,
-  session: SessionRow,
+  session: Pick<SessionRow, 'hostname'>,
 ): Promise<
   | { ok: true; supervisorId: string; hostname: string }
   | { ok: false; reason: 'no_online_supervisor' | 'supervisor_ambiguous'; count?: number }
@@ -189,6 +191,14 @@ export async function launchSessionForUser(args: {
     const pick = args.targetSupervisorId
       ? await pickTargetSupervisor(args.userId, args.targetSupervisorId)
       : await pickSupervisorForSession(args.userId, session)
+
+    // MSESS-08: a machine never starts a session on a directory it would share, on the host
+    // picked above. Checked here because the orchestrator autospawn launches before its gate
+    // list runs, and before the pick's own refusals so the reason does not depend on them.
+    if (args.machine) {
+      const tree = await checkSessionTree(args.userId, session.id, pick.ok ? pick.hostname : undefined)
+      if (!tree.ok) return tree
+    }
     if (!pick.ok) {
       if (pick.reason === 'supervisor_ambiguous') {
         return { ok: false, reason: 'supervisor_ambiguous', count: pick.count ?? 0 }

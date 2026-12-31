@@ -34,26 +34,26 @@ steps:
       # The CI postgres service above is a disposable, ephemeral non-prod DB — opt in to the harness's non-local-host escape hatch.
       REMO_E2E_ALLOW_NONLOCAL: '1'
     commands:
-      - apt-get update && apt-get install -y postgresql-client
+      # oven/bun ships no git; the worktree test below creates real repositories.
+      - apt-get update && apt-get install -y postgresql-client git
       - 'until pg_isready -h postgres -U remo -d remo_ci; do echo waiting-pg; sleep 2; done'
       - bun install --frozen-lockfile
-      # hub/tsconfig.json did not exist until this PR, so `tsc -p` exited 2 instantly and
-      # the `|| echo` swallowed it: this step has NEVER typechecked anything. With the
-      # config in place it now really runs — and surfaces 393 pre-existing errors
-      # (200 hub/src, 192 hub/test, 1 hub/scripts) that accumulated while the check was
-      # dead. The guard therefore STAYS for now; removing it would red every PR.
-      # Follow-up: burn the 393 down, then delete the `|| echo` so this actually gates.
-      - bunx tsc --noEmit -p hub/tsconfig.json || echo 'typecheck informational — 393 known pre-existing errors; see hub/tsconfig.json PR'
+      # The deploy image runs this exact build; without it a web type error merges and breaks every deploy.
+      - (cd web && bun run build)
+      # Blocking: main has no hub type errors (#584).
+      - bunx tsc --noEmit -p hub/tsconfig.json
       # schema.sql re-runs IN FULL on every hub boot — hard-fail any un-pragma'd
       # UPDATE/INSERT/DELETE/DROP/TRUNCATE before it can re-fire against prod.
       - bun run schema-lint
       - bun run check-baseline
       # check-baseline covers hub/test only, so these SC-1/ASVS-V4 proofs need their own step here.
-      - bun test supervisor/test/pty-usage-tail.test.ts supervisor/test/pty-usage-path-containment.test.ts
+      - bun test supervisor/test/pty-usage-tail.test.ts supervisor/test/pty-usage-path-containment.test.ts supervisor/test/session-handle.test.ts
       - bun run migration-verify
       - bun test hub/test/orchestrator-data-model.test.ts hub/test/orchestrator-queue.test.ts hub/test/orchestrator-run-log.test.ts hub/test/orchestrator-stage-presets.test.ts hub/test/orchestrator-merge-command.test.ts hub/test/migrate-legacy-tasks.test.ts hub/test/feedback-key-ownership.test.ts
       # OEE orchestrator e2e prove-out — runs the OEE-01..09 suite against the real postgres:16 service (REMO_E2E_DB_URL set above) so the proof is VISIBLE in CI logs. check-baseline already executes these per-file; this is the explicit belt-and-suspenders run.
       - bun run orchestrator:e2e
+      # Worktree removal deletes files, so its proofs run here too.
+      - bun test supervisor/test/session-worktree.test.ts
       # web/ tests, one process per file (check-baseline covers hub/test only).
       - bun run tools/web-tests.ts
       # supervisor/ tests. Its node-pty is not a workspace dependency and builds from source on
@@ -77,5 +77,6 @@ steps:
       JWT_SECRET: ci-placeholder-jwt-secret-min-32-chars-please-do-not-use-in-prod
     commands:
       - bun install --frozen-lockfile
-      - bunx tsc --noEmit -p hub/tsconfig.json || echo 'typecheck informational — 393 known pre-existing errors; see hub/tsconfig.json PR'
+      - (cd web && bun run build)
+      - bunx tsc --noEmit -p hub/tsconfig.json
       - bun run schema-lint
