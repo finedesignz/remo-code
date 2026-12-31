@@ -213,6 +213,27 @@ maybe('account isolation over the live channels (real Postgres, isolated schema)
     expect(a.browser.sent.map((m) => m.type)).toContain('message')
   })
 
+  test('a browser sign-in gets its own account’s sessions and nothing of another’s', async () => {
+    const { createAuthSession } = await import('../src/db/dal.ts')
+    const window = { utilization: 42, resets_at: new Date().toISOString() }
+    await deliver('agent', b, { type: 'usage_report', session_id: b.session, usage: { five_hour: window, seven_day: window } })
+    const { token } = await createAuthSession({ userId: a.user, ttlSeconds: 600 })
+    const ws = fake()
+    ws.data = client.buildClientWsData(`__Host-remo_sid=${token}`)
+    for (const s of [b.browser, b.channel, b.host]) s.sent.length = 0
+
+    await client.handleClientMessage(ws as any, JSON.stringify({ type: 'auth', token: 'x' }))
+    await Bun.sleep(30)
+
+    expect(ws.sent.map((m) => m.type)).toContain('auth_ok')
+    expect(ws.sent.find((m) => m.type === 'session_list').sessions.map((s: any) => s.id)).toEqual([a.session])
+    // b reported subscription usage above; a has none, so nothing of the kind may be sent.
+    expect(ws.sent.map((m) => m.type)).not.toContain('subscription_usage')
+    const sent = JSON.stringify(ws.sent)
+    for (const theirs of [SECRET, b.session, b.user, b.sup]) expect(sent).not.toContain(theirs)
+    expect([b.browser.sent, b.channel.sent, b.host.sent]).toEqual([[], [], []])
+  })
+
   test('an agent sign-in with a’s key and b’s session handle binds nothing of b’s', async () => {
     const { hashToken } = await import('../src/lib/crypto.ts')
     const key = `remo_${randomUUID()}`

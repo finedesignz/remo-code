@@ -8,7 +8,8 @@ The version is bumped. Nothing is released until someone pushes the `supervisor-
 - Several sessions can run on one repo folder, each with its own process and conversation. A repeated start reuses the
   running one. Starting a session never switches the branch or pulls while another is live in the folder.
 - Terminal token usage is counted per session when sessions share a folder. A terminal whose transcript cannot be
-  identified is not counted, and a warning is logged.
+  identified is not counted, and a warning is logged. With a CLI too old to keep a process list, sessions that share
+  a folder are matched by start order, so usage can be credited to the wrong one (never counted twice).
 - Starting another session in its own git worktree (#590).
 - A session transcript can be read per session, not only per folder (#588).
 - Dependency updates, including `windows` 0.62 to 0.101 and `cookie` 0.18.3.
