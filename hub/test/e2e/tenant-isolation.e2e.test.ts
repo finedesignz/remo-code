@@ -45,7 +45,7 @@ maybeDescribe('tenant isolation e2e', () => {
       const head = route.slice(0, at)
       if (name === 'sid' || name === 'sessionId') return ids.session
       if (name === 'run_id') return ids.run
-      if (name === 'taskId') return ids.task
+      if (name === 'taskId') return ids.orchTask
       if (name === 'rowId') return ids.row
       if (name === 'project_id') return ids.errorProject
       if (name === 'token_hash') return ids.feedback
@@ -63,9 +63,13 @@ maybeDescribe('tenant isolation e2e', () => {
       if (/mappings\/$/.test(head)) return ids.mapping
       if (/annotations\/$/.test(head)) return ids.annotation
       if (/supervisors\/$/.test(head)) return ids.supervisor
+      if (/corch\/projects\/$/.test(head)) return ids.corchProject
+      if (/corch\/work-items\/$/.test(head)) return ids.corchItem
       if (/api-keys\/$/.test(head)) return ids.apiKey
       if (/users\/$/.test(head)) return a.userId
-      return ids.session
+      if (/(sessions|messages|permissions|transcripts)\/$/.test(head)) return ids.session
+      // A probe with an id of the wrong kind proves nothing: name the right one here.
+      throw new Error(`no seeded id for :${name} in ${route}`)
     })
 
   /** Every row of account A that a route could reach, as one comparable string. */
@@ -84,7 +88,12 @@ maybeDescribe('tenant isolation e2e', () => {
       q`SELECT * FROM error_runs WHERE project_id = ${ids.errorProject}`,
       q`SELECT * FROM scheduled_tasks WHERE user_id = ${u} ORDER BY id`,
       q`SELECT * FROM scheduled_task_runs WHERE user_id = ${u} ORDER BY id`,
-      q`SELECT * FROM orchestrator_rows WHERE task_id = ${ids.task}`,
+      q`SELECT * FROM orchestrator_rows WHERE task_id = ${ids.orchTask}`,
+      q`SELECT * FROM annotations WHERE user_id = ${u}`,
+      q`SELECT * FROM session_asks WHERE user_id = ${u}`,
+      q`SELECT * FROM work_runs WHERE user_id = ${u}`,
+      q`SELECT * FROM corch_projects WHERE user_id = ${u}`,
+      q`SELECT * FROM corch_work_items WHERE user_id = ${u}`,
       q`SELECT * FROM revanote_app_mappings WHERE user_id = ${u}`,
       q`SELECT * FROM feedback_keys WHERE user_id = ${u}`,
       q`SELECT * FROM supervisors WHERE user_id = ${u}`,
@@ -122,7 +131,7 @@ maybeDescribe('tenant isolation e2e', () => {
     const q = a.sql
     const u = a.userId
     const one = async (p: Promise<any>) => String((await p)[0].id)
-    Object.assign(ids, { session: a.sessionId, repo: `github://${MARK}/repo`, feedback: randomUUID(), ask: randomUUID(), work: randomUUID() })
+    Object.assign(ids, { session: a.sessionId, repo: `github://${MARK}/repo`, feedback: randomUUID() })
     await q`UPDATE sessions SET name = ${MARK} WHERE id = ${a.sessionId}`
     await q`INSERT INTO messages (session_id, role, content) VALUES (${a.sessionId}, 'user', ${MARK})`
     ids.tab = await one(q`INSERT INTO chat_tabs (user_id, name) VALUES (${u}, ${MARK}) RETURNING id`)
@@ -134,9 +143,18 @@ maybeDescribe('tenant isolation e2e', () => {
     ids.errorRun = await one(q`INSERT INTO error_runs (error_id, project_id, session_id) VALUES (${ids.error}, ${ids.errorProject}, ${a.sessionId}) RETURNING id`)
     ids.task = await one(q`INSERT INTO scheduled_tasks (user_id, name, cron_expression, prompt) VALUES (${u}, ${MARK}, '0 9 * * *', ${MARK}) RETURNING id`)
     ids.run = await one(q`INSERT INTO scheduled_task_runs (task_id, user_id) VALUES (${ids.task}, ${u}) RETURNING id`)
-    ids.row = await one(q`INSERT INTO orchestrator_rows (task_id, command) VALUES (${ids.task}, ${MARK}) RETURNING id`)
+    const { createOrchestratorTaskForSession } = await import('../../src/db/orchestrator-rows-dal.ts')
+    ids.orchTask = (await createOrchestratorTaskForSession(u, a.sessionId, { name: MARK })).id
+    ids.row = await one(q`INSERT INTO orchestrator_rows (task_id, command) VALUES (${ids.orchTask}, ${MARK}) RETURNING id`)
     ids.mapping = await one(q`INSERT INTO revanote_app_mappings (user_id, hostname_pattern, repo_path) VALUES (${u}, ${MARK}, ${MARK}) RETURNING id`)
-    ids.annotation = randomUUID()
+    ids.annotation = await one(q`INSERT INTO annotations (user_id, annotation_id_external, page_url, comment, callback_url, session_id, payload_raw, status)
+      VALUES (${u}, ${randomUUID()}, ${MARK}, ${MARK}, ${MARK}, ${a.sessionId}, '{}'::jsonb, 'failed') RETURNING id`)
+    ids.ask = await one(q`INSERT INTO session_asks (user_id, session_id, target_session_id, question, status) VALUES (${u}, ${a.sessionId}, ${a.sessionId}, ${MARK}, 'answered') RETURNING id`)
+    ids.work = await one(q`INSERT INTO work_runs (user_id, session_id, repo_ident, site_key, request_text, prompt, nonce, status)
+      VALUES (${u}, ${a.sessionId}, ${ids.repo}, ${MARK}, ${MARK}, ${MARK}, ${randomUUID()}, 'failed') RETURNING id`)
+    ids.corchProject = await one(q`INSERT INTO corch_projects (user_id, repo_ident) VALUES (${u}, ${ids.repo}) RETURNING id`)
+    ids.corchItem = await one(q`INSERT INTO corch_work_items (user_id, project_id, source, source_ref, title, branch)
+      VALUES (${u}, ${ids.corchProject}, 'manual', ${randomUUID()}, ${MARK}, 'corch/x') RETURNING id`)
     await q`INSERT INTO feedback_keys (token_hash, session_id, user_id, label) VALUES (${ids.feedback}, ${a.sessionId}, ${u}, ${MARK})`
     ids.supervisor = await one(q`INSERT INTO supervisors (user_id, api_key_id, hostname) VALUES (${u}, ${ids.apiKey}, ${MARK}) RETURNING id`)
   }, 120_000)
@@ -156,14 +174,30 @@ maybeDescribe('tenant isolation e2e', () => {
       .filter((r) => !seen.has(`${r.method} ${r.path}`) && !!seen.add(`${r.method} ${r.path}`))
   }
 
+  /** Lists that answer only when told which of the account's things to list. */
+  const filtered = (): [path: string, rowId: string][] => [
+    [`/api/errors?project_id=${ids.errorProject}`, ids.error],
+    [`/api/error-runs?error_id=${ids.error}`, ids.errorRun],
+    [`/api/scheduled-task-runs?task_id=${ids.task}`, ids.run],
+  ]
+
   test('control: account A sees its own data, so the ids and markers are real', async () => {
     for (const path of [
       '/api/sessions', `/api/messages/${ids.session}`, '/api/chat-tabs', '/api/repo-groups', '/api/error-projects',
       `/api/errors/${ids.error}`, '/api/scheduled-tasks', `/api/scheduled-tasks/${ids.task}`, '/api/api-keys',
       '/api/supervisors', '/api/feedback-keys', '/api/revanote/mappings',
+      `/api/revanote/annotations/${ids.annotation}`, '/api/corch/projects', '/api/corch/work-items',
+      `/api/orchestrator-tasks/${ids.session}`,
     ]) {
       const res = await call('a', 'GET', path)
       expect([path, res.status, res.text.includes(MARK)]).toEqual([path, 200, true])
+    }
+    for (const [path, row] of filtered()) {
+      const res = await call('a', 'GET', path)
+      expect([path, res.status, res.text.includes(row)]).toEqual([path, 200, true])
+    }
+    for (const path of [`/api/ext/work/${ids.work}`, `/api/ext/sessions/${ids.session}/ask/${ids.ask}`]) {
+      expect([path, (await call('a', 'GET', path, undefined, true)).status]).toEqual([path, 200])
     }
   })
 
@@ -183,6 +217,8 @@ maybeDescribe('tenant isolation e2e', () => {
     const only: Record<string, unknown> = {
       '/api/revanote/mappings/:id': { enabled: false },
       '/api/orchestrator-tasks/:taskId': { lifecycle_stage: 'beta' },
+      '/api/corch/projects/:id': { priority: 1 },
+      '/api/sessions/:id/additional': {},
       '/api/corch/work-items/:id': { priority: 1 },
     }
     for (const r of routes) {
@@ -209,6 +245,11 @@ maybeDescribe('tenant isolation e2e', () => {
   test('no list route shows B anything of A', async () => {
     const leaked: string[] = []
     const lists = new Set(app.routes.filter((r) => r.method === 'GET' && r.path.startsWith('/api/') && !r.path.includes(':') && !r.path.includes('*')).map((r) => r.path))
+    for (const [path, row] of filtered()) {
+      const res = await call('b', 'GET', path)
+      // A 400 would mean ownership was never reached.
+      if (![200, 403, 404].includes(res.status) || res.text.includes(row) || res.text.includes(MARK)) leaked.push(path)
+    }
     for (const path of lists) {
       const res = await call('b', 'GET', path, undefined, path.startsWith('/api/ext/') || path.startsWith('/api/chat/'))
       if (res.text.includes(MARK) || res.text.includes(a.userId)) leaked.push(path)
