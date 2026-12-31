@@ -152,10 +152,13 @@ export async function createRepoSession(input: {
     )
     worktree = parseSnippet<{ path: string; branch: string; reused: boolean }>(r)
     if (!worktree?.path) return commandRefusal(r.error)
-  } else {
-    // The base session's directory may be another machine's: a supervisor starts nothing outside its roots.
-    const roots = input.supervisorId ? getSupervisor(host.supervisorId)?.roots ?? [] : []
-    if (roots.length && !roots.some((root) => isInside(base.project_dir!, root))) return refuse(409, 'path_outside_roots')
+  } else if (input.supervisorId) {
+    // The base session's directory may be another machine's: a supervisor starts nothing outside its
+    // roots. The stored list, which a root edit updates; the one from `hello` does not change.
+    const [row] = await sql<{ roots: string[] }[]>`
+      SELECT roots FROM supervisors WHERE id = ${host.supervisorId} AND user_id = ${userId}
+    `
+    if (!row?.roots?.some((root) => isInside(base.project_dir!, root))) return refuse(409, 'path_outside_roots')
   }
   if (input.mode === 'same_dir' && input.branch) {
     const check = await requireBranch(host.supervisorId, base.project_dir, input.branch)

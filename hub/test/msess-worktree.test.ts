@@ -258,10 +258,15 @@ maybe('another session on the same repo (real Postgres, isolated schema)', () =>
   })
 
   test('the same folder is refused on a machine whose roots cannot hold it', async () => {
-    await sql`UPDATE sessions SET project_dir = '/elsewhere/app' WHERE id = ${primaryId}`
-    expect(await add({ mode: 'same_dir', supervisor_id: supId, acknowledge_shared_tree: true }))
-      .toMatchObject({ status: 409, body: { error: 'path_outside_roots' } })
+    const share = () => add({ mode: 'same_dir', supervisor_id: supId, acknowledge_shared_tree: true })
+    const refused = { status: 409, body: { error: 'path_outside_roots' } }
+    for (const roots of [[], ['/elsewhere']]) {
+      await sql`UPDATE supervisors SET roots = ${roots} WHERE id = ${supId}`
+      expect(await share()).toMatchObject(refused)
+    }
     expect(await sessionCount()).toBe(1)
+    await sql`UPDATE supervisors SET roots = ${[join(repo, '..')]} WHERE id = ${supId}`
+    expect((await share()).status).toBe(201)
   })
 
   test('a folder in use on this machine needs the acknowledgement when its row is recorded on another', async () => {
