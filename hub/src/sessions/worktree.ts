@@ -71,11 +71,6 @@ async function hostOf(userId: string, session: { id: string; hostname: string | 
   return refuse(409, pick.reason === 'supervisor_ambiguous' ? 'supervisor_ambiguous' : 'supervisor_offline')
 }
 
-const isInside = (dir: string, root: string) => {
-  const d = normPath(dir), r = normPath(root)
-  return d === r || d.startsWith(r.endsWith('/') ? r : `${r}/`)
-}
-
 /** WT-03: is `branch` what this directory has checked out? Not knowing counts as a refusal. */
 async function requireBranch(supervisorId: string, projectDir: string, branch: string): Promise<{ ok: true } | Refusal> {
   let current: string | null = null
@@ -91,6 +86,20 @@ async function requireBranch(supervisorId: string, projectDir: string, branch: s
     offer: 'worktree',
     detail: `This directory is on ${current}. Start the session in a new worktree to work on ${branch}.`,
   })
+}
+
+/**
+ * The base session's directory may be another machine's, and a supervisor starts nothing outside its roots. Only the
+ * machine can say: it resolves links before it compares, so the hub's copy of the paths cannot decide this.
+ */
+async function requireFolder(supervisorId: string, dir: string): Promise<{ ok: true } | Refusal> {
+  try {
+    const res: any = await sendRequest(supervisorId, { type: 'repo.list_branches', repo_path: dir } as any, 15_000)
+    if (res?.error === 'sandbox_escape') return refuse(409, 'path_outside_roots')
+    // Any other failure (a folder that is not a git repo) comes after the folder itself was accepted.
+    if (res?.error !== 'sandbox_check_timeout') return { ok: true }
+  } catch {}
+  return refuse(504, 'supervisor_timeout')
 }
 
 /** WT-03 for a start that carries a branch: refused when it would move HEAD under a live session. */
@@ -153,12 +162,8 @@ export async function createRepoSession(input: {
     worktree = parseSnippet<{ path: string; branch: string; reused: boolean }>(r)
     if (!worktree?.path) return commandRefusal(r.error)
   } else if (input.supervisorId) {
-    // The base session's directory may be another machine's: a supervisor starts nothing outside its
-    // roots. The stored list, which a root edit updates; the one from `hello` does not change.
-    const [row] = await sql<{ roots: string[] }[]>`
-      SELECT roots FROM supervisors WHERE id = ${host.supervisorId} AND user_id = ${userId}
-    `
-    if (!row?.roots?.some((root) => isInside(base.project_dir!, root))) return refuse(409, 'path_outside_roots')
+    const check = await requireFolder(host.supervisorId, base.project_dir)
+    if (!check.ok) return check
   }
   if (input.mode === 'same_dir' && input.branch) {
     const check = await requireBranch(host.supervisorId, base.project_dir, input.branch)

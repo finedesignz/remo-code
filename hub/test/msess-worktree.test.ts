@@ -6,13 +6,14 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-at-least-32-chars-long-aaaaaaaa'
 
 import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test'
-import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Hono } from 'hono'
 import { getHandler } from '../../supervisor/src/commands/index.ts'
 import { __setSessionWorktreeRootsForTest } from '../../supervisor/src/commands/session-worktree.ts'
 import { listBranches } from '../../supervisor/src/git-ops.ts'
+import { assertWithinRoots } from '../../supervisor/src/sandbox.ts'
 
 const HAS_TEST_DB = !!process.env.REMO_E2E_DB_URL
 const maybe = HAS_TEST_DB ? describe : describe.skip
@@ -46,6 +47,7 @@ maybe('another session on the same repo (real Postgres, isolated schema)', () =>
   let apiKeyId: string
   let repo: string
   let frames: any[]
+  let fakeRoots: string[]
   let n = 0
   const agentSockets: any[] = []
 
@@ -85,8 +87,13 @@ maybe('another session on the same repo (real Postgres, isolated schema)', () =>
           void getHandler(msg.command)!(msg.args).then((r) =>
             ext.handleExtRunEvent(supId, userId, { type: 'run_finished', run_id: msg.run_id, ...r }))
         } else if (msg.type === 'repo.list_branches') {
-          void listBranches(msg.repo_path).then((data) =>
-            registry.resolveRequest(supId, msg.req_id, { type: 'repo.op_result', ok: true, data }))
+          void (async () => {
+            // The real gate the supervisor runs before this command.
+            try { await assertWithinRoots(msg.repo_path, fakeRoots) } catch {
+              return registry.resolveRequest(supId, msg.req_id, { type: 'repo.op_result', ok: false, error: 'sandbox_escape' })
+            }
+            registry.resolveRequest(supId, msg.req_id, { type: 'repo.op_result', ok: true, data: await listBranches(msg.repo_path) })
+          })()
         }
       },
     }
@@ -104,6 +111,7 @@ maybe('another session on the same repo (real Postgres, isolated schema)', () =>
     git(repo, 'add', '.')
     git(repo, 'commit', '-m', 'a')
     __setSessionWorktreeRootsForTest(() => [root])
+    fakeRoots = [root]
 
     const { hashToken } = await import('../src/lib/crypto.ts')
     userId = (await sql`INSERT INTO users (email, password_hash) VALUES ('u@example.com', 'x') RETURNING id`)[0].id
@@ -257,15 +265,18 @@ maybe('another session on the same repo (real Postgres, isolated schema)', () =>
     expect(frames.filter((f) => f.type === 'session.start')).toEqual([])
   })
 
-  test('the same folder is refused on a machine whose roots cannot hold it', async () => {
+  test('the machine asked for decides whether the folder is inside its roots, links resolved', async () => {
     const share = () => add({ mode: 'same_dir', supervisor_id: supId, acknowledge_shared_tree: true })
-    const refused = { status: 409, body: { error: 'path_outside_roots' } }
-    for (const roots of [[], ['/elsewhere']]) {
-      await sql`UPDATE supervisors SET roots = ${roots} WHERE id = ${supId}`
-      expect(await share()).toMatchObject(refused)
+    for (const roots of [[], [join(base, 'elsewhere')]]) {
+      fakeRoots = roots
+      expect(await share()).toMatchObject({ status: 409, body: { error: 'path_outside_roots' } })
     }
     expect(await sessionCount()).toBe(1)
-    await sql`UPDATE supervisors SET roots = ${[join(repo, '..')]} WHERE id = ${supId}`
+    // A root that is a link to the real folder: the recorded path is not under it as text.
+    const link = join(base, `link${n}`)
+    symlinkSync(join(repo, '..'), link)
+    fakeRoots = [link]
+    await sql`UPDATE supervisors SET roots = ${fakeRoots} WHERE id = ${supId}`
     expect((await share()).status).toBe(201)
   })
 
