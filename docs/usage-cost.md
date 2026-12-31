@@ -830,6 +830,9 @@ receipt. The session stays open and work already done stays.
   answers `recorded: false` for it and the card says so.
 - A stopped CORCH item ends `blocked` / `stopped_by_owner` with no attempt used, so releasing the switch
   does not start it again.
+- Stop ends the run in progress; it does not turn a schedule off. After the switch is released, a
+  recurring task and the auto-dev orchestrator's heartbeat run again at their next due time, and the
+  orchestrator may pick the unfinished work back up. Disable the task to keep it from running.
 - A stopped scheduled run fires only its `notify_*` follow-up actions. Deploy verify, chain, GitHub
   issue and webhook actions are skipped.
 
