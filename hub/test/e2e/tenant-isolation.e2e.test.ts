@@ -179,6 +179,8 @@ maybeDescribe('tenant isolation e2e', () => {
     [`/api/errors?project_id=${ids.errorProject}`, ids.error],
     [`/api/error-runs?error_id=${ids.error}`, ids.errorRun],
     [`/api/scheduled-task-runs?task_id=${ids.task}`, ids.run],
+    [`/api/sessions/messages?ids=${ids.session}`, MARK],
+    [`/api/revanote/mappings/resolve?host=${MARK}`, ids.mapping],
   ]
 
   test('control: account A sees its own data, so the ids and markers are real', async () => {
@@ -248,7 +250,9 @@ maybeDescribe('tenant isolation e2e', () => {
     for (const [path, row] of filtered()) {
       const res = await call('b', 'GET', path)
       // A 400 would mean ownership was never reached.
-      if (![200, 403, 404].includes(res.status) || res.text.includes(row) || res.text.includes(MARK)) leaked.push(path)
+      // A path that carries the marker is echoed back, so only the row itself counts there.
+      const marked = !path.includes(MARK) && res.text.includes(MARK)
+      if (![200, 403, 404].includes(res.status) || res.text.includes(row) || marked) leaked.push(path)
     }
     for (const path of lists) {
       const res = await call('b', 'GET', path, undefined, path.startsWith('/api/ext/') || path.startsWith('/api/chat/'))
