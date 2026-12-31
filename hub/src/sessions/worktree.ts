@@ -11,7 +11,7 @@ import { sql } from '../db/postgres.ts'
 import { checkSessionCaps, normPath } from '../db/session-caps-dal.ts'
 import { sameDir } from '../db/session-handle-dal.ts'
 import { parseSnippet, runSupervisorReadCommand } from '../ext/supervisor-read.ts'
-import { pickSupervisorForSession } from '../telegram/launch.ts'
+import { pickSupervisorForSession, pickTargetSupervisor } from '../telegram/launch.ts'
 import { getChannel, broadcastToUser } from '../ws/registry.ts'
 import {
   findSupervisorForSession, getSupervisor, getUserRunningClis, sendRequest, supportsSessionHandle,
@@ -54,8 +54,15 @@ function commandRefusal(error: string | undefined): Refusal {
 
 type Host = { ok: true; supervisorId: string; hostname: string } | Refusal
 
-/** Where the session runs now, else the machine it is recorded on. */
-async function hostOf(userId: string, session: { id: string; hostname: string | null }): Promise<Host> {
+/**
+ * `requested` (the machine the person is adding the session on) when given, and nothing else.
+ * Otherwise where the session runs now, else the machine it is recorded on.
+ */
+async function hostOf(userId: string, session: { id: string; hostname: string | null }, requested?: string): Promise<Host> {
+  if (requested) {
+    const target = await pickTargetSupervisor(userId, requested)
+    return target.ok ? target : refuse(409, 'supervisor_offline')
+  }
   const live = findSupervisorForSession(session.id, userId)
   const entry = live ? getSupervisor(live.supervisorId) : null
   if (live && entry) return { ok: true, supervisorId: live.supervisorId, hostname: entry.hostname }
@@ -79,6 +86,25 @@ async function requireBranch(supervisorId: string, projectDir: string, branch: s
     offer: 'worktree',
     detail: `This directory is on ${current}. Start the session in a new worktree to work on ${branch}.`,
   })
+}
+
+/**
+ * The base session's directory may be another machine's, and a supervisor starts nothing outside its roots. Only the
+ * machine can say: it resolves links before it compares, so the hub's copy of the paths cannot decide this.
+ */
+async function requireFolder(supervisorId: string, dir: string): Promise<{ ok: true } | Refusal> {
+  let res: any
+  try {
+    // Behind the gate this lists branches, which is up to three git commands of 10s each.
+    res = await sendRequest(supervisorId, { type: 'repo.list_branches', repo_path: dir } as any, 40_000)
+  } catch {
+    return refuse(504, 'supervisor_timeout')
+  }
+  // Only a success accepts the folder: the gate itself can fail in other ways. A folder without git succeeds.
+  if (res?.ok) return { ok: true }
+  if (res?.error === 'sandbox_escape') return refuse(409, 'path_outside_roots')
+  if (res?.error === 'sandbox_check_timeout') return refuse(504, 'supervisor_timeout')
+  return refuse(502, 'folder_check_failed', { detail: res?.error ?? 'no_reply' })
 }
 
 /** WT-03 for a start that carries a branch: refused when it would move HEAD under a live session. */
@@ -110,6 +136,8 @@ export async function createRepoSession(input: {
   branch?: string
   name?: string
   acknowledgeSharedTree: boolean
+  /** The machine whose page the person used. One repo on two hosts shares a base session. */
+  supervisorId?: string
 }): Promise<RouteResult> {
   const { userId, baseSessionId, name } = input
   const base = (await sql<{ id: string; project_dir: string | null; hostname: string | null; repo_key: string | null; tree_base_dir: string | null }[]>`
@@ -120,7 +148,7 @@ export async function createRepoSession(input: {
   if (!base) return refuse(404, 'session_not_found')
   if (!base.project_dir) return refuse(409, 'no_project_dir')
 
-  const host = await hostOf(userId, base)
+  const host = await hostOf(userId, base, input.supervisorId)
   if (!host.ok) return host
   // It could be created, but this supervisor would start the directory's primary session instead.
   if (!supportsSessionHandle(host.supervisorId)) return refuse(409, 'supervisor_update_required')
@@ -138,7 +166,11 @@ export async function createRepoSession(input: {
     )
     worktree = parseSnippet<{ path: string; branch: string; reused: boolean }>(r)
     if (!worktree?.path) return commandRefusal(r.error)
-  } else if (input.branch) {
+  } else if (input.supervisorId) {
+    const check = await requireFolder(host.supervisorId, base.project_dir)
+    if (!check.ok) return check
+  }
+  if (input.mode === 'same_dir' && input.branch) {
     const check = await requireBranch(host.supervisorId, base.project_dir, input.branch)
     if (!check.ok) return check
   }

@@ -259,6 +259,8 @@ const AdditionalSessionBody = z.object({
   acknowledge_shared_tree: z.boolean().default(false),
   /** The same value on a retry, so a create whose answer was lost is not made twice. */
   request_id: z.string().uuid().optional(),
+  /** The machine to add it on. Absent: where the base session runs or is recorded. */
+  supervisor_id: z.string().min(1).max(100).optional(),
 })
 
 // Creates by user, base session and request_id. In memory: the hub is one process, and a restart only
@@ -291,6 +293,7 @@ sessions.post('/:id/additional', async (c) => {
     branch: parsed.data.branch,
     name: parsed.data.name,
     acknowledgeSharedTree: parsed.data.acknowledge_shared_tree,
+    supervisorId: parsed.data.supervisor_id,
   })
   const { request_id } = parsed.data
   const r = await (request_id ? createOnce(`${userId}:${baseSessionId}:${request_id}`, create) : create())
@@ -657,6 +660,11 @@ const LaunchBody = z.object({
    * canonical inventory path when omitted.
    */
   local_path: z.string().max(4096).optional(),
+  /**
+   * Additional sessions only: the machine whose page Start was pressed on. It tells apart two
+   * machines with one hostname, and must have the session's hostname.
+   */
+  supervisor_id: z.string().min(1).max(100).optional(),
 })
 
 // In-memory one-shot launch nonces (per ARCHITECTURE §16 — the session token
@@ -713,12 +721,21 @@ sessions.get('/:id/branches', async (c) => {
   }
 })
 
-async function launchAdditionalSession(c: Context, userId: string, session: any, localPath?: string) {
+async function launchAdditionalSession(c: Context, userId: string, session: any, localPath?: string, supervisorId?: string) {
   if (session.status !== 'offline') return c.json({ error: 'already_online' }, 409)
   if (localPath && !sameDir(localPath, session.project_dir ?? '')) {
     return c.json({ error: 'invalid_local_path', detail: 'an additional session always starts in its own directory' }, 400)
   }
-  const res = await launchSessionForUser({ userId, sessionId: session.id })
+  // The session's directory belongs to its own hostname, so the id can only choose among those.
+  if (supervisorId) {
+    const hostname = getSupervisor(supervisorId)?.hostname
+    if (session.hostname && hostname?.toLowerCase() !== String(session.hostname).toLowerCase()) {
+      return c.json({ error: 'supervisor_offline' }, 409)
+    }
+  }
+  const res = await launchSessionForUser({
+    userId, sessionId: session.id, ...(supervisorId ? { targetSupervisorId: supervisorId } : {}),
+  })
   if (res.ok) return c.json({ launching: true, run_id: res.runId }, 202)
   switch (res.reason) {
     case 'session_not_found':
@@ -768,7 +785,7 @@ sessions.post('/:id/launch', async (c) => {
   // An additional session (MSESS) is bound to its own directory, machine and handle. The
   // resolution below works per repo and would start the repo's primary session instead.
   if ((session as any).session_handle) {
-    return launchAdditionalSession(c, userId, session, parsed.data.local_path)
+    return launchAdditionalSession(c, userId, session, parsed.data.local_path, parsed.data.supervisor_id)
   }
 
   // Resolve target supervisor (first online for this user — multi-host out of

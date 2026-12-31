@@ -82,6 +82,8 @@ export interface NewSessionInput {
   branch?: string
   name?: string
   acknowledge_shared_tree?: boolean
+  /** The machine whose page the "+" is on, so the session is made there and not on another host of the repo. */
+  supervisor_id?: string
 }
 
 export function useSessions(
@@ -211,7 +213,7 @@ export function useSessions(
 
   const launchSession = useCallback(async (
     id: string,
-    body: { cli_kind?: 'claude' | 'codex'; local_path?: string } = {},
+    body: { cli_kind?: 'claude' | 'codex'; local_path?: string; supervisor_id?: string } = {},
   ): Promise<{ ok: boolean; error?: string; detail?: string }> => {
     if (!token) return { ok: false, error: 'unauthorized' }
     try {

@@ -6,13 +6,14 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-at-least-32-chars-long-aaaaaaaa'
 
 import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test'
-import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Hono } from 'hono'
 import { getHandler } from '../../supervisor/src/commands/index.ts'
 import { __setSessionWorktreeRootsForTest } from '../../supervisor/src/commands/session-worktree.ts'
 import { listBranches } from '../../supervisor/src/git-ops.ts'
+import { assertWithinRoots, SandboxEscapeError } from '../../supervisor/src/sandbox.ts'
 
 const HAS_TEST_DB = !!process.env.REMO_E2E_DB_URL
 const maybe = HAS_TEST_DB ? describe : describe.skip
@@ -46,6 +47,8 @@ maybe('another session on the same repo (real Postgres, isolated schema)', () =>
   let apiKeyId: string
   let repo: string
   let frames: any[]
+  let fakeRoots: string[]
+  let gateError: string | null
   let n = 0
   const agentSockets: any[] = []
 
@@ -85,8 +88,17 @@ maybe('another session on the same repo (real Postgres, isolated schema)', () =>
           void getHandler(msg.command)!(msg.args).then((r) =>
             ext.handleExtRunEvent(supId, userId, { type: 'run_finished', run_id: msg.run_id, ...r }))
         } else if (msg.type === 'repo.list_branches') {
-          void listBranches(msg.repo_path).then((data) =>
-            registry.resolveRequest(supId, msg.req_id, { type: 'repo.op_result', ok: true, data }))
+          void (async () => {
+            // The real gate the supervisor runs before this command.
+            try {
+              if (gateError) throw new Error(gateError)
+              await assertWithinRoots(msg.repo_path, fakeRoots)
+            } catch (err) {
+              const error = err instanceof SandboxEscapeError ? 'sandbox_escape' : (err as Error).message
+              return registry.resolveRequest(supId, msg.req_id, { type: 'repo.op_result', ok: false, error })
+            }
+            registry.resolveRequest(supId, msg.req_id, { type: 'repo.op_result', ok: true, data: await listBranches(msg.repo_path) })
+          })()
         }
       },
     }
@@ -104,11 +116,13 @@ maybe('another session on the same repo (real Postgres, isolated schema)', () =>
     git(repo, 'add', '.')
     git(repo, 'commit', '-m', 'a')
     __setSessionWorktreeRootsForTest(() => [root])
+    fakeRoots = [root]
+    gateError = null
 
     const { hashToken } = await import('../src/lib/crypto.ts')
     userId = (await sql`INSERT INTO users (email, password_hash) VALUES ('u@example.com', 'x') RETURNING id`)[0].id
     apiKeyId = (await sql`INSERT INTO api_keys (user_id, name, key_hash) VALUES (${userId}, 'k', ${await hashToken('remo_test_key')}) RETURNING id`)[0].id
-    supId = (await sql`INSERT INTO supervisors (user_id, api_key_id, hostname) VALUES (${userId}, ${apiKeyId}, 'pc') RETURNING id`)[0].id
+    supId = (await sql`INSERT INTO supervisors (user_id, api_key_id, hostname, roots) VALUES (${userId}, ${apiKeyId}, 'pc', ${[root]}) RETURNING id`)[0].id
     primaryId = (await sql`
       INSERT INTO sessions (user_id, name, project_dir, token_hash, hostname, repo_key, github_owner, github_repo, status)
       VALUES (${userId}, 'acme/app', ${repo}, 't', 'pc', 'github://acme/app', 'acme', 'app', 'online') RETURNING id`)[0].id
@@ -205,6 +219,89 @@ maybe('another session on the same repo (real Postgres, isolated schema)', () =>
     expect(await add()).toMatchObject({ status: 409, body: { error: 'supervisor_offline' } })
     expect(await sessionCount()).toBe(1)
     expect(git(repo, 'worktree', 'list').split('\n')).toHaveLength(1)
+  })
+
+  test('the session is made on the machine asked for, not the one the base session is recorded on', async () => {
+    // One repo on two hosts: the primary row is shared and recorded on the other one.
+    await sql`UPDATE sessions SET hostname = 'other-pc' WHERE id = ${primaryId}`
+    expect(await add()).toMatchObject({ status: 409, body: { error: 'supervisor_offline' } })
+    const made = await add({ supervisor_id: supId })
+    expect(made).toMatchObject({ status: 201, body: { hostname: 'pc' } })
+    const [row] = await sql`SELECT hostname FROM sessions WHERE id = ${made.body.session_id}`
+    expect(row.hostname).toBe('pc')
+  })
+
+  test('a machine that is offline or not this account\'s is refused, never swapped for another', async () => {
+    const other = (await sql`INSERT INTO users (email, password_hash) VALUES ('o2@example.com', 'x') RETURNING id`)[0].id
+    const key = (await sql`INSERT INTO api_keys (user_id, name, key_hash) VALUES (${other}, 'k2', 'h2') RETURNING id`)[0].id
+    const theirs = (await sql`INSERT INTO supervisors (user_id, api_key_id, hostname) VALUES (${other}, ${key}, 'pc') RETURNING id`)[0].id
+    const key2 = (await sql`INSERT INTO api_keys (user_id, name, key_hash, purpose) VALUES (${userId}, 'k3', 'h3', 'host') RETURNING id`)[0].id
+    const offline = (await sql`INSERT INTO supervisors (user_id, api_key_id, hostname) VALUES (${userId}, ${key2}, 'laptop') RETURNING id`)[0].id
+    // Online, so only ownership can refuse it.
+    registry.registerSupervisor({ ws: { close() {}, send: (raw: string) => frames.push(JSON.parse(raw)) } as any, supervisorId: theirs, userId: other, apiKeyId: key, roots: ['/'], hostname: 'pc', capabilities: ['session_handle'] })
+    for (const supervisor_id of [theirs, offline]) {
+      expect(await add({ supervisor_id })).toMatchObject({ status: 409, body: { error: 'supervisor_offline' } })
+    }
+    expect(await sessionCount()).toBe(1)
+    expect(frames.filter((f) => f.type === 'run_command')).toEqual([])
+    registry.unregisterSupervisor(theirs)
+  })
+
+  test('with two machines of one name, the session starts on the one asked for', async () => {
+    const key = (await sql`INSERT INTO api_keys (user_id, name, key_hash, purpose) VALUES (${userId}, 'k4', 'h4', 'host') RETURNING id`)[0].id
+    const twin = (await sql`INSERT INTO supervisors (user_id, api_key_id, hostname, last_seen_at) VALUES (${userId}, ${key}, 'pc', now() + interval '1 hour') RETURNING id`)[0].id
+    const twinFrames: any[] = []
+    registry.registerSupervisor({ ws: { close() {}, send: (raw: string) => twinFrames.push(JSON.parse(raw)) } as any, supervisorId: twin, userId, apiKeyId: key, roots: [join(repo, '..')], hostname: 'pc', capabilities: ['session_handle'] })
+    try {
+      const made = await add({ supervisor_id: supId })
+      expect(made.status).toBe(201)
+      expect((await call('POST', `/api/sessions/${made.body.session_id}/launch`, { supervisor_id: supId })).status).toBe(202)
+      expect(frames.filter((f) => f.type === 'session.start')).toHaveLength(1)
+      expect(twinFrames.filter((f) => f.type === 'session.start')).toEqual([])
+    } finally {
+      registry.unregisterSupervisor(twin)
+    }
+  })
+
+  test('a start is refused on a machine that does not have the session\'s hostname', async () => {
+    const made = await add()
+    await sql`UPDATE sessions SET hostname = 'other-pc' WHERE id = ${made.body.session_id}`
+    expect(await call('POST', `/api/sessions/${made.body.session_id}/launch`, { supervisor_id: supId }))
+      .toMatchObject({ status: 409, body: { error: 'supervisor_offline' } })
+    expect(frames.filter((f) => f.type === 'session.start')).toEqual([])
+  })
+
+  test('the machine asked for decides whether the folder is inside its roots, links resolved', async () => {
+    const share = () => add({ mode: 'same_dir', supervisor_id: supId, acknowledge_shared_tree: true })
+    for (const roots of [[], [join(base, 'elsewhere')]]) {
+      fakeRoots = roots
+      expect(await share()).toMatchObject({ status: 409, body: { error: 'path_outside_roots' } })
+    }
+    // Any other failure of the gate is not an acceptance.
+    fakeRoots = [join(repo, '..')]
+    gateError = 'sandbox_check_failed'
+    expect(await share()).toMatchObject({ status: 502, body: { error: 'folder_check_failed' } })
+    gateError = null
+    expect(await sessionCount()).toBe(1)
+    // A root that is a link to the real folder: the recorded path is not under it as text.
+    const link = join(base, `link${n}`)
+    symlinkSync(join(repo, '..'), link)
+    fakeRoots = [link]
+    expect((await share()).status).toBe(201)
+  })
+
+  test('a folder without git can be shared on the machine asked for', async () => {
+    const plain = join(repo, '..', 'plain')
+    mkdirSync(plain)
+    await sql`UPDATE sessions SET project_dir = ${plain} WHERE id = ${primaryId}`
+    expect((await add({ mode: 'same_dir', supervisor_id: supId, acknowledge_shared_tree: true })).status).toBe(201)
+  })
+
+  test('a folder in use on this machine needs the acknowledgement when its row is recorded on another', async () => {
+    await sql`UPDATE sessions SET hostname = 'other-pc' WHERE id = ${primaryId}`
+    await sql`INSERT INTO session_runs (user_id, supervisor_id, session_id, repo_path) VALUES (${userId}, ${supId}, ${primaryId}, ${repo})`
+    expect(await add({ mode: 'same_dir', supervisor_id: supId }))
+      .toMatchObject({ status: 409, body: { error: 'shared_tree_ack_required', occupants: 1 } })
   })
 
   test('an extra session gets no looser permissions than the one it was started from', async () => {

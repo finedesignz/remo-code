@@ -86,7 +86,7 @@ export async function pickSupervisorForSession(
 }
 
 /** F5: the explicit target, only when it is one of the user's supervisors and online. */
-async function pickTargetSupervisor(
+export async function pickTargetSupervisor(
   userId: string,
   supervisorId: string,
 ): Promise<{ ok: true; supervisorId: string; hostname: string } | { ok: false; reason: 'no_online_supervisor' }> {
