@@ -44,7 +44,7 @@ export async function handleHalt(opts: {
   return {
     reply: [
       '⛔ Automation is stopped for your account. No new automated turns will start.',
-      'Turns already running keep going, including any merge or deploy they lead to. /stop cancels only your default session.',
+      'Turns already running keep going, including any merge or deploy they lead to. To stop those, use the stop button on that card. /stop cancels only your default session.',
       'Messages you send still work.',
       RESUME_HINT,
     ].join('\n'),

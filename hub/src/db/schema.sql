@@ -1935,6 +1935,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_task_qc_findings_dedupe
 -- failed send (or a same-day re-run) re-reports them instead of losing them. Additive.
 ALTER TABLE task_qc_findings ADD COLUMN IF NOT EXISTS digest_sent_at TIMESTAMPTZ;
 
+-- STOP-01 (Milestone GOV): automated runs the owner stopped while they were in progress. Append-only;
+-- the receipts feed reads it. No session FK so the record outlives a deleted session.
+CREATE TABLE IF NOT EXISTS automation_stopped_runs (
+  id         TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  user_id    TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  task_id    TEXT,
+  run_token  TEXT NOT NULL,
+  stopped_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_automation_stopped_runs_user ON automation_stopped_runs(user_id, stopped_at DESC);
+CREATE INDEX IF NOT EXISTS idx_automation_stopped_runs_session ON automation_stopped_runs(session_id, stopped_at DESC);
+
 -- GOV-05: the caps an account sets for itself. NULL = not set; they only lower the hub's limits.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS policy_daily_token_cap BIGINT CHECK (policy_daily_token_cap > 0);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS policy_lifetime_inject_cap INTEGER CHECK (policy_lifetime_inject_cap > 0);

@@ -324,6 +324,9 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
     async onFinalize(_token, replyContent) {
       await finalizeWorkFromReply(input, replyContent)
     },
+    async markStopped(_token, reason) {
+      await finalizeWork(workId, 'failed', { reason })
+    },
     async markFailed(_token, error) {
       // Only a sent-or-sending row: a row being verified or published is not a send failure.
       await finalizeWork(workId, 'failed', { reason: `agent_send_failed: ${error}` }, 'dispatched')
