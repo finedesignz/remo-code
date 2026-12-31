@@ -108,7 +108,7 @@ maybe('another session on the same repo (real Postgres, isolated schema)', () =>
     const { hashToken } = await import('../src/lib/crypto.ts')
     userId = (await sql`INSERT INTO users (email, password_hash) VALUES ('u@example.com', 'x') RETURNING id`)[0].id
     apiKeyId = (await sql`INSERT INTO api_keys (user_id, name, key_hash) VALUES (${userId}, 'k', ${await hashToken('remo_test_key')}) RETURNING id`)[0].id
-    supId = (await sql`INSERT INTO supervisors (user_id, api_key_id, hostname) VALUES (${userId}, ${apiKeyId}, 'pc') RETURNING id`)[0].id
+    supId = (await sql`INSERT INTO supervisors (user_id, api_key_id, hostname, roots) VALUES (${userId}, ${apiKeyId}, 'pc', ${[root]}) RETURNING id`)[0].id
     primaryId = (await sql`
       INSERT INTO sessions (user_id, name, project_dir, token_hash, hostname, repo_key, github_owner, github_repo, status)
       VALUES (${userId}, 'acme/app', ${repo}, 't', 'pc', 'github://acme/app', 'acme', 'app', 'online') RETURNING id`)[0].id
