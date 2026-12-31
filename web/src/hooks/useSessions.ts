@@ -213,7 +213,7 @@ export function useSessions(
 
   const launchSession = useCallback(async (
     id: string,
-    body: { cli_kind?: 'claude' | 'codex'; local_path?: string } = {},
+    body: { cli_kind?: 'claude' | 'codex'; local_path?: string; supervisor_id?: string } = {},
   ): Promise<{ ok: boolean; error?: string; detail?: string }> => {
     if (!token) return { ok: false, error: 'unauthorized' }
     try {

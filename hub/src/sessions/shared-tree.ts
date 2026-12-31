@@ -170,11 +170,14 @@ export async function createAdditionalSession(input: {
     // Two parallel creates on one free directory must not both see it as free.
     await tx`SELECT pg_advisory_xact_lock(hashtext(${'additional-session:' + userId})::bigint)`
     const rows = await tx<(Omit<TreeSession, 'live'> & {
-      name: string; repo_key: string | null; github_owner: string | null; github_repo: string | null; cli_kind: string
+      live_hostname: string | null; name: string; repo_key: string | null; github_owner: string | null; github_repo: string | null; cli_kind: string
       tree_base_dir: string | null; dangerously_skip_permissions: boolean | null
     })[]>`
       SELECT id, name, project_dir, hostname, session_handle, repo_key, github_owner, github_repo, cli_kind,
-             tree_base_dir, dangerously_skip_permissions
+             tree_base_dir, dangerously_skip_permissions,
+             (SELECT sup.hostname FROM session_runs r JOIN supervisors sup ON sup.id = r.supervisor_id
+              WHERE r.session_id = sessions.id AND r.ended_at IS NULL
+              ORDER BY r.started_at DESC LIMIT 1) AS live_hostname
       FROM sessions
       WHERE user_id = ${userId} AND deleted_at IS NULL AND is_rootless = false
         AND is_orchestrator = false AND cloud_session_id IS NULL
@@ -185,7 +188,10 @@ export async function createAdditionalSession(input: {
     if (!projectDir) return { ok: false, reason: 'no_project_dir' }
     const hostname = input.hostname ?? base.hostname
 
-    const occupants = rows.filter((r) => sameTree(r, { project_dir: projectDir, hostname })).length
+    // A row occupies the machine it is recorded on and the one it runs on now, which can differ.
+    const tree = { project_dir: projectDir, hostname }
+    const occupants = rows.filter((r) => sameTree(r, tree)
+      || (r.live_hostname !== null && sameTree({ project_dir: r.project_dir, hostname: r.live_hostname }, tree))).length
     if (occupants > 0 && input.acknowledgeSharedTree !== true) {
       return { ok: false, reason: 'shared_tree_ack_required', projectDir, occupants }
     }

@@ -223,11 +223,52 @@ maybe('another session on the same repo (real Postgres, isolated schema)', () =>
     const theirs = (await sql`INSERT INTO supervisors (user_id, api_key_id, hostname) VALUES (${other}, ${key}, 'pc') RETURNING id`)[0].id
     const key2 = (await sql`INSERT INTO api_keys (user_id, name, key_hash, purpose) VALUES (${userId}, 'k3', 'h3', 'host') RETURNING id`)[0].id
     const offline = (await sql`INSERT INTO supervisors (user_id, api_key_id, hostname) VALUES (${userId}, ${key2}, 'laptop') RETURNING id`)[0].id
+    // Online, so only ownership can refuse it.
+    registry.registerSupervisor({ ws: { close() {}, send: (raw: string) => frames.push(JSON.parse(raw)) } as any, supervisorId: theirs, userId: other, apiKeyId: key, roots: ['/'], hostname: 'pc', capabilities: ['session_handle'] })
     for (const supervisor_id of [theirs, offline]) {
       expect(await add({ supervisor_id })).toMatchObject({ status: 409, body: { error: 'supervisor_offline' } })
     }
     expect(await sessionCount()).toBe(1)
     expect(frames.filter((f) => f.type === 'run_command')).toEqual([])
+    registry.unregisterSupervisor(theirs)
+  })
+
+  test('with two machines of one name, the session starts on the one asked for', async () => {
+    const key = (await sql`INSERT INTO api_keys (user_id, name, key_hash, purpose) VALUES (${userId}, 'k4', 'h4', 'host') RETURNING id`)[0].id
+    const twin = (await sql`INSERT INTO supervisors (user_id, api_key_id, hostname, last_seen_at) VALUES (${userId}, ${key}, 'pc', now() + interval '1 hour') RETURNING id`)[0].id
+    const twinFrames: any[] = []
+    registry.registerSupervisor({ ws: { close() {}, send: (raw: string) => twinFrames.push(JSON.parse(raw)) } as any, supervisorId: twin, userId, apiKeyId: key, roots: [join(repo, '..')], hostname: 'pc', capabilities: ['session_handle'] })
+    try {
+      const made = await add({ supervisor_id: supId })
+      expect(made.status).toBe(201)
+      expect((await call('POST', `/api/sessions/${made.body.session_id}/launch`, { supervisor_id: supId })).status).toBe(202)
+      expect(frames.filter((f) => f.type === 'session.start')).toHaveLength(1)
+      expect(twinFrames.filter((f) => f.type === 'session.start')).toEqual([])
+    } finally {
+      registry.unregisterSupervisor(twin)
+    }
+  })
+
+  test('a start is refused on a machine that does not have the session\'s hostname', async () => {
+    const made = await add()
+    await sql`UPDATE sessions SET hostname = 'other-pc' WHERE id = ${made.body.session_id}`
+    expect(await call('POST', `/api/sessions/${made.body.session_id}/launch`, { supervisor_id: supId }))
+      .toMatchObject({ status: 409, body: { error: 'supervisor_offline' } })
+    expect(frames.filter((f) => f.type === 'session.start')).toEqual([])
+  })
+
+  test('the same folder is refused on a machine whose roots cannot hold it', async () => {
+    await sql`UPDATE sessions SET project_dir = '/elsewhere/app' WHERE id = ${primaryId}`
+    expect(await add({ mode: 'same_dir', supervisor_id: supId, acknowledge_shared_tree: true }))
+      .toMatchObject({ status: 409, body: { error: 'path_outside_roots' } })
+    expect(await sessionCount()).toBe(1)
+  })
+
+  test('a folder in use on this machine needs the acknowledgement when its row is recorded on another', async () => {
+    await sql`UPDATE sessions SET hostname = 'other-pc' WHERE id = ${primaryId}`
+    await sql`INSERT INTO session_runs (user_id, supervisor_id, session_id, repo_path) VALUES (${userId}, ${supId}, ${primaryId}, ${repo})`
+    expect(await add({ mode: 'same_dir', supervisor_id: supId }))
+      .toMatchObject({ status: 409, body: { error: 'shared_tree_ack_required', occupants: 1 } })
   })
 
   test('an extra session gets no looser permissions than the one it was started from', async () => {

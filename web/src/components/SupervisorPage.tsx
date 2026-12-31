@@ -613,7 +613,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
 
   const showError = (msg: string) => { setError(msg); setTimeout(() => setError(null), 6000) }
   const launchAdditional = async (s: CodeSession) => {
-    const r = await launchSession(s.id)
+    const r = await launchSession(s.id, { supervisor_id: activeSupervisorId ?? undefined })
     if (r.ok) return
     showError(
       r.error === 'session_handle_unsupported' ? 'Update the supervisor on this machine to start more than one session per repo.' :
@@ -630,7 +630,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
     const made = await createRepoSession(row.baseSessionId, { ...input, supervisor_id: activeSupervisorId ?? undefined })
     if (!made.ok) return newSessionError(made.error, made)
     setNewSessionRow(null)
-    const started = await launchSession(made.id)
+    const started = await launchSession(made.id, { supervisor_id: activeSupervisorId ?? undefined })
     if (!started.ok) showError(`Session created, but not started. ${newSessionError(started.error ?? 'unknown', {}, 'Start it from the list under the repo.')}`)
     return null
   }

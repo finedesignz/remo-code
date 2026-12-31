@@ -120,9 +120,10 @@ Two primary rows that spell one directory differently predate handles and are no
 | `branch` | Worktree: the branch to use or create, else `session/<8 hex>` (the same until a session is recorded for it, so a retry after a lost reply reuses the worktree). Same directory: must be the branch already checked out. |
 | `name` | Else `<repo> #2`, `<repo> #3`, ... |
 | `acknowledge_shared_tree` | Required for `same_dir` when any session uses the directory. |
+| `supervisor_id` | The machine to create it on (the web sends the one whose page is open). `supervisor_offline` if it is not yours or not online. `path_outside_roots` if it cannot hold the directory. |
 | `request_id` | Optional UUID. A repeat with the same value (same user and base, 10 minutes) returns the first create's answer, so a retry after a lost response makes no second session. Refusals are not remembered. |
 
-- **Where.** `<repo>-<branch slug>` next to the repo's main working tree, on the machine that runs session `:id`. The supervisor derives the path; the hub never sends one. It must lie inside a configured root, so a repo that is itself a root is refused with `worktree_outside_roots`.
+- **Where.** `<repo>-<branch slug>` next to the repo's main working tree, on the machine `supervisor_id` names, else the one that runs session `:id`. The supervisor derives the path; the hub never sends one. It must lie inside a configured root, so a repo that is itself a root is refused with `worktree_outside_roots`.
 - **From what.** An existing local branch, else the same branch on `origin`, else a new branch from the remote's default branch after a best-effort fetch (`HEAD` without a remote). The repo's own checkout is not touched.
 - **Refusals.** `branch_conflict` (same directory, different branch), `shared_tree_ack_required`, `branch_checked_out`, `worktree_path_exists`, `at_capacity` (429, with `scope`), `supervisor_update_required`, `supervisor_offline`. A refusal leaves no session and no worktree; a `git worktree add` that fails part way (a failing post-checkout hook) is removed. The exception is a lost reply (`supervisor_timeout`): the worktree may exist with no session, and the retry reuses it. `POST /api/sessions/heal` applies the same `branch_conflict` rule when `repo` is a directory path. The hub check is made before the start is reserved, so two starts in the same instant can both pass it; a supervisor that carries MSESS-03 also serialises starts per directory and leaves the tree alone while a session is live.
 - **HEAD never moves under a live session.** `POST /api/supervisors/:id/start` with a `branch` answers 409 `branch_conflict` when a session is live in that directory on another branch, and 502 `branch_check_failed` when the current branch can't be read.
@@ -148,6 +149,9 @@ capability, then turn on `REMO_MSESS_UI`.
 **Which machine gets it.** The "+" sends `supervisor_id`, the machine whose page it is on, and `hostOf`
 (`hub/src/sessions/worktree.ts`) creates the session there or refuses `supervisor_offline`. It never falls back to
 another host. Without `supervisor_id` the host is where the base session is live, else the one it is recorded on.
+The session row keeps a hostname, not a supervisor, so `POST /api/sessions/:id/launch` also takes `supervisor_id`
+for an additional session, to tell apart two machines with one hostname. A start that sends none takes the most
+recently seen of them.
 
 The "+" picks its base session by `sessions.hostname` (the first host that ever connected the repo, never
 updated), so with one repo on two hosts the second host's page may show no "+".

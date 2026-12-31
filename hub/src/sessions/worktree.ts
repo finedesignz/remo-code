@@ -71,6 +71,11 @@ async function hostOf(userId: string, session: { id: string; hostname: string | 
   return refuse(409, pick.reason === 'supervisor_ambiguous' ? 'supervisor_ambiguous' : 'supervisor_offline')
 }
 
+const isInside = (dir: string, root: string) => {
+  const d = normPath(dir), r = normPath(root)
+  return d === r || d.startsWith(r.endsWith('/') ? r : `${r}/`)
+}
+
 /** WT-03: is `branch` what this directory has checked out? Not knowing counts as a refusal. */
 async function requireBranch(supervisorId: string, projectDir: string, branch: string): Promise<{ ok: true } | Refusal> {
   let current: string | null = null
@@ -147,7 +152,12 @@ export async function createRepoSession(input: {
     )
     worktree = parseSnippet<{ path: string; branch: string; reused: boolean }>(r)
     if (!worktree?.path) return commandRefusal(r.error)
-  } else if (input.branch) {
+  } else {
+    // The base session's directory may be another machine's: a supervisor starts nothing outside its roots.
+    const roots = input.supervisorId ? getSupervisor(host.supervisorId)?.roots ?? [] : []
+    if (roots.length && !roots.some((root) => isInside(base.project_dir!, root))) return refuse(409, 'path_outside_roots')
+  }
+  if (input.mode === 'same_dir' && input.branch) {
     const check = await requireBranch(host.supervisorId, base.project_dir, input.branch)
     if (!check.ok) return check
   }
