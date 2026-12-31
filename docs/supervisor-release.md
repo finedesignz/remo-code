@@ -6,20 +6,20 @@ The version is bumped. Nothing is released until someone pushes the `supervisor-
 ## Release notes
 
 - Several sessions can run on one repo folder, each with its own process and conversation. A repeated start reuses the
-  running one. The checkout is never switched while a session is live in the folder.
+  running one. Starting a session never switches the branch or pulls while another is live in the folder.
 - Terminal token usage is counted per session when sessions share a folder. A terminal whose transcript cannot be
   identified is not counted, and a warning is logged.
 - Starting another session in its own git worktree (#590).
 - A session transcript can be read per session, not only per folder (#588).
 - Dependency updates, including `windows` 0.62 to 0.101 and `cookie` 0.18.3.
-- Release signing uses the renamed Artifact Signing package (#597).
+- Release signing uses the renamed Artifact Signing package (#597, landed with #606).
 
 Known limits: after a full app restart a terminal session does not resume its own CLI conversation. The terminal token
 counting has not been tried on Windows.
 
 ## Checklist
 
-1. On `main`: #591 (carries #583 and #581), #590 and #597. Recheck the notes above against what actually merged.
+1. On `main`: #591 (carries #583 and #581), #590 and #606 (carries #597). Recheck the notes above against what actually merged.
 2. #586 (several live sessions per repo in the database) is live on the hub. Done Dec 25.
 3. `bun test supervisor/test/version-drift.test.ts` passes and the `supervisor-build` check is green on `main`.
 4. Tag `supervisor-v0.16.0` on `main`. This is the first signed build with the new signing package, and `windows` moved

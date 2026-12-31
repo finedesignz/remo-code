@@ -22,6 +22,8 @@ type Role = 'browser' | 'agent' | 'supervisor'
 type Ids = { session: string; run: string; req: string; own: string }
 type Case = [Role, (b: Ids) => Record<string, unknown>]
 
+const SECRET = 'secret-of-account-b'
+
 const sid = (type: string, extra: Record<string, unknown> = {}) => (b: Ids) => ({ type, session_id: b.session, ...extra })
 const usage = { input_tokens: 5, output_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, cost_usd: 1, cost_source: 'sdk' }
 
@@ -84,7 +86,8 @@ const fake = () => {
     data: {} as any,
     readyState: 1,
     send(m: string) { s.sent.push(JSON.parse(m)); return m.length },
-    close() {},
+    close() { s.closed = true },
+    closed: false,
   }
   return s
 }
@@ -144,7 +147,20 @@ maybe('account isolation over the live channels (real Postgres, isolated schema)
     a = await account('a')
     b = await account('b')
     registry.subscribeClient(b.entry, [b.session])
+    // Something of b's that no frame of a's may ever be answered with.
+    await sql`UPDATE sessions SET name = ${SECRET} WHERE id = ${b.session}`
+    await sql`INSERT INTO messages (session_id, role, content) VALUES (${b.session}, 'user', ${SECRET})`
   })
+
+  /** Nothing of b's: not on b's own sockets, and nothing b owns in what a's sockets were sent. */
+  const nothingCrossed = () => {
+    expect([b.browser.sent, b.channel.sent, b.host.sent]).toEqual([[], [], []])
+    const toA = JSON.stringify([a.browser.sent, a.channel.sent, a.host.sent])
+    expect(toA).not.toContain(SECRET)
+    expect(toA).not.toContain(b.user)
+    expect([b.browser.closed, b.channel.closed, b.host.closed]).toEqual([false, false, false])
+    expect(registry.getChannel(b.session)?.ws).toBe(b.channel as any)
+  }
 
   const state = async (x: Account) => JSON.stringify(await Promise.all([
     sql`SELECT * FROM users WHERE id = ${x.user}`,
@@ -167,7 +183,7 @@ maybe('account isolation over the live channels (real Postgres, isolated schema)
     let answered = false
     const req = randomUUID()
     void supervisors.sendRequest(b.sup, { type: 'repo.scan', req_id: req }, 60_000).then(() => { answered = true }, () => {})
-    for (const s of [b.browser, b.channel, b.host]) s.sent.length = 0
+    for (const s of [a.browser, a.channel, a.host, b.browser, b.channel, b.host]) s.sent.length = 0
     const before = await state(b)
 
     const sent = frame({ session: b.session, run: b.run, req, own: a.session })
@@ -179,7 +195,7 @@ maybe('account isolation over the live channels (real Postgres, isolated schema)
     await deliver(role, a, sent)
     await Bun.sleep(30) // fire-and-forget fan-out
 
-    expect([b.browser.sent, b.channel.sent, b.host.sent]).toEqual([[], [], []])
+    nothingCrossed()
     expect(await state(b)).toBe(before)
     expect(answered).toBe(false)
     // Nor did a start watching the session.
@@ -195,6 +211,50 @@ maybe('account isolation over the live channels (real Postgres, isolated schema)
     a.browser.sent.length = 0
     await deliver('agent', a, { type: 'assistant_message', session_id: a.session, content: 'reply' })
     expect(a.browser.sent.map((m) => m.type)).toContain('message')
+  })
+
+  test('an agent sign-in with a’s key and b’s session handle binds nothing of b’s', async () => {
+    const { hashToken } = await import('../src/lib/crypto.ts')
+    const key = `remo_${randomUUID()}`
+    await sql`INSERT INTO api_keys (user_id, key_hash, name, purpose) VALUES (${a.user}, ${await hashToken(key)}, 'agent', 'host')`
+    const handle = async (x: Account) => {
+      const h = randomUUID()
+      await sql`UPDATE sessions SET session_handle = ${h}, concurrent_writes_acknowledged = true WHERE id = ${x.session}`
+      return h
+    }
+    const signIn = async (session_handle: string, tag: string) => {
+      const ws = fake()
+      ws.data = { ...agent.createAgentWsData() }
+      await agent.handleAgentMessage(ws as any, JSON.stringify({ type: 'auth', api_key: key, project_dir: `/w/${tag}`, hostname: `host-${tag}`, session_handle }))
+      clearInterval(ws.data.heartbeatTimer)
+      return ws
+    }
+    const [mine, theirs] = [await handle(a), await handle(b)]
+    for (const s of [a.browser, a.channel, a.host, b.browser, b.channel, b.host]) s.sent.length = 0
+    const before = await state(b)
+
+    const refused = await signIn(theirs, 'b')
+    expect(refused.data.sessionId).not.toBe(b.session)
+    expect(JSON.stringify(refused.sent)).not.toContain(SECRET)
+    nothingCrossed()
+    expect(await state(b)).toBe(before)
+
+    // The same frame with a's own handle binds, so the refusal above came from ownership.
+    expect((await signIn(mine, 'a')).data.sessionId).toBe(a.session)
+  })
+
+  test('a supervisor cannot stream terminal output into another account’s session, even on a shared hostname', async () => {
+    await sql`UPDATE sessions SET hostname = 'host-a' WHERE id = ${b.session}`
+    supervisors.getSupervisor(a.sup)!.sessionInventory = [a.session, b.session].map((session_id) => ({ session_id }) as any)
+    registry.subscribeClient(a.entry, [a.session])
+    for (const s of [a.browser, b.browser]) s.sent.length = 0
+
+    await deliver('supervisor', a, { type: 'term.data', session_id: b.session, bytes: 'aGk=' })
+    await Bun.sleep(30)
+    expect(b.browser.sent).toEqual([])
+    await deliver('supervisor', a, { type: 'term.data', session_id: a.session, bytes: 'aGk=' })
+    await Bun.sleep(30)
+    expect(a.browser.sent.map((m) => m.type)).toEqual(['term.data'])
   })
 
   test('a Telegram default pointing at another account’s session gets none of its replies', async () => {
