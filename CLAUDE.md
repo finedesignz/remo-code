@@ -100,6 +100,8 @@ machine. Connects to `/ws/agent` with an API key; hosts one CLI subprocess per a
 - **Primary vs additional sessions** (MSESS): `sessions.session_handle IS NULL` = the one primary session of a
   directory/repo; non-NULL = an additional session, bound only by that handle (`hub/src/db/session-handle-dal.ts`).
   Any lookup by `project_dir`/`repo_key` that picks a session for automation must filter `session_handle IS NULL`.
+  A person adds one with `POST /api/sessions/:id/additional`, by default in a git worktree the supervisor makes
+  (`hub/src/sessions/worktree.ts`); only a worktree carrying the supervisor's own marker may ever be removed.
   See [docs/github-session-keying.md](docs/github-session-keying.md).
 - **Shared working trees** (MSESS-08, `hub/src/sessions/shared-tree.ts`): create an additional session only through
   `createAdditionalSession`; on an occupied directory it requires the user's acknowledgement
@@ -155,11 +157,11 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   (step-up / recent-auth gated; `re_auth_required` surfaces the fresh-magic-link hint inline),
   then the supervisor rescans. The first-run wizard still seeds the initial root (hub URL + API
   key + ≥1 root).
-- **Usage** — single "Claude Usage and Cost Controls" card (thresholds + daily cost cap merged);
+- **Usage** — the automation stop switch (`AutomationSwitchCard`), the automation run limits with reset (`AutomationCountersCard`, hidden until something is counted), then a single "Claude Usage and Cost Controls" card (thresholds + daily cost cap merged);
   token counts under the `$` figures; autosave.
 - **Profile** — display name + timezone (autosave); no Telegram card (the hub `/api/telegram/*`
   bridge still runs — see telegram-bridge.md). Default session falls back to the orchestrator
-  when none is set.
+  when none is set. Admins also get an **Accounts** card there (add, disable, enable; docs/auth.md).
 - **Accent = blue** (orange is CTA-only; never indigo — enforced by `web/test/no-indigo.test.ts`).
   Rationale + tokens live in `~/.claude/design-preferences.md`; do not restate here.
 - **Per-session auto-nudge:** nullable `sessions.auto_nudge` overrides the user global
@@ -201,6 +203,8 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   Titanium / Telegram / mobile / scheduler envs are documented in the relevant `docs/*.md`.
 - **web/.env:** `VITE_HUB_URL`.
 - **Supervisor:** Tauri wizard → `%APPDATA%\remo-code\supervisor.json`.
+- **`REMO_MSESS_UI`** (default **OFF**; accepts `1|true|yes|on`): shows the "+" that starts another session on
+  a repo (MSESS-09). Turn it on only once MSESS-05 and 06 are live.
 - **Optional:** `REMO_SESSION_IDLE_GRACE_SECONDS` (default 14400 = 4h; `0` disables idle teardown),
   `REMO_ORCHESTRATOR_AUTOLAUNCH` (`false` disables auto-launch), `REMO_ORCHESTRATOR_LAUNCH_TIMEOUT_MS`
   (default 120000; an open orchestrator run whose session never came online within this window is
@@ -319,7 +323,7 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   garbage or non-positive becomes 60 with a warning, never "off"; clamped to 100) is the percent of the daily
   token ceiling at which the owner is emailed once per local day. Routes (all under `/api/automation`,
   `hub/src/api/automation.ts`): `GET /kill-switch`, `POST /kill-switch/engage`, `POST /kill-switch/release`,
-  `POST /lifetime/reset`. Details: [docs/usage-cost.md](docs/usage-cost.md) "PTYCAP Phase 4".
+  `GET /lifetime` (counter list), `POST /lifetime/reset`. Details: [docs/usage-cost.md](docs/usage-cost.md) "PTYCAP Phase 4".
 - **Task QC auditor (milestone PTYCAP Phase 8)** - four env vars, all read at call time in
   `hub/src/task-qc/flags.ts`. **`REMO_TASK_QC_ENABLED`** (`1|true|yes|on`; default **OFF**): OFF is a true
   no-op (no seed DB calls, a left-behind `task_qc` row is never armed, no email). **`REMO_TASK_QC_AUTOFIX`**
@@ -352,8 +356,9 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   **24**, across every host). Unset, below 1 or not a number means the default; the caps cannot be turned
   off. Enforced in `reserveSessionSlot` under its per-user advisory lock, on top of the host's
   concurrency budget, and refused as `at_capacity` with `scope: 'host' | 'repo' | 'user'` (429 on the
-  routes). Counts one unit per session with an open run on a recently seen supervisor OR connected;
-  the orchestrator and cloud sessions never count, and restarting a live session is always allowed. A start that
+  routes). Counts one unit per session, host and directory, from open runs on a recently seen supervisor,
+  sessions marked connected, and the CLIs connected supervisors list in `session_inventory`;
+  the orchestrator and cloud sessions never count, and a restart does not count the CLI it replaces. A start that
   names only a path gets its run bound to that directory's primary session (never NULL when one exists).
 - **Session-run leak backstop** (`hub/src/sessions/stale-run-reaper.ts`, fix/stop-the-bleed):
   boot-started sweep that closes OPEN `session_runs` rows **that nothing live backs** —
@@ -470,7 +475,7 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   **`REMO_HEAL_DEDUPE_WINDOW_MS`** (900000), **`REMO_HEAL_SPAWN_TIMEOUT_MS`** (25000, deadline for a launched
   session to connect), **`REMO_HEAL_MAX_CLAIMS_PER_USER_HOUR`** (30), **`REMO_HEAL_MAX_PER_REPO_HOUR`** (4,
   per-repo hourly dispatch bound), **`REMO_HEAL_MAX_PER_TASK_DAY`** (3, per scheduled-task daily ceiling),
-  **`REMO_HEAL_RETENTION_HOURS`** (48, floored at 24). **Arming:** heal autospawn needs the heal flag AND
+  **`REMO_HEAL_RETENTION_HOURS`** (2160 = 90 days, floored at 24). **Arming:** heal autospawn needs the heal flag AND
   `REMO_ORCHESTRATOR_AUTOSPAWN`, never `REMO_ORCHESTRATOR_ENABLED`; the allowlist
   (`orchestrator_autospawn_allowlist`) is shared with the orchestrator and EMPTY by default, so a default
   configuration spawns nothing. The `heal_events` ledger (atomic advisory-lock claim, unique-index backstop,
@@ -522,7 +527,7 @@ Cross-cutting prose + all historical phase rollups: [docs/claude-architecture-no
 | Auth (Titanium) | [auth.md](docs/auth.md) | Titanium hosted login (`hub/src/api/titanium-auth.ts`, state cookie + PKCE + confirm page, appSlug fail-closed, accountId linking, portal logout) + opaque cookie sessions + license gate. The hosted login is the only login: no password, own magic link, Bearer JWT or in-app email form exists. `TITANIUM_BYPASS` (license only) active in prod. |
 | Revanote | [revanote.md](docs/revanote.md) | Phase 08 — visual-annotation webhook → session → `<<JSON>>` callback (retry curve). **feat/revanote-batch-dispatch:** annotations sharing `payload_raw.batch_id` are coalesced by a DB-state-driven poll (`hub/src/revanote/batch-dispatch.ts` `startBatchSweep`, boot-started) into ONE turn/branch/PR instead of one per comment — `REMO_REVANOTE_BATCH_DEBOUNCE_MS` (default 30000 = 30s, measured from the group's latest arrival), `REMO_REVANOTE_BATCH_POLL_MS` (default 5000), `REMO_REVANOTE_BATCH_RUN_MAX_MS` (default 7200000 = 2h, the batch turn's own finalize/hook ceiling — longer than a single annotation's 20min default). `REMO_REVANOTE_PENDING_REDISPATCH_MS` (default 120000 = 2min — the same sweep also re-dispatches stale `pending` NON-batch annotations that no in-memory queue owns, e.g. after a hub restart). Manual retry (`POST /api/revanote/annotations/:id/retry`, a DB CAS reset) always dispatches one annotation immediately (`forceSingle`), bypassing coalescing. |
 | Orchestrator session | [claude-architecture-notes.md](docs/claude-architecture-notes.md) | Auto-launching root-folder coordinator session; exactly one open per user. |
-| Telegram bridge | [telegram-bridge.md](docs/telegram-bridge.md) | Phase 12 → **Phase 20 transcript-tail**: bidirectional Telegram ↔ session re-sourced from each backend's on-disk transcript (Claude projects JSONL / Codex rollout JSONL + scrape fallback) after the Phase-17 stream-json rip; fail-closed permission/`user_question` keystroke-injection keyed by `(sessionId,requestId)`; per-session PTY write-arbitration turn lock; human-only guard (no automation drives the PTY); no API key. |
+| Telegram bridge | [telegram-bridge.md](docs/telegram-bridge.md) | Phase 12 → **Phase 20 transcript-tail**: bidirectional Telegram ↔ session re-sourced from each backend's on-disk transcript (Claude projects JSONL / Codex rollout JSONL + scrape fallback) after the Phase-17 stream-json rip; fail-closed permission/`user_question` keystroke-injection keyed by `(sessionId,requestId)`; per-session PTY write-arbitration turn lock; human-only guard (no automation drives the PTY); no API key. `/halt` engages the account-scope automation kill switch (engage only; release stays behind the web step-up). |
 | Mobile Tauri client | [mobile-client.md](docs/mobile-client.md) · [phase-12-pause-state.md](docs/phase-12-pause-state.md) | Phase 12 — iOS/Android WebView shell + deep-link auth. **Paused 2026-05-28.** |
 | Shared dispatch + intake | [claude-architecture-notes.md](docs/claude-architecture-notes.md) | `hub/src/dispatch/` (gates→queue→grace→finalize) + `hub/src/webhooks/intake.ts`. All inbound subsystems ride these. |
 | Usage cost ledger | [usage-cost.md](docs/usage-cost.md) | P2 — per-turn token+cost capture (`usage_event`) → `token_usage` + `token_usage_daily` → `GET /api/usage/cost`. SDK `total_cost_usd` authoritative; `hub/src/usage/pricing.ts` is fallback only. Cost is a list-price ESTIMATE. Cap (P3) unaffected. Needs supervisor ≥0.8.0. **PTYCAP Phase 1** adds a second, supervisor-side source — the interactive PTY's own transcript JSONL, tailed by `pty-usage-emitter.ts` and tagged `token_usage.runner_type='pty-interactive'` vs `'stream-json'` for the SDK-stream path (RECORD only; gating is Phase 2). |
@@ -607,7 +612,7 @@ Cross-cutting prose + all historical phase rollups: [docs/claude-architecture-no
   `routine_run_log` inject rows and ledger reserve rows), and it is taken BEFORE the send; a refusal or a send
   failure releases it (stamps `released_at`, never deletes). Counter keys are assigned only by server code
   (allowlist pinned by `hub/test/counter-key-assignment-guard.test.ts`): `task:<scheduled_tasks.id>`
-  (scheduler agent and EVERY orchestrator inject, via the resolver), `triage:<application_uuid>`,
+  (scheduler agent and EVERY orchestrator inject, via the resolver), `triage:<userId>:<application_uuid>`,
   `heal:<userId>:<repo>`, `session:<id>` where no task exists. Everything fails closed. Refusal reasons:
   `automation_halted:<scope>` and `lifetime_inject_exhausted:<n>>=<cap>`. The kill-switch gate is FIRST on
   every machine gate list and a separate halt check runs immediately before `deps.send`; every machine `session.start`/`run_command` emitted outside `deps.send` re-reads the switch via `haltBeforeMachineSend` immediately before transmitting. HUMAN surfaces
@@ -627,7 +632,7 @@ Cross-cutting prose + all historical phase rollups: [docs/claude-architecture-no
   `POST /api/automation/lifetime/reset` call) or an env-raised cap. The owner gets a one-shot WARNING page at
   80% of the cap and an exhaustion page, each once per counter key and reset epoch. A resolved panel verdict
   (F-5a): indefinite recurrence without reauthorization is exactly what the ROADMAP SC-1 forbids.
-- **Owner emergency paths (no UI).** (1) API engage: `POST /api/automation/kill-switch/engage`
+- **Owner emergency paths.** (0) Web: the Automation card at the top of Settings > Usage (same routes and rules as the API); Telegram: `/halt` (own account, engage only, no license check). (1) API engage: `POST /api/automation/kill-switch/engage`
   (`{scope: global|user|session, session_id?, reason?}`), cookie or JWT, NO step-up, but behind the license
   gate, so it needs an ACTIVE license: an owner in an expired-grace state must use path (2). Global scope needs
   the admin role. Engage writes a row only; it never stops a running session or cancels an in-flight turn.

@@ -57,7 +57,7 @@ export interface AafEventDeps {
   publishQueue?: (userId: string) => void
 }
 
-const REAL_DEPS: AafEventDeps = {
+export const REAL_DEPS: AafEventDeps = {
   secret: aafEventSecret,
   store: corchStore,
   notifyFailed: async (userId, workItemId) => {
@@ -66,6 +66,8 @@ const REAL_DEPS: AafEventDeps = {
     // permanent 503 retry loop). Anything else that delivers nothing is a real failure the sender must retry.
     const { getUserById } = await import('../db/dal.ts')
     const owner: any = await getUserById(userId)
+    // Nothing is sent to a disabled account; that is handled, not a failure the sender should retry.
+    if (owner?.disabled_at) return true
     if (applyChannelPrefs(['telegram', 'email'], owner?.notify_channels ?? null).length === 0) {
       console.warn(`[corch] aaf pr.failed notification suppressed by owner channel preferences item=${workItemId}`)
       return true

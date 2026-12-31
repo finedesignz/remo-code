@@ -327,6 +327,28 @@ export async function getTodayTokenTotalByRunner(
   return { streamJson, ptyInteractive }
 }
 
+export interface UsageDay {
+  day: string
+  tokens: number
+  cost_usd: number
+}
+
+/** Tokens (all four buckets) and estimated cost per local day, newest first. Days with no usage are absent. */
+export async function usageByDay(userId: string, timezone: string, days: number): Promise<UsageDay[]> {
+  const tz = timezone || 'UTC'
+  const rows = await sql<{ day: string; tokens: string; cost_usd: string }[]>`
+    SELECT to_char(date_trunc('day', created_at AT TIME ZONE ${tz}), 'YYYY-MM-DD') AS day,
+           SUM(input_tokens + output_tokens + cache_creation_input_tokens + cache_read_input_tokens)::text AS tokens,
+           SUM(cost_usd)::text AS cost_usd
+      FROM token_usage
+     WHERE user_id = ${userId}
+       AND created_at >= (date_trunc('day', now() AT TIME ZONE ${tz}) - make_interval(days => ${days - 1})) AT TIME ZONE ${tz}
+     GROUP BY 1
+     ORDER BY 1 DESC
+  `
+  return rows.map((r) => ({ day: r.day, tokens: Number(r.tokens), cost_usd: Number(r.cost_usd) }))
+}
+
 export interface SessionUsageRow extends UsageTotals {
   session_id: string | null
   session_name: string | null

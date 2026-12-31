@@ -309,6 +309,10 @@ ext.post('/sessions/:id/launch', async (c) => {
     return c.json({ error: 'automation_halted', scope: reason.slice('automation_halted:'.length) }, 409)
   }
   switch (res.reason) {
+    case 'shared_tree':
+      return c.json({ error: res.reason }, 409)
+    case 'shared_tree_check_failed':
+      return c.json({ error: res.reason }, 503)
     case 'session_not_found':
       return c.json({ error: 'session_not_found' }, 404)
     case 'no_project_dir':
@@ -716,7 +720,7 @@ ext.post('/work', async (c) => {
   // the window lapses. A non-terminal return (`queued`/`dispatched`/`verifying`)
   // is a DEFINED, POLLABLE state, NOT a dropped item: the once-due sweep
   // GUARANTEES the work is dispatched and the work-reaper GUARANTEES it reaches a
-  // terminal state. The caller polls `GET /api/ext/work/:work_id` (returned as
+  // terminal state (unless the kill switch is holding it: then it stays queued until release). The caller polls `GET /api/ext/work/:work_id` (returned as
   // work_id) until `status` is terminal. It is never a silent race.
   const waitMs = Math.min(body.wait_ms ?? 0, MAX_WAIT_MS)
   const deadline = Date.now() + waitMs

@@ -75,6 +75,22 @@ maybeDescribe('receipts e2e', () => {
     await teardownHarness(h)
   })
 
+  test('the CSV export holds the same rows as the feed, one account only, with formulas defused', async () => {
+    const res = await app.request('/api/receipts/export?days=90', { headers: { 'x-user': h.userId } })
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('text/csv; charset=utf-8')
+    expect(res.headers.get('content-disposition')).toMatch(/^attachment; filename="remo-receipts-\d{4}-\d\d-\d\d\.csv"$/)
+    expect(res.headers.get('x-receipts-truncated')).toBeNull()
+    const text = await res.text()
+    const [header, ...lines] = text.trimEnd().split('\r\n')
+    expect(header).toBe('at,kind,subject,status,detail,repo,url,session_name,task_name,id')
+    expect(lines.length).toBe((await get('?limit=200')).body.receipts.length)
+    expect(text).not.toMatch(/theirs|SECRET|GLOBAL-WHY|client@example/)
+    const onlyHeal = await app.request('/api/receipts/export?kinds=heal', { headers: { 'x-user': h.userId } })
+    expect((await onlyHeal.text()).trimEnd().split('\r\n')).toHaveLength(2)
+    expect((await app.request('/api/receipts/export?days=3651', { headers: { 'x-user': h.userId } })).status).toBe(400)
+  })
+
   test('one receipt per event, with names, and nothing from another account', async () => {
     const { status, body } = await get('?limit=200')
     expect(status).toBe(200)
@@ -143,7 +159,7 @@ maybeDescribe('receipts e2e', () => {
   })
 
   test('bad input is a 400', async () => {
-    for (const qs of ['?kinds=nope', '?kinds=', '?days=0', '?days=91', '?limit=0', '?limit=201', '?before=x', '?before=2026-13-45T00:00:00.000000Z~a', '?before=2026-02-30T00:00:00.000000Z~a', '?before=0000-01-01T00:00:00.000000Z~a']) {
+    for (const qs of ['?kinds=nope', '?kinds=', '?days=0', '?days=3651', '?limit=0', '?limit=201', '?before=x', '?before=2026-13-45T00:00:00.000000Z~a', '?before=2026-02-30T00:00:00.000000Z~a', '?before=0000-01-01T00:00:00.000000Z~a']) {
       expect((await get(qs)).status, qs).toBe(400)
     }
   })

@@ -1,6 +1,7 @@
 /**
- * Activity (`#/activity`): two read-only feeds.
+ * Activity (`#/activity`): read-only feeds.
  *   Receipts  - everything automation did for the account (`GET /api/receipts`).
+ *   Spend     - tokens and estimated cost per day (`GET /api/usage/history`), `?tab=spend`.
  *   Task runs - every scheduled-task run with its output (`GET /api/tasks/activity`), `?tab=runs`.
  *
  * `#/tasks?tab=activity` redirects here for old links (see App.tsx).
@@ -13,6 +14,7 @@ import { ErrorBoundary } from "../components/ui/ErrorBoundary";
 import { HeaderRight } from "../components/ui/HeaderRight";
 import { Tabs } from "../components/ui/Tabs";
 import { ReceiptsFeed } from "../components/ReceiptsFeed";
+import { SpendHistory } from "../components/SpendHistory";
 import { useWebSocketContext } from "../hooks/useWebSocket";
 import { activeTopRoute, buildTopNav, readTabParam, writeTabParam } from "../lib/ui/nav";
 import { ActivityTab } from "./tasks/ActivityTab";
@@ -26,7 +28,10 @@ interface Props {
 
 export function ActivityPage({ token, user, signOut, onNavigate }: Props) {
   const { subscribe } = useWebSocketContext();
-  const [tab, setTab] = useState(() => (readTabParam() === "runs" ? "runs" : "receipts"));
+  const [tab, setTab] = useState(() => {
+    const t = readTabParam();
+    return t === "runs" || t === "spend" ? t : "receipts";
+  });
 
   return (
     <AppShell
@@ -49,6 +54,15 @@ export function ActivityPage({ token, user, signOut, onNavigate }: Props) {
               content: (
                 <ErrorBoundary tabKey="receipts">
                   <ReceiptsFeed token={token} />
+                </ErrorBoundary>
+              ),
+            },
+            {
+              key: "spend",
+              label: "Spend",
+              content: (
+                <ErrorBoundary tabKey="spend">
+                  <SpendHistory token={token} />
                 </ErrorBoundary>
               ),
             },

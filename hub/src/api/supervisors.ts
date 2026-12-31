@@ -14,6 +14,8 @@ import {
 import { isGitHubAppConfigured, mintTokenizedCloneUrl } from '../auth/github-app'
 import { reserveSessionSlot, getCapacitySnapshot } from '../sessions/budget'
 import { broadcastToUser } from '../ws/registry'
+import { boundedArray } from '../lib/zod-bounded'
+import { checkBranchSwitch } from '../sessions/worktree.ts'
 
 export const supervisors = new Hono()
 
@@ -195,6 +197,18 @@ supervisors.post('/:id/start', async (c) => {
   const body = StartBody.safeParse(await c.req.json().catch(() => ({})))
   if (!body.success) return c.json({ error: 'bad body' }, 400)
 
+  // MSESS-07 (WT-03): the supervisor checks this branch out, which must not happen under a live session.
+  if (body.data.branch) {
+    const check = await checkBranchSwitch({
+      userId: a.userId,
+      supervisorId: a.supervisorId,
+      hostname: (a.row as any).hostname ?? null,
+      projectDir: body.data.repo_path,
+      branch: body.data.branch,
+    })
+    if (!check.ok) return c.json(check.body, check.status)
+  }
+
   // Phase 04 plan 003: hub-authoritative concurrency gate. Reserve atomically
   // before creating the run row so concurrent /start calls at cap can't both
   // win the race.
@@ -336,7 +350,7 @@ supervisors.get('/:id/active', async (c) => {
 // app.use in hub/src/index.ts — roots determine which filesystems
 // supervisor scans/exposes, so stolen-cookie attack is a privilege primitive.
 const RootsBody = z.object({
-  roots: z.array(z.string()).max(50),
+  roots: boundedArray(z.string(), 50),
 })
 
 supervisors.patch('/:id/roots', async (c) => {

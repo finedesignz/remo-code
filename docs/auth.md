@@ -54,7 +54,22 @@ is plain http), SameSite=Lax, `Path=/auth`.
 One transaction under an advisory lock:
 1. `users.titanium_account_id = accountId` (column added in `schema.sql`, nullable, UNIQUE where not null) → that user.
 2. Else `lower(btrim(users.email)) = <verified email>`. Two rows for one normalized email → `account_ambiguous` (refused). One row: attach the accountId on first sight; a row that already carries a **different** accountId → `account_conflict` (refused, never overwritten).
-3. Else no user: **no self-signup.** The only creation path is the first-user bootstrap — the users table is EMPTY and the verified email equals `REMO_BOOTSTRAP_ADMIN_EMAIL` → that user is created as `admin` with no password. Otherwise `no_account`. Further users are added by an operator (a `users` row with the email; the first Titanium login attaches the accountId).
+3. Else no user: **no self-signup.** The only creation path is the first-user bootstrap — the users table is EMPTY and the verified email equals `REMO_BOOTSTRAP_ADMIN_EMAIL` → that user is created as `admin` with no password. Otherwise `no_account`. Further users are added by the operator (below); the first Titanium login attaches the accountId.
+
+### Adding and disabling accounts
+
+Admin role only, under `/api/admin` (changes need a login under 15 minutes old). There is no delete.
+
+| Route | Effect |
+|---|---|
+| `GET /api/admin/users` | Accounts with `role`, `created_at`, `disabled_at`. |
+| `POST /api/admin/users` `{email}` | Adds a `user`-role account. 409 `account_exists` if the email is taken, compared case-insensitively. |
+| `POST /api/admin/users/:id/disable` | Sets `users.disabled_at`: sign-in is refused (`account_disabled`), dashboard sessions and api keys are revoked, open sockets closed, the Telegram chat unlinked. Key lookups, socket sign-in and the hub-operator check also refuse a disabled account. Not allowed on yourself (`cannot_disable_self`). |
+| `POST /api/admin/users/:id/enable` | Sign-in works again. Keys and sessions that exist when the account is enabled again are dropped, so ones from before or during the disable stay dead and Telegram stays unlinked. |
+
+Admins do the same from Settings → Profile → **Accounts** (`web/src/pages/settings/AccountsCard.tsx`); nobody else sees that card.
+
+Disabling does not delete or switch off the account's scheduled tasks or webhooks. A scheduled task that comes due is recorded as skipped (`account_disabled`) without post-run actions; a one-time task is used up that way. Runs that finish after the disable, and actions still waiting on their delay, fire nothing either. Their error, feedback, Coolify and Revanote intake is answered like an unknown key, and error, orchestrator and self-heal notifications to them are dropped. A Revanote callback still pending at the disable is dropped for good.
 
 No backfill is needed: existing users are linked by email on their first Titanium login.
 

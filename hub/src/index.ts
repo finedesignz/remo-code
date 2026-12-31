@@ -43,7 +43,8 @@ import { usage as usageApi } from './api/usage'
 import { wellKnown } from './api/well-known'
 import { clientConfig } from './api/client-config'
 import { orchestrator as orchestratorApi } from './api/orchestrator'
-import { automationApi } from './api/automation'
+import { automationApi, widensCaps } from './api/automation'
+import { automationRunningApi } from './api/automation-running.ts'
 import { receiptsApi } from './api/receipts'
 import { orchestratorProofApi } from './api/orchestrator-proof'
 import { orchestratorTasks as orchestratorTasksApi } from './api/orchestrator-tasks'
@@ -456,6 +457,9 @@ app.use('/api/automation/kill-switch/release', async (c, next) =>
   isMutating(c) ? requireRecentAuth()(c, next) : next())
 app.use('/api/automation/lifetime/reset', async (c, next) =>
   isMutating(c) ? requireRecentAuth()(c, next) : next())
+// Raising or removing an account cap re-enables spend, so it needs the same fresh login; lowering does not.
+app.use('/api/automation/caps', async (c, next) =>
+  c.req.method === 'PUT' && (await widensCaps(c)) ? requireRecentAuth()(c, next) : next())
 app.use('/api/automation/*', async (c, next) => isMutating(c) ? userMutationLimit(c, next) : next())
 app.use('/api/revanote/mappings', async (c, next) => isMutating(c) ? userMutationLimit(c, next) : next())
 app.use('/api/revanote/mappings/*', async (c, next) => isMutating(c) ? userMutationLimit(c, next) : next())
@@ -504,6 +508,7 @@ app.route('/api/orchestrator', orchestratorApi)
 // PTYCAP-05-04: read-only proof status (GET only; covered by the /api/orchestrator/* step-up + auth catch-all).
 app.route('/api/orchestrator/proof', orchestratorProofApi)
 app.route('/api/automation', automationApi)
+app.route('/api/automation', automationRunningApi)
 app.route('/api/receipts', receiptsApi)
 // CORCH-01: cookie enrollment + enqueue routes (flag OFF = store/list only). API keys get 403 from authMiddleware.
 app.route('/api/corch', corchRoutes)

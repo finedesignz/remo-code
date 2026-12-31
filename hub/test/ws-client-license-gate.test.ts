@@ -107,6 +107,7 @@ const dalStub = () => ({
 // exact specifier — `send-fence-scheduled-run.test.ts` already claimed
 // `'../src/db/dal'`, so we additionally claim `.ts` and the bun-cli-style
 // absolute keys to outrank it.
+mock.module('../src/db/accounts-dal', () => ({ isAccountDisabled: async () => false }))
 mock.module('../src/db/dal', dalStub)
 mock.module('../src/db/dal.ts', dalStub)
 

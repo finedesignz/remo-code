@@ -2,7 +2,7 @@
  * Phase 12 W4b — Settings → Profile tab.
  *
  * User identity ONLY: email (read-only), display_name, avatar, timezone,
- * notifications.
+ * notifications. Admins also get the accounts list (AccountsCard).
  *
  * Saves via the Wave 2 PATCH /api/users/me/profile endpoint (extended editor
  * that also accepts the `notifications` JSONB blob). The existing useProfile
@@ -14,6 +14,7 @@ import { hubFetch } from "../../lib/api";
 import type { Profile } from "../../hooks/useProfile";
 import { useWebPushPermission } from "../../hooks/useWebPushPermission";
 import { Card, Field, Button, StatusPill, Toggle } from "../../components/ui";
+import { AccountsCard } from "./AccountsCard";
 
 /** Briefly shows a "Saved" pill after a successful autosave. */
 function useSavedFlash(): [boolean, () => void] {
@@ -45,6 +46,7 @@ export function ProfileTab({ token, profile, onUpdateProfile }: Props) {
       <IdentityCard token={token} profile={profile} onUpdateProfile={onUpdateProfile} />
       <TimezoneCard token={token} profile={profile} />
       <NotificationsCard profile={profile} onUpdateProfile={onUpdateProfile} />
+      {profile.role === "admin" && <AccountsCard token={token} ownId={profile.id} />}
     </div>
   );
 }

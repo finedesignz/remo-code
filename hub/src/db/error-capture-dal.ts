@@ -206,7 +206,10 @@ export async function getErrorProject(id: string, userId: string): Promise<Error
  */
 export async function getErrorProjectBySentryKey(sentryKey: string): Promise<ErrorProject | null> {
   const rows = await sql<ErrorProject[]>`
-    SELECT * FROM error_projects WHERE sentry_key = ${sentryKey} LIMIT 1
+    SELECT * FROM error_projects
+     WHERE sentry_key = ${sentryKey}
+       AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = error_projects.user_id AND u.disabled_at IS NOT NULL)
+     LIMIT 1
   `
   return rows[0] ?? null
 }

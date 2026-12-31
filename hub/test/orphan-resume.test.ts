@@ -32,6 +32,7 @@ const maybe = HAS_TEST_DB ? describe : describe.skip
 const TEST_USER_ID = '00000000-0000-0000-0000-000000005001'
 const TEST_API_KEY_ID = 'apikey_or001'
 const TEST_SUPERVISOR_ID = 'sup_or001'
+const EXTRA_HANDLE = '00000000-0000-0000-0000-000000005002'
 
 let sql: any
 let resumeOrphansForSupervisor: any
@@ -118,6 +119,39 @@ maybe('orphan-resume helper', () => {
     expect(r.resumed.length).toBe(1)
     expect(r.skipped_user_stopped.length).toBe(0)
     expect(ws.sent.find((m: any) => m.type === 'session.start')).toBeTruthy()
+  })
+
+  async function orphanExtraSession(capabilities: string[]) {
+    await makeSession('sess_or_primary', 'C:/x/shared')
+    await sql`
+      INSERT INTO sessions (id, user_id, name, project_dir, token_hash, status, session_handle,
+                            concurrent_writes_acknowledged, dangerously_skip_permissions)
+      VALUES ('sess_or_extra', ${TEST_USER_ID}, 'extra', 'C:/x/shared', 'hash_or_extra', 'offline',
+              ${EXTRA_HANDLE}, true, false)
+    `
+    await sql`UPDATE sessions SET dangerously_skip_permissions = true WHERE id = 'sess_or_primary'`
+    await sql`
+      INSERT INTO session_runs (id, user_id, supervisor_id, session_id, repo_path, started_at, ended_at, restart_count)
+      VALUES ('run_or_extra', ${TEST_USER_ID}, ${TEST_SUPERVISOR_ID}, 'sess_or_extra', 'C:/x/shared', now() - interval '1 hour', NULL, 0)
+    `
+    const ws = fakeWs()
+    registerSupervisor({ ws, supervisorId: TEST_SUPERVISOR_ID, userId: TEST_USER_ID, apiKeyId: TEST_API_KEY_ID, roots: [], capabilities })
+    const r = await resumeOrphansForSupervisor({ userId: TEST_USER_ID, supervisorId: TEST_SUPERVISOR_ID })
+    return { r, starts: ws.sent.filter((m: any) => m.type === 'session.start') }
+  }
+
+  test('extra session resumes by its handle with its own permission setting', async () => {
+    const { r, starts } = await orphanExtraSession(['session_handle'])
+    expect(r.resumed.length).toBe(1)
+    expect(starts.length).toBe(1)
+    expect(starts[0].session_handle).toBe(EXTRA_HANDLE)
+    expect(starts[0].dangerously_skip_permissions).toBe(false)
+  })
+
+  test('extra session is left alone on a host that cannot take a handle', async () => {
+    const { r, starts } = await orphanExtraSession([])
+    expect(r.resumed.length).toBe(0)
+    expect(starts.length).toBe(0)
   })
 
   test('session with prior exit_reason=user_stopped → NOT resumed (sacred invariant)', async () => {
