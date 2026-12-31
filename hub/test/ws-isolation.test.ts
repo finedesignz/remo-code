@@ -150,6 +150,8 @@ maybe('account isolation over the live channels (real Postgres, isolated schema)
     // Something of b's that no frame of a's may ever be answered with.
     await sql`UPDATE sessions SET name = ${SECRET} WHERE id = ${b.session}`
     await sql`INSERT INTO messages (session_id, role, content) VALUES (${b.session}, 'user', ${SECRET})`
+    // A command sync replaces the sender's list, so each account starts with one.
+    for (const x of [a, b]) await sql`INSERT INTO supervisor_commands (user_id, supervisor_id, kind, name, source, path) VALUES (${x.user}, ${x.sup}, 'command', 'seeded', 'user', '/w/seeded')`
   })
 
   /** Nothing of b's: not on b's own sockets, and nothing b owns in what a's sockets were sent. */
@@ -162,14 +164,17 @@ maybe('account isolation over the live channels (real Postgres, isolated schema)
     expect(registry.getChannel(b.session)?.ws).toBe(b.channel as any)
   }
 
-  const state = async (x: Account) => JSON.stringify(await Promise.all([
-    sql`SELECT * FROM users WHERE id = ${x.user}`,
-    sql`SELECT * FROM sessions WHERE user_id = ${x.user} ORDER BY id`,
-    sql`SELECT * FROM messages WHERE session_id = ${x.session} ORDER BY id`,
-    sql`SELECT * FROM session_runs WHERE user_id = ${x.user} ORDER BY id`,
-    sql`SELECT * FROM supervisors WHERE user_id = ${x.user} ORDER BY id`,
-    sql`SELECT * FROM token_usage WHERE user_id = ${x.user} OR session_id = ${x.session} ORDER BY id`,
-  ]))
+  /** Every row of the account's, in every table that records an owner, so a new table is covered unasked. */
+  const state = async (x: Account) => {
+    const owned = await sql`SELECT table_name FROM information_schema.columns WHERE table_schema = ${SCHEMA} AND column_name = 'user_id' ORDER BY table_name`
+    expect(owned.length).toBeGreaterThan(20)
+    const rows = await Promise.all([
+      sql`SELECT to_jsonb(t)::text AS r FROM users t WHERE id = ${x.user}`,
+      sql`SELECT to_jsonb(t)::text AS r FROM messages t WHERE session_id = ${x.session} ORDER BY 1`,
+      ...owned.map((t: any) => sql`SELECT ${t.table_name}::text AS t, to_jsonb(t)::text AS r FROM ${sql(t.table_name)} t WHERE user_id::text = ${x.user} ORDER BY 2`),
+    ])
+    return JSON.stringify(rows)
+  }
 
   async function deliver(role: Role, from: Account, frame: Record<string, unknown>) {
     const raw = JSON.stringify(frame)
@@ -211,6 +216,14 @@ maybe('account isolation over the live channels (real Postgres, isolated schema)
     a.browser.sent.length = 0
     await deliver('agent', a, { type: 'assistant_message', session_id: a.session, content: 'reply' })
     expect(a.browser.sent.map((m) => m.type)).toContain('message')
+  })
+
+  test('a command sync replaces the sender’s own list, never the other account’s', async () => {
+    const commands = (x: Account) => sql`SELECT name FROM supervisor_commands WHERE user_id = ${x.user}`
+    await deliver('supervisor', a, { type: 'supervisor.commands_sync', commands: [] })
+    await Bun.sleep(30)
+    expect((await commands(a)).map((r: any) => r.name)).toEqual([])
+    expect((await commands(b)).map((r: any) => r.name)).toEqual(['seeded'])
   })
 
   // Both accounts use the same slot name, host name, folder and GitHub repo, so only the account keeps them apart.
