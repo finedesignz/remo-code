@@ -30,6 +30,7 @@ mock.module('../src/db/postgres.ts', () => ({
 }))
 mock.module('../src/dispatch/automation-controls.ts', () => ({
   lifetimeInjectCap: () => 1000,
+  effectiveLifetimeCap: async () => 1000,
   engageKillSwitch: async (a: any) => {
     calls.push({ fn: 'engage', args: a })
     return { engaged: true, alreadyEngaged: engageAlready }
@@ -46,7 +47,6 @@ mock.module('../src/dispatch/automation-controls.ts', () => ({
     calls.push({ fn: 'reset', args: a })
     return resetResult
   },
-  lifetimeInjectCap: () => 1000,
 }))
 mock.module('../src/db/automation-counters-dal.ts', () => ({
   listLifetimeCounters: async (userId: string) => {
