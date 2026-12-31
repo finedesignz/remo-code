@@ -82,6 +82,8 @@ export interface NewSessionInput {
   branch?: string
   name?: string
   acknowledge_shared_tree?: boolean
+  /** The machine whose page the "+" is on, so the session is made there and not on another host of the repo. */
+  supervisor_id?: string
 }
 
 export function useSessions(

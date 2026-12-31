@@ -627,7 +627,7 @@ export function SupervisorPage({ token, onBack, embedded = false }: Props) {
   const createSession = async (input: NewSessionInput): Promise<string | null> => {
     const row = newSessionRow
     if (!row?.baseSessionId) return null
-    const made = await createRepoSession(row.baseSessionId, input)
+    const made = await createRepoSession(row.baseSessionId, { ...input, supervisor_id: activeSupervisorId ?? undefined })
     if (!made.ok) return newSessionError(made.error, made)
     setNewSessionRow(null)
     const started = await launchSession(made.id)

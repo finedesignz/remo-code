@@ -259,6 +259,8 @@ const AdditionalSessionBody = z.object({
   acknowledge_shared_tree: z.boolean().default(false),
   /** The same value on a retry, so a create whose answer was lost is not made twice. */
   request_id: z.string().uuid().optional(),
+  /** The machine to add it on. Absent: where the base session runs or is recorded. */
+  supervisor_id: z.string().min(1).max(100).optional(),
 })
 
 // Creates by user, base session and request_id. In memory: the hub is one process, and a restart only
@@ -291,6 +293,7 @@ sessions.post('/:id/additional', async (c) => {
     branch: parsed.data.branch,
     name: parsed.data.name,
     acknowledgeSharedTree: parsed.data.acknowledge_shared_tree,
+    supervisorId: parsed.data.supervisor_id,
   })
   const { request_id } = parsed.data
   const r = await (request_id ? createOnce(`${userId}:${baseSessionId}:${request_id}`, create) : create())

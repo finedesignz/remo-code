@@ -11,7 +11,7 @@ import { sql } from '../db/postgres.ts'
 import { checkSessionCaps, normPath } from '../db/session-caps-dal.ts'
 import { sameDir } from '../db/session-handle-dal.ts'
 import { parseSnippet, runSupervisorReadCommand } from '../ext/supervisor-read.ts'
-import { pickSupervisorForSession } from '../telegram/launch.ts'
+import { pickSupervisorForSession, pickTargetSupervisor } from '../telegram/launch.ts'
 import { getChannel, broadcastToUser } from '../ws/registry.ts'
 import {
   findSupervisorForSession, getSupervisor, getUserRunningClis, sendRequest, supportsSessionHandle,
@@ -54,8 +54,15 @@ function commandRefusal(error: string | undefined): Refusal {
 
 type Host = { ok: true; supervisorId: string; hostname: string } | Refusal
 
-/** Where the session runs now, else the machine it is recorded on. */
-async function hostOf(userId: string, session: { id: string; hostname: string | null }): Promise<Host> {
+/**
+ * `requested` (the machine the person is adding the session on) when given, and nothing else.
+ * Otherwise where the session runs now, else the machine it is recorded on.
+ */
+async function hostOf(userId: string, session: { id: string; hostname: string | null }, requested?: string): Promise<Host> {
+  if (requested) {
+    const target = await pickTargetSupervisor(userId, requested)
+    return target.ok ? target : refuse(409, 'supervisor_offline')
+  }
   const live = findSupervisorForSession(session.id, userId)
   const entry = live ? getSupervisor(live.supervisorId) : null
   if (live && entry) return { ok: true, supervisorId: live.supervisorId, hostname: entry.hostname }
@@ -110,6 +117,8 @@ export async function createRepoSession(input: {
   branch?: string
   name?: string
   acknowledgeSharedTree: boolean
+  /** The machine whose page the person used. One repo on two hosts shares a base session. */
+  supervisorId?: string
 }): Promise<RouteResult> {
   const { userId, baseSessionId, name } = input
   const base = (await sql<{ id: string; project_dir: string | null; hostname: string | null; repo_key: string | null; tree_base_dir: string | null }[]>`
@@ -120,7 +129,7 @@ export async function createRepoSession(input: {
   if (!base) return refuse(404, 'session_not_found')
   if (!base.project_dir) return refuse(409, 'no_project_dir')
 
-  const host = await hostOf(userId, base)
+  const host = await hostOf(userId, base, input.supervisorId)
   if (!host.ok) return host
   // It could be created, but this supervisor would start the directory's primary session instead.
   if (!supportsSessionHandle(host.supervisorId)) return refuse(409, 'supervisor_update_required')

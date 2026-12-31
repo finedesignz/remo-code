@@ -207,6 +207,29 @@ maybe('another session on the same repo (real Postgres, isolated schema)', () =>
     expect(git(repo, 'worktree', 'list').split('\n')).toHaveLength(1)
   })
 
+  test('the session is made on the machine asked for, not the one the base session is recorded on', async () => {
+    // One repo on two hosts: the primary row is shared and recorded on the other one.
+    await sql`UPDATE sessions SET hostname = 'other-pc' WHERE id = ${primaryId}`
+    expect(await add()).toMatchObject({ status: 409, body: { error: 'supervisor_offline' } })
+    const made = await add({ supervisor_id: supId })
+    expect(made).toMatchObject({ status: 201, body: { hostname: 'pc' } })
+    const [row] = await sql`SELECT hostname FROM sessions WHERE id = ${made.body.session_id}`
+    expect(row.hostname).toBe('pc')
+  })
+
+  test('a machine that is offline or not this account\'s is refused, never swapped for another', async () => {
+    const other = (await sql`INSERT INTO users (email, password_hash) VALUES ('o2@example.com', 'x') RETURNING id`)[0].id
+    const key = (await sql`INSERT INTO api_keys (user_id, name, key_hash) VALUES (${other}, 'k2', 'h2') RETURNING id`)[0].id
+    const theirs = (await sql`INSERT INTO supervisors (user_id, api_key_id, hostname) VALUES (${other}, ${key}, 'pc') RETURNING id`)[0].id
+    const key2 = (await sql`INSERT INTO api_keys (user_id, name, key_hash, purpose) VALUES (${userId}, 'k3', 'h3', 'host') RETURNING id`)[0].id
+    const offline = (await sql`INSERT INTO supervisors (user_id, api_key_id, hostname) VALUES (${userId}, ${key2}, 'laptop') RETURNING id`)[0].id
+    for (const supervisor_id of [theirs, offline]) {
+      expect(await add({ supervisor_id })).toMatchObject({ status: 409, body: { error: 'supervisor_offline' } })
+    }
+    expect(await sessionCount()).toBe(1)
+    expect(frames.filter((f) => f.type === 'run_command')).toEqual([])
+  })
+
   test('an extra session gets no looser permissions than the one it was started from', async () => {
     await sql`UPDATE sessions SET dangerously_skip_permissions = false WHERE id = ${primaryId}`
     const { session_id } = (await add()).body

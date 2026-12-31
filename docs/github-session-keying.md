@@ -145,11 +145,12 @@ A hub deploy alone does not give anyone a second running session. The supervisor
 Order: deploy the hub, release the supervisor, confirm every host reports the new version and the `session_handle`
 capability, then turn on `REMO_MSESS_UI`.
 
-**Fix before turning `REMO_MSESS_UI` on (open).** The "+" picks its base session by `sessions.hostname` (the first
-host that ever connected the repo, never updated), but the hub creates the new session on the host where the base
-session is live (`hostOf` in `hub/src/sessions/worktree.ts`). With one repo on two hosts, a "+" clicked on one
-host's page can start the session on the other, where that page does not list it. The request has to carry the
-clicked host, and the hub has to refuse (or use it) when `hostOf` resolves elsewhere.
+**Which machine gets it.** The "+" sends `supervisor_id`, the machine whose page it is on, and `hostOf`
+(`hub/src/sessions/worktree.ts`) creates the session there or refuses `supervisor_offline`. It never falls back to
+another host. Without `supervisor_id` the host is where the base session is live, else the one it is recorded on.
+
+The "+" picks its base session by `sessions.hostname` (the first host that ever connected the repo, never
+updated), so with one repo on two hosts the second host's page may show no "+".
 
 Proven before release by `hub/test/e2e/msess-multi-session.e2e.test.ts` (two sessions on one directory stay
 separate; starts, refusals, stops and a disconnect leave no open run) and by the cap guard in
