@@ -460,7 +460,9 @@ openapi.openapi(dismissLocalRoute, async (c) => {
             env: z.boolean(),
             global: z.union([KillRow, z.object({ engaged: z.literal(true) })]).nullable(),
             user: KillRow.nullable(),
-            sessions: z.array(KillRow),
+            sessions: z.array(
+              KillRow.extend({ session_name: z.string().nullable(), session_deleted: z.boolean() }),
+            ),
           }),
         ),
       },
@@ -496,6 +498,35 @@ openapi.openapi(dismissLocalRoute, async (c) => {
       401: { description: "Missing or invalid JWT, or re_auth_required", ...json(z.union([Err, ReAuth])) },
       403: { description: "Global scope requires the admin role", ...json(Forbidden) },
       404: { description: "Session not found or not owned by the caller", ...json(Err) },
+    },
+  });
+  register({
+    method: "get",
+    path: "/api/automation/lifetime",
+    summary: "List the caller's lifetime automation counters that have a non-zero count",
+    ...base,
+    responses: {
+      200: {
+        description:
+          "The cap, and up to 100 counters with the highest count first. used is what the lifetime gate counts since " +
+          "the key's last reset. total also counts keys past the list limit.",
+        ...json(
+          z.object({
+            cap: z.number(),
+            total: z.number().int(),
+            counters: z.array(
+              z.object({
+                counter_key: z.string(),
+                kind: z.enum(["task", "session", "heal", "triage", "task_qc", "corch", "other"]),
+                name: z.string().nullable(),
+                used: z.number().int(),
+                last_inject_at: z.string(),
+              }),
+            ),
+          }),
+        ),
+      },
+      401: { description: "Missing or invalid JWT", ...json(Err) },
     },
   });
   register({

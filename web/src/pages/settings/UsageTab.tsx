@@ -2,6 +2,8 @@
  * Settings → Usage tab (Phase 11 — usage-tab-cleanup).
  *
  * Surfaces GET /api/usage/summary with:
+ *   - The automation stop switch (AutomationSwitchCard, /api/automation/kill-switch).
+ *   - The automation run limits with reset (AutomationCountersCard, /api/automation/lifetime).
  *   - Three cost cards: Today / Week-to-date / Month-to-date, each showing the
  *     token count beneath the dollar figure.
  *   - Anthropic live limit windows.
@@ -15,6 +17,8 @@
 import { AccountCapsCard } from "../../components/AccountCapsCard";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { hubFetch } from "../../lib/api";
+import { AutomationSwitchCard } from "../../components/AutomationSwitchCard";
+import { AutomationCountersCard } from "../../components/AutomationCountersCard";
 import { CorchQueuePanel } from "../../components/CorchQueuePanel";
 import type { Profile } from "../../hooks/useProfile";
 import {
@@ -74,6 +78,8 @@ export function UsageTab({ token, profile, onUpdateProfile, subscribe }: Props) 
   return (
     <div className="px-4 md:px-6 lg:px-8 py-5 w-full max-w-7xl mx-auto space-y-5">
       {alert && <LeakAlertBanner alert={alert} onDismiss={dismiss} />}
+      <AutomationSwitchCard token={token} isAdmin={profile.role === "admin"} />
+      <AutomationCountersCard token={token} subscribe={subscribe} />
       <CostCards summary={summary} error={error} />
       <LimitsCard summary={summary} />
       <ProgrammaticCreditCard summary={summary} />

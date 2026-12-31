@@ -276,6 +276,28 @@ export async function getKillSwitchState(args: { userId: string }): Promise<{
 }
 
 // ── lifetime counter ─────────────────────────────────────────────────────────
+/**
+ * Triage keys used to be `triage:<application_uuid>`, one budget shared by every account watching
+ * that application. Move this account's own rows to `triage:<userId>:<application_uuid>` so its
+ * count and resets carry over. Idempotent; other accounts' rows are never touched.
+ */
+export async function adoptLegacyTriageRows(userId: string): Promise<void> {
+  const prefix = `triage:${userId}:`
+  // Every row moves, so none of this account is left on the shared key. A token already present under
+  // the new key is suffixed to satisfy the unique index, and still counts.
+  await sql`
+    UPDATE automation_inject_ledger AS l
+       SET counter_key = ${prefix} || substr(l.counter_key, 8),
+           token = CASE WHEN EXISTS (
+             SELECT 1 FROM automation_inject_ledger n
+              WHERE n.counter_key = ${prefix} || substr(l.counter_key, 8) AND n.token = l.token)
+             THEN l.token || ':legacy:' || l.id ELSE l.token END
+     WHERE l.user_id = ${userId}
+       AND starts_with(l.counter_key, 'triage:')
+       AND NOT starts_with(l.counter_key, ${prefix})
+  `
+}
+
 /** GOV-05: the hub's lifetime cap, or the account's own when that is lower. */
 export async function effectiveLifetimeCap(userId: string): Promise<number> {
   const { getAccountCaps } = await import('../db/account-caps-dal.ts')

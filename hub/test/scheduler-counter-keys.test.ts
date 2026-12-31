@@ -13,7 +13,10 @@ mock.module('../src/scheduler/dispatcher.ts', () => ({
   removeRunContext: () => {},
   getRunContext: () => null,
 }))
-mock.module('../src/db/postgres.ts', () => ({ sql: async () => [] }))
+const queries: string[] = []
+mock.module('../src/db/postgres.ts', () => ({
+  sql: async (parts: TemplateStringsArray) => (queries.push(parts.join('?')), []),
+}))
 mock.module('../src/db/dal.ts', () => ({
   insertMessage: async () => ({ id: 'm1', created_at: '' }),
 }))
@@ -41,10 +44,10 @@ mock.module('../src/dispatch/gates.ts', () => ({
   dailyCostCapGate: passGate('daily_cost_cap'),
   dailyTokenCapGate: passGate('daily_token_cap'),
 }))
-const dispatched: Array<{ req: any; deps: any }> = []
+const dispatched: Array<{ req: any; deps: any; queriesBefore: string[] }> = []
 mock.module('../src/dispatch/pipeline.ts', () => ({
   dispatch: async (req: any, deps: any) => {
-    dispatched.push({ req, deps })
+    dispatched.push({ req, deps, queriesBefore: [...queries] })
     return { kind: 'dispatched' }
   },
 }))
@@ -106,20 +109,27 @@ describe('sendAgentTask counter key + gates (D-01, D-05, D-08)', () => {
 })
 
 describe('sendTriage counter key + gates (panel F-5b)', () => {
-  it('repo-keyed branch: counterKey = triage:<application_uuid>', async () => {
+  it('repo-keyed branch: counterKey = triage:<userId>:<application_uuid>', async () => {
     repoKeyed = { agent_session_id: 'sess-repo', repo_key: 'owner/repo' }
     onlineSessions = ['sess-repo']
     await sendTriage(triageTask, triageCtx, payload('app-A'))
     expect(dispatched).toHaveLength(1)
     expect(dispatched[0].req.sessionId).toBe('sess-repo')
-    expect(dispatched[0].req.counterKey).toBe('triage:app-A')
+    expect(dispatched[0].req.counterKey).toBe('triage:user-1:app-A')
   })
 
-  it('capacity-fallback branch: counterKey = triage:<application_uuid>', async () => {
+  it('capacity-fallback branch: counterKey = triage:<userId>:<application_uuid>', async () => {
     onlineSessions = ['sess-x']
     await sendTriage(triageTask, triageCtx, payload('app-B'))
     expect(dispatched[0].req.sessionId).toBe('sess-x')
-    expect(dispatched[0].req.counterKey).toBe('triage:app-B')
+    expect(dispatched[0].req.counterKey).toBe('triage:user-1:app-B')
+  })
+
+  it("moves the account's old shared-key rows before the gates can read the count", async () => {
+    onlineSessions = ['sess-x']
+    queries.length = 0
+    await sendTriage(triageTask, triageCtx, payload('app-A'))
+    expect(dispatched[0].queriesBefore.some((q) => q.includes('UPDATE automation_inject_ledger'))).toBe(true)
   })
 
   it('two different applications produce two different keys', async () => {

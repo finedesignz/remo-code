@@ -697,7 +697,7 @@ request's `ensureOnline`.
 | Key | Assigned by |
 |---|---|
 | `task:<scheduled_tasks.id>` | scheduler agent sender and every orchestrator inject (online and autospawn) through the resolver: one budget per orchestrator |
-| `triage:<application_uuid>` | scheduler triage sender (one budget per Coolify application) |
+| `triage:<userId>:<application_uuid>` | scheduler triage sender (one budget per account and Coolify application; rows under the old shared `triage:<application_uuid>` key move to their own account's key on its next triage run or counter list; a reset another account made on the old shared key does not carry over, so a count can come out higher) |
 | `heal:<userId>:<repo>` | `POST /api/sessions/heal` |
 | `session:<id>` | where no task exists |
 
@@ -744,12 +744,23 @@ break-glass that engages global regardless of the database (a restart is needed 
 
 | Route | Auth | Notes |
 |---|---|---|
-| `GET /api/automation/kill-switch` | session | env flag, global row (a non-admin sees only `{engaged: true}`), caller's user row, session rows |
+| `GET /api/automation/kill-switch` | session | env flag, global row (a non-admin sees only `{engaged: true}`), caller's user row, session rows (with `session_name` and `session_deleted`) |
 | `POST /api/automation/kill-switch/engage` | session, NO step-up, ACTIVE license | row only; never stops a running session or cancels an in-flight turn |
 | `POST /api/automation/kill-switch/release` | session + login under 15 min old | fires the event-driven resume of deferred work for that scope |
+| `GET /api/automation/lifetime` | session | the cap, `total`, and up to 100 of the caller's counters with a non-zero count, highest first; `used` is what the gate counts since the last reset |
 | `POST /api/automation/lifetime/reset` | session + login under 15 min old | appends a reset marker; answers `{ok, counter_key}`; 404 with no ledger rows |
 
-Emergency paths with no UI: the API engage; the env break-glass plus restart (the path for
+**Web control (Milestone GOV).** Settings > Usage opens with an Automation card
+(`web/src/components/AutomationSwitchCard.tsx`): stop and resume for the caller's account, for
+all accounts (admins only), and resume for any halted session. It stays usable when the state
+cannot be read, because engaging is idempotent. An engage or release that changed something sends
+`automation_switch_changed` (`{scope}` only, never who or why) to the caller's browsers, or to every
+browser for the global scope; the card then re-reads the GET. It never polls.
+
+**Telegram control (Milestone GOV).** `/halt` engages the caller's user scope, with no license check, so it
+also works in expired-license grace. Engage only: see [telegram-bridge.md](telegram-bridge.md).
+
+Other emergency paths: the API engage; the env break-glass plus restart (the path for
 an owner in expired-license grace); recovery from a stale login is a fresh login.
 
 ### Alarm (60 percent)
@@ -790,7 +801,7 @@ The door reserves after the governors with `{counterKey, turnToken}` supplied on
   recorded PTY consumption (and so the effective ceiling) is roughly 2.5x too low.
 - The real-Postgres proof of the SQL is CI-only (`hub/test/e2e/automation-controls-checks.ts`,
   called from an existing DB-gated e2e test body; zero new skips).
-- Deferred to Milestone GOV: Telegram or UI kill-switch trigger; opt-in cancellation of
+- Deferred to Milestone GOV: opt-in cancellation of
   active runs; counter policy for the Phase 7 and Phase 9 QC keys.
 
 ### Counter key family `taskqc:` (PTYCAP Phase 8)
