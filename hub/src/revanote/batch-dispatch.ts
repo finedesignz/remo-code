@@ -72,6 +72,7 @@ import { finalizeAnnotationReply } from './run-lifecycle.ts'
 import { dispatch, isTokenLiveAnywhere, type DispatchRequest, type PipelineDeps, type RunStore } from '../dispatch/pipeline.ts'
 import { thresholdGate, dailyCostCapGate, dailyTokenCapGate, sessionInjectRateGate } from '../dispatch/gates.ts'
 import { automationKillSwitchGate } from '../dispatch/automation-controls.ts'
+import { sharedTreeGate } from '../sessions/shared-tree.ts'
 import { ensureSessionOnline } from '../dispatch/spawn-on-error.ts'
 import {
   resolveMappingAndSession,
@@ -404,7 +405,8 @@ async function dispatchBatch(
       return batchId
     },
     async markSkipped(_token, reason) {
-      const isBusy = reason === 'session_busy'
+      // A shared-tree refusal is another session using the repo, not a budget.
+      const isBusy = reason === 'session_busy' || reason.startsWith('shared_tree')
       for (const { ann } of group) {
         // CAS on 'pending': a member a winning single dispatch already
         // claimed/resolved must keep its state, and gets no rejection callback.
@@ -464,7 +466,7 @@ async function dispatchBatch(
 
   const ceilingMs = batchRunMaxMs()
   const deps: PipelineDeps = {
-    gates: [automationKillSwitchGate, thresholdGate, dailyCostCapGate, dailyTokenCapGate, sessionInjectRateGate, revanoteBudgetGate(userId, tz)],
+    gates: [automationKillSwitchGate, sharedTreeGate, thresholdGate, dailyCostCapGate, dailyTokenCapGate, sessionInjectRateGate, revanoteBudgetGate(userId, tz)],
     store,
     finalizeTimeoutMs: ceilingMs,
     hookMaxMs: ceilingMs,

@@ -82,6 +82,8 @@ export interface PtyLike {
   kill(): void
   /** Node runner exposes the host pid; the Rust bridge has none. */
   readonly pid?: number
+  /** The CLI process inside the PTY, once the host has reported it (MSESS-06). */
+  readonly cliPid?: number
 }
 
 export interface CliRunner {
@@ -146,7 +148,7 @@ export type CliEvent =
 // Hub → agent message shapes (subset). Hub sends these on /ws/agent after auth_ok.
 export type HubToAgent =
   | { type: 'auth_ok'; session_id: string; system_prompt?: string | null; cli_kind?: 'claude' | 'codex' }
-  | { type: 'auth_error'; error: string }
+  | { type: 'auth_error'; error: string; reason?: string }
   | {
       type: 'user_message'
       id?: string
@@ -169,6 +171,7 @@ export type AgentToHub =
       project_dir: string
       hostname: string
       role?: 'agent'
+      session_handle?: string
       agent_info?: Record<string, unknown>
     }
   | { type: 'thinking'; session_id: string; content: string }

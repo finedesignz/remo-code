@@ -18,6 +18,7 @@ import { hasExplicitScope, SCOPE_QUOTA_PUBLISH, SCOPE_QUOTA_READ } from '../auth
 import { corchEnabled, corchQuotaCeilingPct } from '../corch/flag.ts'
 import { quotaStore, type QuotaAccountInput } from '../corch/quota-store.ts'
 import { evaluateAccounts, type QuotaAccountRow } from '../corch/quota-eligibility.ts'
+import { boundedArray } from '../lib/zod-bounded'
 
 export const QUOTA_MAX_BODY_BYTES = 64 * 1024
 export const QUOTA_MAX_ACCOUNTS = 32
@@ -49,7 +50,7 @@ export const SnapshotSchema = z
     publisher: z.literal('cug'),
     generated_at: iso,
     poll_interval_secs: z.number().int().min(1).max(86400),
-    accounts: z.array(AccountSchema).max(QUOTA_MAX_ACCOUNTS),
+    accounts: boundedArray(AccountSchema, QUOTA_MAX_ACCOUNTS),
   })
   .strict()
 

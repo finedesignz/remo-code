@@ -29,6 +29,7 @@ mock.module('../src/db/postgres.ts', () => ({
   },
 }))
 mock.module('../src/dispatch/automation-controls.ts', () => ({
+  lifetimeInjectCap: () => 1000,
   engageKillSwitch: async (a: any) => {
     calls.push({ fn: 'engage', args: a })
     return { engaged: true, alreadyEngaged: engageAlready }

@@ -59,6 +59,12 @@ const state: {
 const realDalSL = await import(`../src/db/dal.ts?real=${Date.now()}`)
 const realBudgetSL = await import(`../src/sessions/budget.ts?real=${Date.now()}`)
 
+// The account under test is the hub operator; who may not is covered by e2e/id-ownership.
+mock.module('../src/auth/ownership.ts', () => ({
+  isHubOperator: async () => true,
+  isForeignSession: async () => false,
+}))
+
 mock.module('../src/db/dal.ts', () => ({
   ...realDalSL,
   // Surface mocks for everything sessions.ts imports.
@@ -146,6 +152,8 @@ mock.module('../src/ws/supervisor-registry.ts', () => ({
     state.sentMessages.push({ supId, msg })
   },
   updateSupervisorState: async () => {},
+  supportsSessionHandle: () => true,
+  getUserRunningClis: () => [],
   listOnlineSupervisorIdsForUser: () =>
     state.supervisorOnline ? [TEST_SUPERVISOR_ID] : [],
   getSupervisor: (supervisorId: string) => {

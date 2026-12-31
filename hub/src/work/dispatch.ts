@@ -35,17 +35,21 @@ import {
   workRepoAllowlistGate,
 } from '../dispatch/gates.ts'
 import { governedAutomationPtyGate } from '../dispatch/governed-pty.ts'
-import { automationKillSwitchGate } from '../dispatch/automation-controls.ts'
+import { automationKillSwitchGate, isAutomationHalted } from '../dispatch/automation-controls.ts'
+import { sharedTreeGate } from '../sessions/shared-tree.ts'
 import { EXT_WORK_ACTOR } from '../auth/ext-api-key-middleware.ts'
-import { finalizeWork, markWorkDispatched, markWorkVerifying, getWorkRun, type WorkSite } from '../db/work-dal.ts'
+import { finalizeWork, markWorkDispatched, markWorkVerifying, getWorkRun, deferWork, type WorkSite } from '../db/work-dal.ts'
 import { runHubQc } from './verify.ts'
+import { verifyingNow } from './verifying.ts'
+import type { WorkResult } from './result-schema.ts'
 import { publishWork } from './publish.ts'
 import { parseWorkOutput } from './result-schema.ts'
 
 export type WorkDispatchOutcome =
   | { kind: 'dispatched' }
   | { kind: 'queued' }
-  | { kind: 'skipped'; reason: string }
+  /** `deferred`: the row and its task are already back on the queue; do not re-arm again. */
+  | { kind: 'skipped'; reason: string; deferred?: boolean }
   | { kind: 'failed'; reason: string }
 
 export interface DispatchWorkInput {
@@ -124,6 +128,10 @@ export async function finalizeWorkFromReply(
     ...deps,
   }
   const { workId, nonce, site, projectDir, supervisorId } = input
+  // A second reply for an item the hub is already pushing or publishing is ignored: it must
+  // neither close the row nor lift the first reply's reaper protection. No `await` may sit
+  // between this check and `verifyingNow.add`.
+  if (verifyingNow.has(workId)) return
   const parsed = parseWorkOutput(reply, nonce)
   const raw = (reply ?? '').slice(0, 20_000)
 
@@ -160,12 +168,32 @@ export async function finalizeWorkFromReply(
     return
   }
 
-  await d.markWorkVerifying(workId, {
+  verifyingNow.add(workId)
+  try {
+    await verifyAndPublish(input, v, raw, d, supervisorId)
+  } finally {
+    verifyingNow.delete(workId)
+  }
+}
+
+/** The hub's own push, QC and publish for a reply that claims the branch it was given. */
+async function verifyAndPublish(
+  input: DispatchWorkInput,
+  v: WorkResult,
+  raw: string,
+  d: ReplyDeps,
+  supervisorId: string | null,
+): Promise<void> {
+  const { workId, projectDir, site } = input
+  // Conditional: false means the row is already terminal (the caller was told it timed out or
+  // failed), so nothing may be pushed or published for it now.
+  const open = await d.markWorkVerifying(workId, {
     branch: input.branch,
     summary: v.summary,
     commit_shas: v.commit_shas,
     raw_reply: raw,
   })
+  if (!open) return
 
   if (!supervisorId) {
     await d.finalizeWork(workId, 'needs_human', {
@@ -269,6 +297,10 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
     return { kind: 'skipped', reason: 'idempotency_check_failed' }
   }
 
+  // True while THIS attempt is the one that marked the row `dispatched` and may undo it. A
+  // refusal of any other attempt says nothing about a turn that was already sent.
+  let marked = false
+  let deferred = false
   const store: RunStore = {
     // The work row already exists (the route inserted it so the caller gets an id
     // immediately), so the pipeline's finalize key IS the work id.
@@ -276,16 +308,25 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
       return workId
     },
     async markSkipped(_token, reason) {
-      await finalizeWork(workId, 'skipped', { reason })
+      // A kill-switch halt defers the client's work, it does not end it. This covers every path
+      // that can be refused (first attempt, grace replay, promoted waiter).
+      const mine = marked
+      marked = false
+      if (reason.startsWith('automation_halted:') && (await deferWork(workId, userId, mine))) {
+        deferred = true
+        return
+      }
+      await finalizeWork(workId, 'skipped', { reason }, mine ? 'dispatched' : 'queued')
     },
     async markDispatched() {
-      await markWorkDispatched(workId)
+      marked = await markWorkDispatched(workId)
     },
     async onFinalize(_token, replyContent) {
       await finalizeWorkFromReply(input, replyContent)
     },
     async markFailed(_token, error) {
-      await finalizeWork(workId, 'failed', { reason: `agent_send_failed: ${error}` })
+      // Only a sent-or-sending row: a row being verified or published is not a send failure.
+      await finalizeWork(workId, 'failed', { reason: `agent_send_failed: ${error}` }, 'dispatched')
     },
   }
 
@@ -296,6 +337,7 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
       // PTYCAP-04 D-08: the kill switch is FIRST (halts before any spend gate runs).
       // Key-less adapter: no lifetime counter (exempt in kill-switch-coverage.test.ts).
       automationKillSwitchGate,
+      sharedTreeGate,
       thresholdGate,
       dailyCostCapGate,
       dailyTokenCapGate,
@@ -332,9 +374,21 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
       await dispatchWork(input)
     },
     onParkExpire: async () => {
-      await finalizeWork(workId, 'skipped', { reason: 'session_offline' })
+      // A halted launch parks the item without ever refusing it; keep it for release.
+      const halted = (await isAutomationHalted({ userId, sessionId })).halted
+      if (halted && (await deferWork(workId, userId))) return
+      // Only a waiting item: a parked one was never sent, so a row being published is another attempt's.
+      await finalizeWork(workId, 'skipped', { reason: 'session_offline' }, 'queued')
     },
     async send(req) {
+      // A promoted waiter skips the guard at the top of dispatchWork: never send a closed item.
+      const assertOpen = async () => {
+        const row = await getWorkRun(workId, userId)
+        if (row && row.status !== 'queued' && row.status !== 'dispatched') {
+          throw new Error(`work item already ${row.status}`)
+        }
+      }
+      await assertOpen()
       const channel = getChannel(req.sessionId)
       if (!channel) throw new Error('agent channel disappeared')
       const msg = await insertMessage(req.sessionId, 'user', req.prompt)
@@ -343,6 +397,7 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
         session_id: req.sessionId,
         message: msg,
       })
+      await assertOpen() // again: it can close while the message is written
       channel.ws.send(
         JSON.stringify({
           type: 'user_message',
@@ -369,7 +424,7 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
     case 'dropped_busy':
       return { kind: 'skipped', reason: 'session_busy' }
     case 'skipped':
-      return { kind: 'skipped', reason: outcome.reason }
+      return { kind: 'skipped', reason: outcome.reason, ...(deferred ? { deferred: true } : {}) }
     case 'failed':
       return { kind: 'failed', reason: outcome.reason }
   }

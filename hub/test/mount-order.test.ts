@@ -221,6 +221,10 @@ describe('mount-order: protected /api/* routes are behind the JWT catch-all', ()
     ).toBe(401);
   });
 
+  test('unauth GET /api/receipts → 401', async () => {
+    expect((await app.request('/api/receipts', { method: 'GET' })).status).toBe(401);
+  });
+
   test('unauth GET /api/orchestrator/proof → 401 (PTYCAP-05 proof status is behind the JWT catch-all)', async () => {
     const res = await app.request('/api/orchestrator/proof', { method: 'GET' });
     expect(

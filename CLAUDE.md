@@ -88,10 +88,25 @@ machine. Connects to `/ws/agent` with an API key; hosts one CLI subprocess per a
 (spawned lazily on first user message), kept alive between messages for full conversation memory.
 
 - **Session resume** by matching `project_dir` — restart reconnects with full history.
+- **Several sessions per directory** (MSESS-03/04, `supervisor/src/session-handle.ts`): `session.start` may carry a
+  hub-minted UUID `session_handle`; absent = the repo's primary session, unchanged. The supervisor keys its runner,
+  duplicate check and spawn circuit breaker on the handle, echoes it in the `/ws/agent` auth and `session_inventory`,
+  and advertises the `session_handle` capability. A handled stream-json CLI runs with `--session-id <handle>`, then
+  `--resume <handle>` once that transcript exists. A refused handle (close 4002, or `auth_error`
+  `unknown_session_handle` / `session_disconnected` / `session_handle_dir_mismatch`) is final: never retried, and never
+  retried without the handle. `branch`/`pull` pre-flight is skipped while any session is live in the directory.
+  PTY sessions do NOT resume their own CLI conversation after a full app restart (the PTY argv allowlist has no
+  resume flag). **New signed MSI required.**
 - **Primary vs additional sessions** (MSESS): `sessions.session_handle IS NULL` = the one primary session of a
   directory/repo; non-NULL = an additional session, bound only by that handle (`hub/src/db/session-handle-dal.ts`).
   Any lookup by `project_dir`/`repo_key` that picks a session for automation must filter `session_handle IS NULL`.
+  A person adds one with `POST /api/sessions/:id/additional`, by default in a git worktree the supervisor makes
+  (`hub/src/sessions/worktree.ts`); only a worktree carrying the supervisor's own marker may ever be removed.
   See [docs/github-session-keying.md](docs/github-session-keying.md).
+- **Shared working trees** (MSESS-08, `hub/src/sessions/shared-tree.ts`): create an additional session only through
+  `createAdditionalSession`; on an occupied directory it requires the user's acknowledgement
+  (`sessions.concurrent_writes_acknowledged`, which a CHECK makes mandatory on every row with a handle). Every machine
+  gate list carries `sharedTreeGate` (pinned by `hub/test/shared-tree-coverage.test.ts`); human surfaces never do.
 - **Session inventory push** (supervisor ≥0.5.7): `session_inventory` every 10s, hub stores it
   in `hub/src/ws/supervisor-registry.ts` and folds it into `GET /api/sessions`'s `active` flag.
 - **Periodic repo inventory rescan** (`supervisor/src/hub-client.ts`, fix/supervisor-periodic-repo-rescan):
@@ -146,7 +161,7 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   token counts under the `$` figures; autosave.
 - **Profile** — display name + timezone (autosave); no Telegram card (the hub `/api/telegram/*`
   bridge still runs — see telegram-bridge.md). Default session falls back to the orchestrator
-  when none is set.
+  when none is set. Admins also get an **Accounts** card there (add, disable, enable; docs/auth.md).
 - **Accent = blue** (orange is CTA-only; never indigo — enforced by `web/test/no-indigo.test.ts`).
   Rationale + tokens live in `~/.claude/design-preferences.md`; do not restate here.
 - **Per-session auto-nudge:** nullable `sessions.auto_nudge` overrides the user global
@@ -188,6 +203,8 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   Titanium / Telegram / mobile / scheduler envs are documented in the relevant `docs/*.md`.
 - **web/.env:** `VITE_HUB_URL`.
 - **Supervisor:** Tauri wizard → `%APPDATA%\remo-code\supervisor.json`.
+- **`REMO_MSESS_UI`** (default **OFF**; accepts `1|true|yes|on`): shows the "+" that starts another session on
+  a repo (MSESS-09). Turn it on only once MSESS-05 and 06 are live.
 - **Optional:** `REMO_SESSION_IDLE_GRACE_SECONDS` (default 14400 = 4h; `0` disables idle teardown),
   `REMO_ORCHESTRATOR_AUTOLAUNCH` (`false` disables auto-launch), `REMO_ORCHESTRATOR_LAUNCH_TIMEOUT_MS`
   (default 120000; an open orchestrator run whose session never came online within this window is
@@ -334,6 +351,15 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   transcript-tail reads on-disk CLI transcripts that don't exist in the hub container; with it OFF,
   Telegram outbound uses the host-agnostic stream-json event-bus. ChatSurface is **kept** as fallback
   (deletion still gated on the device attestation in [docs/cutover-gate-june15.md](docs/cutover-gate-june15.md)).
+- **Live-session caps** (`hub/src/db/session-caps-dal.ts`, MSESS-05): **`REMO_SESSION_CAP_PER_REPO`**
+  (default **4**; all worktrees of one GitHub repo share it) and **`REMO_SESSION_CAP_PER_USER`** (default
+  **24**, across every host). Unset, below 1 or not a number means the default; the caps cannot be turned
+  off. Enforced in `reserveSessionSlot` under its per-user advisory lock, on top of the host's
+  concurrency budget, and refused as `at_capacity` with `scope: 'host' | 'repo' | 'user'` (429 on the
+  routes). Counts one unit per session, host and directory, from open runs on a recently seen supervisor,
+  sessions marked connected, and the CLIs connected supervisors list in `session_inventory`;
+  the orchestrator and cloud sessions never count, and a restart does not count the CLI it replaces. A start that
+  names only a path gets its run bound to that directory's primary session (never NULL when one exists).
 - **Session-run leak backstop** (`hub/src/sessions/stale-run-reaper.ts`, fix/stop-the-bleed):
   boot-started sweep that closes OPEN `session_runs` rows **that nothing live backs** —
   `exit_reason='no_live_backing'`. `hub/src/sessions/budget.ts` derives the supervisor concurrency cap
@@ -449,7 +475,7 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   **`REMO_HEAL_DEDUPE_WINDOW_MS`** (900000), **`REMO_HEAL_SPAWN_TIMEOUT_MS`** (25000, deadline for a launched
   session to connect), **`REMO_HEAL_MAX_CLAIMS_PER_USER_HOUR`** (30), **`REMO_HEAL_MAX_PER_REPO_HOUR`** (4,
   per-repo hourly dispatch bound), **`REMO_HEAL_MAX_PER_TASK_DAY`** (3, per scheduled-task daily ceiling),
-  **`REMO_HEAL_RETENTION_HOURS`** (48, floored at 24). **Arming:** heal autospawn needs the heal flag AND
+  **`REMO_HEAL_RETENTION_HOURS`** (2160 = 90 days, floored at 24). **Arming:** heal autospawn needs the heal flag AND
   `REMO_ORCHESTRATOR_AUTOSPAWN`, never `REMO_ORCHESTRATOR_ENABLED`; the allowlist
   (`orchestrator_autospawn_allowlist`) is shared with the orchestrator and EMPTY by default, so a default
   configuration spawns nothing. The `heal_events` ledger (atomic advisory-lock claim, unique-index backstop,
@@ -462,7 +488,7 @@ tabs are gone (milestone v-settings-overhaul, 2026-05) — both routes redirect 
   evaluation, no reconciler interval, no `not_before` timer, no launch, no send. **Mutually exclusive with
   `REMO_ORCHESTRATOR_ENABLED`**: `assertCorchConfig()` in `hub/src/index.ts` refuses boot when both are truthy.
   ON launches only through `governedLaunch` (HEAL policy, shared autospawn daily launch cap) and sends the prompt
-  only through shared `dispatch()` with the 8-gate list (kill switch first, lifetime counter `corch:<work_item_id>`
+  only through shared `dispatch()` with the 9-gate list (kill switch first, lifetime counter `corch:<work_item_id>`
   last). The CORCH-01 default `QuotaProvider`, `Workspace` and `PrLookup` all fail closed, so nothing can launch in
   production until CORCH-02 and CORCH-09 replace them. Companion knobs (non-positive/non-numeric => the default):
   **`REMO_CORCH_LEASE_MS`** (120000, how long a live run may lack positive liveness knowledge before it is
@@ -508,6 +534,7 @@ Cross-cutting prose + all historical phase rollups: [docs/claude-architecture-no
 | PTY terminal surface + cutover gate | [usage-cost.md](docs/usage-cost.md) · [cutover-gate-june15.md](docs/cutover-gate-june15.md) | Phases 15–19 — universal raw-terminal (PTY) human path (interactive `claude`/`codex` TUI, raw bytes, NO stream-json, NO API key). Phase-18 dual-bucket usage (interactive vs programmatic). Phase-19 fail-safe default-backend selector (`supervisor/src/runners/backend-selector.ts`), Codex/Gemini-stub fallback + shared `env-sanitize.ts`, and the June-15 cutover gate (`tools/cutover-deletion-gate.mjs`). Cutover flip + ChatSurface deletion are GATED (pending runbook + on-device attestations). **Attachments** (`term.attach_file`, `supervisor/src/runners/session-bridge.ts`): an uploaded file is written into the session's real working directory at `<repoPath>/.remo/attachments/<sessionId>/<nonce>-<safeName>` (NOT a host temp dir) so the CLI's own file tools resolve it, then its absolute path is typed into the PTY. `.remo/` is auto-added to the repo's `.gitignore` when `.git` is present (skipped for rootless/orchestrator dirs with no `.git`); the dir is removed best-effort on session stop. |
 | Governed-automation PTY guard | [usage-cost.md](docs/usage-cost.md) | PTYCAP Phase 3 - flag `REMO_GOVERNED_AUTOMATION_PTY` (default OFF, true no-op), `governedAutomationPtyGate` (formerly `humanOnlyPtyGate`), four governors in `hub/src/dispatch/governed-pty.ts` (`kill_switch` and `lifetime_counter` are real since Phase 4), automation preflight branch, door pins in `hub/test/pty-door-guard.test.ts`. |
 | Lifetime counter + kill switch | [usage-cost.md](docs/usage-cost.md) | PTYCAP Phase 4 - append-only `automation_inject_ledger`, atomic reserve-before-send, kill switch (`/api/automation`, env `REMO_AUTOMATION_KILL_SWITCH`), literal lifetime cap (`REMO_AUTOMATION_LIFETIME_INJECT_CAP`, 80% warning page), 60% daily-token alarm (`REMO_TOKEN_CAP_ALARM_PCT`), heal route as machine surface. |
+| Receipts | [receipts.md](docs/receipts.md) | Milestone GOV - `GET /api/receipts` + Activity page (`#/activity`): one read-only feed over the existing automation ledgers (turns, auto-dev, self-heal, site work, task checks, limits, stops). Records nothing new; tenant-scoped per source; a global stop never shows who or why. |
 | Cap-hit QC trigger | [cap-hit-qc.md](docs/cap-hit-qc.md) | PTYCAP Phase 9 - a cap block (`over_daily_token_cap` / cost cap / inject rate) emits one `CapHitEvent` -> at most one bounded QC run (or owner email), deduped, budgeted, kill-switch aware; flag `REMO_CAP_QC_ENABLED` default OFF; `cap_hit_events` audit table. |
 | Task QC auditor | [scheduled-tasks.md](docs/scheduled-tasks.md) | PTYCAP Phase 8 - `task_type='task_qc'` system-owned row; deterministic detectors + three-kind safe-fix writer + digest email, no model, report-only by default; flags `REMO_TASK_QC_ENABLED`/`_AUTOFIX`/`_FAIL_STREAK`/`_CADENCE`; counter key `taskqc:<userId>`; `task_qc_findings` audit table with rollback SQL. |
 | Auto-dev orchestrator | [auto-dev-orchestrator.md](docs/auto-dev-orchestrator.md) · [.planning/architecture/auto-dev-task-prompts-SPEC.md](.planning/architecture/auto-dev-task-prompts-SPEC.md) | Phases 21–32 — session-level auto-dev: one `orchestrator` task per session + `orchestrator_rows`; global `routine_queue` + per-session lock; verify-tail. **Flag-gated OFF** (`REMO_ORCHESTRATOR_ENABLED`). **Milestone TMAC (2026-06-08): macro path is the default** — a task carries one `macro_task_type` (dev complete; maintenance/security/brainstorming stubs) resolved to ONE autonomous macro prompt (`task-macros.ts`); resume-heartbeat controller (`runMacroCycle`) reconciles `<<STATE>>`/`<<NOTIFY>>`/`<<GATE>>` sentinels (`sentinels.ts`) → `routine_run_log` + stage-gated `notify.ts` fan-out, halt on mandatory gate. Legacy micro-row wave path + its `REMO_ORCHESTRATOR_LEGACY_WAVES` rollback flag DELETED (guard test asserts they stay gone). Migrations: `hub/scripts/migrate-legacy-tasks-to-orchestrator.ts`, `migrate-orchestrator-macro-task-type.ts`. |
@@ -518,8 +545,8 @@ Cross-cutting prose + all historical phase rollups: [docs/claude-architecture-no
 | API docs | [api.md](docs/api.md) · `/openapi.json` · `/docs` | OpenAPI 3.1 assembled in `hub/src/api/_openapi.ts`; run `bun run docs:sync` after route changes (docs-drift CI enforces). |
 | Cloud-session host | [cloud-session-supervisor.md](docs/cloud-session-supervisor.md) | Headless supervisor inside a Claude Code cloud session: `tools/cloud-session/setup.sh` (env Setup script) clones + starts the Bun source, SessionStart hook restarts it; hub WebSockets honour `HTTPS_PROXY` (`supervisor/src/ws-proxy.ts`); authenticates with an **additional host key** (`purpose='host'`, `POST /api/api-keys {host:true}`) so it never evicts the tray app's key. |
 | TEAB tasks | [teab-tasks.md](docs/teab-tasks.md) · [.planning/TEAB-MILESTONE.md](.planning/TEAB-MILESTONE.md) | Milestone TEAB — `task_type:'teab'` scheduled task runs `teab run --repo <X>` on the supervisor host (allowlisted `teab_run`/`teab_status` commands; preflight fails closed; NO bypassPermissions / NO programmatic claude flags). Hub-driven background poll-to-terminal (idle-teardown-safe) → `finalizeRun` → post-run actions; cost/token cap unchanged. Columns `teab_repo_ident`/`teab_last_status`. **A new signed supervisor MSI is REQUIRED** for `teab_run` to exist on installed hosts. |
-| Unified self-heal routing | [self-heal-routing.md](docs/self-heal-routing.md) | PTYCAP Phase 7 - one seam, `hub/src/heal/route.ts::routeHeal`, for the four failure sources (Coolify deploy, scheduled-task failure, error-capture, feedback), behind `REMO_HEAL_UNIFIED` (default OFF). Live repo-bound session -> shared `dispatch()` six-gate chain; allowlisted offline repo -> `governedLaunch` (gates + lifetime reservation BEFORE the spawn); else fail fast `no_routable_session` + one notification. `heal_events` ledger (dedupe, provenance, notification owner), key `heal:<userId>:<canonical repo_ident>`, boot sweep. `POST /api/sessions/heal` is unchanged (prefix-compatible key only). |
-| Central orchestrator (CORCH) | [corch.md](docs/corch.md) | Milestone CORCH phase 01 - `hub/src/corch/`: per-user backlog (`corch_projects` / `corch_work_items` / `corch_runs`), cookie enrollment + enqueue routes and explicit-scope `POST /api/ext/corch/work-items`, an 8-gate chain (kill switch first, lifetime counter `corch:<work_item_id>` last), claim transaction (per-user advisory lock + partial unique indexes), launch only via `governedLaunch` HEAL policy, bounded requeue (60s, 300s, then blocked + one notification), positive-knowledge reclaim, one reconciler interval + one `not_before` timer, behind `REMO_CORCH_ENABLED` (default OFF, mutually exclusive with `REMO_ORCHESTRATOR_ENABLED`). Fail-closed default quota / workspace / PR lookup: cannot launch in prod yet. **CORCH-02 quota ingest:** `POST/GET /api/quota/snapshot` (explicit `quota:publish` / `quota:read`), `corch_quota_accounts`, one pure fail-closed eligibility function (`quota-eligibility.ts`), a real provider that picks the account with the most headroom per dispatch, waits with a quota `not_before`, and blocks an account after a quota death; quota comes from the slot supervisors' own reports (CORCH-14), an external snapshot is optional. |
+| Unified self-heal routing | [self-heal-routing.md](docs/self-heal-routing.md) | PTYCAP Phase 7 - one seam, `hub/src/heal/route.ts::routeHeal`, for the four failure sources (Coolify deploy, scheduled-task failure, error-capture, feedback), behind `REMO_HEAL_UNIFIED` (default OFF). Live repo-bound session -> shared `dispatch()` eight-gate chain; allowlisted offline repo -> `governedLaunch` (gates + lifetime reservation BEFORE the spawn); else fail fast `no_routable_session` + one notification. `heal_events` ledger (dedupe, provenance, notification owner), key `heal:<userId>:<canonical repo_ident>`, boot sweep. `POST /api/sessions/heal` is unchanged (prefix-compatible key only). |
+| Central orchestrator (CORCH) | [corch.md](docs/corch.md) | Milestone CORCH phase 01 - `hub/src/corch/`: per-user backlog (`corch_projects` / `corch_work_items` / `corch_runs`), cookie enrollment + enqueue routes and explicit-scope `POST /api/ext/corch/work-items`, a 9-gate chain (kill switch first, lifetime counter `corch:<work_item_id>` last), claim transaction (per-user advisory lock + partial unique indexes), launch only via `governedLaunch` HEAL policy, bounded requeue (60s, 300s, then blocked + one notification), positive-knowledge reclaim, one reconciler interval + one `not_before` timer, behind `REMO_CORCH_ENABLED` (default OFF, mutually exclusive with `REMO_ORCHESTRATOR_ENABLED`). Fail-closed default quota / workspace / PR lookup: cannot launch in prod yet. **CORCH-02 quota ingest:** `POST/GET /api/quota/snapshot` (explicit `quota:publish` / `quota:read`), `corch_quota_accounts`, one pure fail-closed eligibility function (`quota-eligibility.ts`), a real provider that picks the account with the most headroom per dispatch, waits with a quota `not_before`, and blocks an account after a quota death; quota comes from the slot supervisors' own reports (CORCH-14), an external snapshot is optional. |
 | CORCH status and control | [corch.md](docs/corch.md) | CORCH-11 - `GET /api/corch/queue`, live `corch_queue` WS panel (no polling), `users.corch_paused` remote pause (distinct from the kill switch), item priority PATCH, cancel only `queued` (409 otherwise), read-only Telegram `/queue`. |
 | CORCH Linux slots | [corch-linux-slots.md](docs/corch-linux-slots.md) | CORCH-10 - `Dockerfile.slot` headless per-slot supervisor image (Bun source, non-root, no Tauri/ConPTY, no secret in any layer; runtime-only env), build-only `.woodpecker/slot-image.yaml`, Coolify runbook. Deploys nothing. The entrypoint background-clones the repos `GH_TOKEN` can reach into `/data/work/<owner>/<name>` (missing only; `REMO_SLOT_CLONE_REPOS=0` disables). |
 

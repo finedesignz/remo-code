@@ -272,6 +272,8 @@ mock.module('../src/db/scheduled-tasks-dal.ts', () => ({
 }))
 const realReg = await import(`../src/ws/registry.ts?bust=${Date.now()}`)
 mock.module('../src/ws/registry.ts', () => ({ ...realReg, broadcastScheduledRun: () => {} }))
+let accountDisabled = false
+mock.module('../src/db/accounts-dal', () => ({ isAccountDisabled: async () => accountDisabled }))
 const realPostRun = await import(`../src/scheduler/post-run/dispatcher.ts?bust=${Date.now()}`)
 mock.module('../src/scheduler/post-run/dispatcher.ts', () => ({
   ...realPostRun,
@@ -308,6 +310,7 @@ describe('finalizeRun heal hook', () => {
   beforeEach(() => {
     trace.length = 0
     afterRunCalls.length = 0
+    accountDisabled = false
     sc.routeOutcome = { kind: 'no_routable_session', reason: 'r', notified: true }
     sc.routeThrows = false
     sc.task = { id: 't1', name: 'nightly-sync', user_id: 'u1', session_id: 's1', is_internal: false }
@@ -357,6 +360,13 @@ describe('finalizeRun heal hook', () => {
       expect('suppressDefaultFailureEmail' in afterRunCalls[0]).toBe(false)
     })
   }
+
+  test('flag ON, disabled account: no heal is routed', async () => {
+    process.env.REMO_HEAL_UNIFIED = '1'
+    accountDisabled = true
+    await finalizeRun('run-1', 'failed', 'boom')
+    expect(trace).toEqual(['afterRun'])
+  })
 
   test('flag ON, hook throws: logged, onRunFinalized still runs, no suppression', async () => {
     process.env.REMO_HEAL_UNIFIED = '1'

@@ -48,7 +48,7 @@ const stub: Stub = { scrolled: [], focusCount: 0, blurCount: 0, bufferType: 'nor
 
 mock.module('@xterm/xterm', () => ({
   Terminal: class {
-    textarea: any = { setAttribute() {}, blur() { stub.blurCount++ } }
+    textarea: any = { setAttribute() {}, addEventListener() {}, removeEventListener() {}, blur() { stub.blurCount++ } }
     cols = 80
     rows = 24
     get buffer() {

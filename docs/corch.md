@@ -92,18 +92,19 @@ selects ONE candidate: queued, due (`not_before` null or past), project enabled,
 `pr_open` item on the project; ordered by project priority DESC, item priority DESC, `created_at` ASC, `id` ASC.
 A unique violation on a live-run index means a lost race and returns nothing.
 
-## The 8-gate chain (LD-5)
+## The 9-gate chain (LD-5)
 
 `buildCorchPipelineDeps` holds the only `gates: [` literal. Order is binding:
 
 1. `automationKillSwitchGate` (first on every machine list)
-2. `dailyCostCapGate`
-3. `dailyTokenCapGate`
-4. `corch_project_budget` (four-bucket tokens of the project's CORCH sessions today vs `daily_token_budget`)
-5. `corch_concurrency` (other live runs of the user vs the cap)
-6. `corch_quota` (the `QuotaProvider`)
-7. `sessionInjectRateGate`
-8. `automationLifetimeCounterGate` (last)
+2. `sharedTreeGate` (MSESS-08: never a session that shares its working tree; re-evaluated after one lease)
+3. `dailyCostCapGate`
+4. `dailyTokenCapGate`
+5. `corch_project_budget` (four-bucket tokens of the project's CORCH sessions today vs `daily_token_budget`)
+6. `corch_concurrency` (other live runs of the user vs the cap)
+7. `corch_quota` (the `QuotaProvider`)
+8. `sessionInjectRateGate`
+9. `automationLifetimeCounterGate` (last)
 
 `thresholdGate` is deliberately absent: CORCH does not use the subscription-threshold gate, and no guard pins it
 on machine lists. The launch's `preLaunch.checkGates` runs this SAME list object, so the launch and the prompt turn

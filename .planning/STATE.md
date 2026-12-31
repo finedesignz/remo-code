@@ -145,6 +145,7 @@ reset 2026-05-29 to unblock owner login. `jamie@theleadingpractice.com` is NOT a
 | Date | Slug | Summary | Commits |
 |---|---|---|---|
 | 2026-09-27 | cloud-sessions | Chat with claude.ai cloud sessions: `claude -p --cloud` send + Stop-hook reply webhook | 4f9b35b..83abd55 |
+| 2026-12-30 | 261230-lj3 | Held one-time work items are kept until release, never published after a timeout | e154732..e4bacdb |
 
 ## Performance Metrics
 

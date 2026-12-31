@@ -14,6 +14,7 @@
  * Thresholds use PUT /api/account/claude-thresholds { session_pct, week_pct }.
  * Daily cap uses PATCH /api/profile { daily_cost_cap_usd }.
  */
+import { AccountCapsCard } from "../../components/AccountCapsCard";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { hubFetch } from "../../lib/api";
 import { AutomationSwitchCard } from "../../components/AutomationSwitchCard";
@@ -83,6 +84,7 @@ export function UsageTab({ token, profile, onUpdateProfile, subscribe }: Props) 
       <LimitsCard summary={summary} />
       <ProgrammaticCreditCard summary={summary} />
       <CorchQueuePanel token={token} />
+      <AccountCapsCard token={token} />
       <ControlsCard
         token={token}
         profile={profile}
