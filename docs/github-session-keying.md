@@ -120,7 +120,7 @@ Two primary rows that spell one directory differently predate handles and are no
 | `branch` | Worktree: the branch to use or create, else `session/<8 hex>` (the same until a session is recorded for it, so a retry after a lost reply reuses the worktree). Same directory: must be the branch already checked out. |
 | `name` | Else `<repo> #2`, `<repo> #3`, ... |
 | `acknowledge_shared_tree` | Required for `same_dir` when any session uses the directory. |
-| `supervisor_id` | The machine to create it on (the web sends the one whose page is open). `supervisor_offline` if it is not yours or not online. `path_outside_roots` if that machine says the directory is not inside its roots (it resolves links before comparing). |
+| `supervisor_id` | The machine to create it on (the web sends the one whose page is open). `supervisor_offline` if it is not yours or not online. `path_outside_roots` if that machine says the directory is not inside its roots (it resolves links before comparing), `folder_check_failed` if it cannot say. |
 | `request_id` | Optional UUID. A repeat with the same value (same user and base, 10 minutes) returns the first create's answer, so a retry after a lost response makes no second session. Refusals are not remembered. |
 
 - **Where.** `<repo>-<branch slug>` next to the repo's main working tree, on the machine `supervisor_id` names, else the one that runs session `:id`. The supervisor derives the path; the hub never sends one. It must lie inside a configured root, so a repo that is itself a root is refused with `worktree_outside_roots`.

@@ -26,6 +26,7 @@ export function newSessionError(code: string, info: { cap?: number; scope?: stri
     case 'supervisor_ambiguous': return 'More than one online machine has this folder. Disconnect one first.'
     case 'path_outside_roots': return 'This folder is outside the machine\'s root folders.'
     case 'branch_check_failed': return 'The machine could not check the current branch.'
+    case 'folder_check_failed': return 'The machine could not check this folder.'
     case 'worktree_failed': return 'The machine could not create the worktree.'
     case 'already_online': return 'The session is already running.'
     case 'no_answer': return 'No answer from the hub. Try again in the next few minutes with the same choices; it will not make a second session.'

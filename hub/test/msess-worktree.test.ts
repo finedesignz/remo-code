@@ -13,7 +13,7 @@ import { Hono } from 'hono'
 import { getHandler } from '../../supervisor/src/commands/index.ts'
 import { __setSessionWorktreeRootsForTest } from '../../supervisor/src/commands/session-worktree.ts'
 import { listBranches } from '../../supervisor/src/git-ops.ts'
-import { assertWithinRoots } from '../../supervisor/src/sandbox.ts'
+import { assertWithinRoots, SandboxEscapeError } from '../../supervisor/src/sandbox.ts'
 
 const HAS_TEST_DB = !!process.env.REMO_E2E_DB_URL
 const maybe = HAS_TEST_DB ? describe : describe.skip
@@ -48,6 +48,7 @@ maybe('another session on the same repo (real Postgres, isolated schema)', () =>
   let repo: string
   let frames: any[]
   let fakeRoots: string[]
+  let gateError: string | null
   let n = 0
   const agentSockets: any[] = []
 
@@ -89,8 +90,12 @@ maybe('another session on the same repo (real Postgres, isolated schema)', () =>
         } else if (msg.type === 'repo.list_branches') {
           void (async () => {
             // The real gate the supervisor runs before this command.
-            try { await assertWithinRoots(msg.repo_path, fakeRoots) } catch {
-              return registry.resolveRequest(supId, msg.req_id, { type: 'repo.op_result', ok: false, error: 'sandbox_escape' })
+            try {
+              if (gateError) throw new Error(gateError)
+              await assertWithinRoots(msg.repo_path, fakeRoots)
+            } catch (err) {
+              const error = err instanceof SandboxEscapeError ? 'sandbox_escape' : (err as Error).message
+              return registry.resolveRequest(supId, msg.req_id, { type: 'repo.op_result', ok: false, error })
             }
             registry.resolveRequest(supId, msg.req_id, { type: 'repo.op_result', ok: true, data: await listBranches(msg.repo_path) })
           })()
@@ -112,6 +117,7 @@ maybe('another session on the same repo (real Postgres, isolated schema)', () =>
     git(repo, 'commit', '-m', 'a')
     __setSessionWorktreeRootsForTest(() => [root])
     fakeRoots = [root]
+    gateError = null
 
     const { hashToken } = await import('../src/lib/crypto.ts')
     userId = (await sql`INSERT INTO users (email, password_hash) VALUES ('u@example.com', 'x') RETURNING id`)[0].id
@@ -271,13 +277,24 @@ maybe('another session on the same repo (real Postgres, isolated schema)', () =>
       fakeRoots = roots
       expect(await share()).toMatchObject({ status: 409, body: { error: 'path_outside_roots' } })
     }
+    // Any other failure of the gate is not an acceptance.
+    fakeRoots = [join(repo, '..')]
+    gateError = 'sandbox_check_failed'
+    expect(await share()).toMatchObject({ status: 502, body: { error: 'folder_check_failed' } })
+    gateError = null
     expect(await sessionCount()).toBe(1)
     // A root that is a link to the real folder: the recorded path is not under it as text.
     const link = join(base, `link${n}`)
     symlinkSync(join(repo, '..'), link)
     fakeRoots = [link]
-    await sql`UPDATE supervisors SET roots = ${fakeRoots} WHERE id = ${supId}`
     expect((await share()).status).toBe(201)
+  })
+
+  test('a folder without git can be shared on the machine asked for', async () => {
+    const plain = join(repo, '..', 'plain')
+    mkdirSync(plain)
+    await sql`UPDATE sessions SET project_dir = ${plain} WHERE id = ${primaryId}`
+    expect((await add({ mode: 'same_dir', supervisor_id: supId, acknowledge_shared_tree: true })).status).toBe(201)
   })
 
   test('a folder in use on this machine needs the acknowledgement when its row is recorded on another', async () => {

@@ -93,13 +93,18 @@ async function requireBranch(supervisorId: string, projectDir: string, branch: s
  * machine can say: it resolves links before it compares, so the hub's copy of the paths cannot decide this.
  */
 async function requireFolder(supervisorId: string, dir: string): Promise<{ ok: true } | Refusal> {
+  let res: any
   try {
-    const res: any = await sendRequest(supervisorId, { type: 'repo.list_branches', repo_path: dir } as any, 15_000)
-    if (res?.error === 'sandbox_escape') return refuse(409, 'path_outside_roots')
-    // Any other failure (a folder that is not a git repo) comes after the folder itself was accepted.
-    if (res?.error !== 'sandbox_check_timeout') return { ok: true }
-  } catch {}
-  return refuse(504, 'supervisor_timeout')
+    // Behind the gate this lists branches, which is up to three git commands of 10s each.
+    res = await sendRequest(supervisorId, { type: 'repo.list_branches', repo_path: dir } as any, 40_000)
+  } catch {
+    return refuse(504, 'supervisor_timeout')
+  }
+  // Only a success accepts the folder: the gate itself can fail in other ways. A folder without git succeeds.
+  if (res?.ok) return { ok: true }
+  if (res?.error === 'sandbox_escape') return refuse(409, 'path_outside_roots')
+  if (res?.error === 'sandbox_check_timeout') return refuse(504, 'supervisor_timeout')
+  return refuse(502, 'folder_check_failed', { detail: res?.error ?? 'no_reply' })
 }
 
 /** WT-03 for a start that carries a branch: refused when it would move HEAD under a live session. */
