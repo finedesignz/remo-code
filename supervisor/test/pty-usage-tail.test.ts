@@ -10,11 +10,11 @@
  * directory. `projectsBase` is also passed explicitly as the documented test
  * seam for the containment check inside `start()`.
  */
-import { describe, test, expect } from 'bun:test'
+import { afterAll, describe, test, expect } from 'bun:test'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { resolveSessionDir, claudeProjectsBase } from '../src/commands/session-read'
+import { resolveSessionDir as resolveRealSessionDir, claudeProjectsBase } from '../src/commands/session-read'
 import {
   PtyUsageEmitter,
   extractUsage,
@@ -26,6 +26,21 @@ import { readClaudeProcess } from '../src/usage/claude-session-registry'
 
 /** No CLI process registry, so these cases exercise the locate-by-new-file path on any machine. */
 const NO_REGISTRY = join(tmpdir(), 'pty-usage-no-registry')
+
+// Bun's homedir() ignores a HOME changed at runtime, so these fixtures land under the REAL ~/.claude/projects. Start
+// each /fake/ one empty (an interrupted run may have left it) and remove it at the end.
+const sessionDirs = new Set<string>()
+afterAll(() => {
+  for (const d of sessionDirs) rmSync(d, { recursive: true, force: true })
+})
+function resolveSessionDir(projectDir: string): ReturnType<typeof resolveRealSessionDir> {
+  const r = resolveRealSessionDir(projectDir)
+  if (r.ok && /fake.pty-usage-/.test(r.dir) && !sessionDirs.has(r.dir)) {
+    rmSync(r.dir, { recursive: true, force: true })
+    sessionDirs.add(r.dir)
+  }
+  return r
+}
 
 function wait(ms: number) {
   return new Promise((r) => setTimeout(r, ms))

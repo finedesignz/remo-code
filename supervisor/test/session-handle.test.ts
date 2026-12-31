@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { delimiter, join } from 'path'
-import { ProcessManager, type RunSpec } from '../src/process-manager'
+import { ProcessManager, dirKey, type RunSpec } from '../src/process-manager'
 import { SupervisorClient } from '../src/hub-client'
 import { ClaudeRunner } from '../src/runners/claude-runner'
 import { SessionBridge, type SessionBridgeCallbacks, type SessionBridgeOptions } from '../src/runners/session-bridge'
@@ -74,6 +74,11 @@ function makePM() {
 }
 
 describe('ProcessManager keys runners on the session, not the directory', () => {
+  test('a filesystem root keeps its slash as a directory key', () => {
+    expect(['/', '//', '\\'].map(dirKey)).toEqual(['/', '/', '/'])
+    expect(dirKey('')).toBe('')
+  })
+
   test('primary + two handles on one directory get three runners; a repeat of any is a duplicate', async () => {
     const { pm, stubs } = makePM()
     expect(await pm.start(spec('p'))).toBeNull()
@@ -379,6 +384,9 @@ describe.skipIf(process.platform === 'win32')('two sessions on one directory, en
       await until(() => lines().length === 2, 'two processes')
       const pid = Object.fromEntries(lines().map(([, h, p]) => [h, p]))
       expect(pid[H1]).not.toBe(pid[H2])
+      // A repeated start reuses the live runner: no third process.
+      expect((await pm.start(real('a-again', H1)))?.detail?.active_run_id).toBe('a')
+      expect(pm.activeRuns.length).toBe(2)
       say(H1, 'for-one'); say(H2, 'for-two')
       await until(() => transcript(H1) !== '' && transcript(H2) !== '', 'both transcripts')
       expect(transcript(H1)).not.toContain('for-two')
