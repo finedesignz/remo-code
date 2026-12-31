@@ -18,7 +18,17 @@ import {
   realPathContained,
   MAX_BYTES,
 } from '../src/commands/session-read'
-import { sep } from 'path'
+
+/**
+ * Run one session-read command with `home` as the home directory. A child process,
+ * because on Linux Bun's homedir() ignores a HOME set after start.
+ */
+function inHome(home: string, command: 'runSessionMemory' | 'runSessionTranscriptTail', args: string[]) {
+  const module = join(import.meta.dir, '../src/commands/session-read.ts')
+  const code = `const m = await import(${JSON.stringify(module)}); console.log(JSON.stringify(await m.${command}(${JSON.stringify(args)})))`
+  const out = Bun.spawnSync([process.execPath, '-e', code], { env: { ...process.env, HOME: home, USERPROFILE: home } })
+  return JSON.parse(out.stdout.toString())
+}
 
 describe('resolveSessionDir — path traversal fails closed', () => {
   const bad = [
@@ -41,11 +51,13 @@ describe('resolveSessionDir — path traversal fails closed', () => {
   }
 
   test('an absolute project_dir resolves INSIDE ~/.claude/projects', () => {
-    const r = resolveSessionDir('C:/Users/artic/GitHub/remo-code')
+    // Absolute means absolute on the machine the supervisor runs on.
+    const projectDir = process.platform === 'win32' ? 'C:/Users/artic/GitHub/remo-code' : '/home/me/GitHub/remo-code'
+    const r = resolveSessionDir(projectDir)
     expect(r.ok).toBe(true)
     if (r.ok) {
       expect(r.dir.startsWith(claudeProjectsBase())).toBe(true)
-      expect(r.dir).toContain(slugForProjectDir('C:/Users/artic/GitHub/remo-code'))
+      expect(r.dir).toContain(slugForProjectDir(projectDir))
     }
   })
 
@@ -94,12 +106,8 @@ describe('parseTranscriptJsonl', () => {
 
 describe('runSessionMemory — byte cap applies to the real read path', () => {
   test('caps a huge memory dir and flags truncated', async () => {
-    // Build a fake ~/.claude/projects/<slug>/memory by pointing HOME at a tmpdir.
+    // A fake ~/.claude/projects/<slug>/memory under a temporary home.
     const home = mkdtempSync(join(tmpdir(), 'ask-home-'))
-    const prevHome = process.env.HOME
-    const prevUserProfile = process.env.USERPROFILE
-    process.env.HOME = home
-    process.env.USERPROFILE = home
     try {
       const projectDir = process.platform === 'win32' ? 'C:/fake/repo' : '/fake/repo'
       const dir = join(home, '.claude', 'projects', slugForProjectDir(projectDir), 'memory')
@@ -107,7 +115,7 @@ describe('runSessionMemory — byte cap applies to the real read path', () => {
       writeFileSync(join(dir, 'MEMORY.md'), 'index\n')
       writeFileSync(join(dir, 'a_big.md'), 'y'.repeat(MAX_BYTES * 2))
 
-      const res = await runSessionMemory([projectDir])
+      const res = inHome(home, 'runSessionMemory', [projectDir])
       expect(res.exit_code).toBe(0)
       const payload = JSON.parse(res.snippet!)
       expect(payload.truncated).toBe(true)
@@ -118,8 +126,6 @@ describe('runSessionMemory — byte cap applies to the real read path', () => {
       expect(total).toBeLessThanOrEqual(MAX_BYTES)
       expect(payload.files[0].name).toBe('MEMORY.md')
     } finally {
-      process.env.HOME = prevHome
-      process.env.USERPROFILE = prevUserProfile
       rmSync(home, { recursive: true, force: true })
     }
   })
@@ -135,10 +141,6 @@ describe('runSessionMemory — byte cap applies to the real read path', () => {
   test('a symlinked memory file pointing OUTSIDE the base is not read', async () => {
     const home = mkdtempSync(join(tmpdir(), 'ask-home-sym-'))
     const outside = mkdtempSync(join(tmpdir(), 'ask-secret-'))
-    const prevHome = process.env.HOME
-    const prevUserProfile = process.env.USERPROFILE
-    process.env.HOME = home
-    process.env.USERPROFILE = home
     try {
       const secret = join(outside, 'id_rsa')
       writeFileSync(secret, 'SUPER-SECRET-KEY-MATERIAL')
@@ -154,25 +156,19 @@ describe('runSessionMemory — byte cap applies to the real read path', () => {
         // Windows without symlink privilege — fall through to the unit assertion below.
       }
 
-      const res = await runSessionMemory([projectDir])
-      if (res.exit_code === 0) {
-        const payload = JSON.parse(res.snippet!)
-        const blob = JSON.stringify(payload)
-        expect(blob).not.toContain('SUPER-SECRET-KEY-MATERIAL')
-        expect(payload.files.some((f: any) => f.name === 'leak.md')).toBe(false)
-      }
+      const res = inHome(home, 'runSessionMemory', [projectDir])
+      expect(res.exit_code).toBe(0)
+      const payload = JSON.parse(res.snippet!)
+      expect(JSON.stringify(payload)).not.toContain('SUPER-SECRET-KEY-MATERIAL')
+      expect(payload.files.map((f: any) => f.name)).toEqual(['MEMORY.md'])
       // Unit-level proof the realpath guard rejects a real path outside the base,
       // independent of whether the FS allowed the symlink.
-      expect(realPathContained(secret, claudeProjectsBase())).toBe(false)
-      if (symlinked) {
-        expect(realPathContained(join(dir, 'leak.md'), claudeProjectsBase())).toBe(false)
-      }
       // Use the REAL base (tmpdir may itself be a symlink, e.g. /tmp→/private/tmp).
-      expect(realPathContained(join(dir, 'MEMORY.md'), realpathSync(join(home, '.claude', 'projects')))).toBe(true)
-      void sep
+      const base = realpathSync(join(home, '.claude', 'projects'))
+      expect(realPathContained(secret, base)).toBe(false)
+      if (symlinked) expect(realPathContained(join(dir, 'leak.md'), base)).toBe(false)
+      expect(realPathContained(join(dir, 'MEMORY.md'), base)).toBe(true)
     } finally {
-      process.env.HOME = prevHome
-      process.env.USERPROFILE = prevUserProfile
       rmSync(home, { recursive: true, force: true })
       rmSync(outside, { recursive: true, force: true })
     }
@@ -197,12 +193,8 @@ describe('runSessionTranscriptTail - sessions sharing one directory (MSESS-10)',
       utimesSync(join(dir, `${name}.jsonl`), mtime, mtime)
     }
   }
-  // A child process, because on Linux Bun's homedir() ignores a HOME set after start.
   function tail(...rest: string[]) {
-    const module = join(import.meta.dir, '../src/commands/session-read.ts')
-    const code = `const m = await import(${JSON.stringify(module)}); console.log(JSON.stringify(await m.runSessionTranscriptTail(${JSON.stringify([projectDir, '30', ...rest])})))`
-    const out = Bun.spawnSync([process.execPath, '-e', code], { env: { ...process.env, HOME: home, USERPROFILE: home } })
-    const r = JSON.parse(out.stdout.toString())
+    const r = inHome(home, 'runSessionTranscriptTail', [projectDir, '30', ...rest])
     return r.exit_code === 0 ? JSON.parse(r.snippet) : r.error
   }
 

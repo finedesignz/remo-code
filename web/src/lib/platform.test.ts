@@ -15,7 +15,8 @@ function setTauri(present: boolean) {
 
 function setUA(ua: string) {
   if (!w.navigator) w.navigator = {}
-  w.navigator.userAgent = ua
+  // Bun's own `navigator.userAgent` is read-only, so shadow it with an own property.
+  Object.defineProperty(w.navigator, 'userAgent', { value: ua, configurable: true })
 }
 
 function setVersion(v: string | undefined) {
@@ -37,6 +38,7 @@ describe('platform shim', () => {
   afterEach(() => {
     setTauri(false)
     setVersion(undefined)
+    delete w.navigator.userAgent
   })
 
   test('isMobileApp() is false in plain browser', () => {
