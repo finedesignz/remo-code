@@ -14,6 +14,7 @@ import {
 import { isGitHubAppConfigured, mintTokenizedCloneUrl } from '../auth/github-app'
 import { reserveSessionSlot, getCapacitySnapshot } from '../sessions/budget'
 import { broadcastToUser } from '../ws/registry'
+import { boundedArray } from '../lib/zod-bounded'
 import { checkBranchSwitch } from '../sessions/worktree.ts'
 
 export const supervisors = new Hono()
@@ -349,7 +350,7 @@ supervisors.get('/:id/active', async (c) => {
 // app.use in hub/src/index.ts — roots determine which filesystems
 // supervisor scans/exposes, so stolen-cookie attack is a privilege primitive.
 const RootsBody = z.object({
-  roots: z.array(z.string()).max(50),
+  roots: boundedArray(z.string(), 50),
 })
 
 supervisors.patch('/:id/roots', async (c) => {
