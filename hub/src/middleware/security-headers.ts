@@ -31,7 +31,8 @@ export const DEFAULT_CSP: CspDirectives = {
   // scripts. Tighten in a follow-up if those go away.
   scriptSrc: ["'self'", "'unsafe-inline'"],
   styleSrc: ["'self'", "'unsafe-inline'"],
-  imgSrc: ["'self'", 'data:', 'blob:'],
+  // github.com/<owner>.png is the session avatar; it redirects to avatars.githubusercontent.com.
+  imgSrc: ["'self'", 'data:', 'blob:', 'https://github.com', 'https://avatars.githubusercontent.com'],
   connectSrc: ["'self'", 'wss:', 'https:'],
   fontSrc: ["'self'", 'data:'],
   frameAncestors: ["'none'"],
@@ -88,33 +89,41 @@ export interface SecurityHeadersOptions {
   hstsMaxAgeSeconds?: number;
 }
 
-export function securityHeaders(opts: SecurityHeadersOptions = {}) {
-  const cspValue = renderCsp(opts.csp ?? resolveDefaultCsp());
+/** The full header set, for responses that do not pass through Hono (the built SPA). */
+export function securityHeaderValues(opts: SecurityHeadersOptions = {}): Record<string, string> {
   const hstsMaxAge = opts.hstsMaxAgeSeconds ?? 63_072_000; // 2 years
-  const hstsValue = `max-age=${hstsMaxAge}; includeSubDomains; preload`;
+  return {
+    'Strict-Transport-Security': `max-age=${hstsMaxAge}; includeSubDomains; preload`,
+    'Content-Security-Policy': renderCsp(opts.csp ?? resolveDefaultCsp()),
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': [
+      'camera=()',
+      // The chat composer records voice notes, so the app itself may use the microphone.
+      'microphone=(self)',
+      'geolocation=()',
+      'payment=()',
+      'usb=()',
+      'magnetometer=()',
+      'gyroscope=()',
+      'accelerometer=()',
+    ].join(', '),
+  };
+}
+
+export function securityHeaders(opts: SecurityHeadersOptions = {}) {
+  const values = Object.entries(securityHeaderValues(opts));
 
   return async (c: Context, next: Next) => {
     await next();
-    c.header('Strict-Transport-Security', hstsValue);
-    c.header('Content-Security-Policy', cspValue);
-    c.header('Cross-Origin-Opener-Policy', 'same-origin');
-    c.header('Cross-Origin-Resource-Policy', 'same-origin');
-    c.header('X-Content-Type-Options', 'nosniff');
-    c.header('X-Frame-Options', 'DENY');
-    c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
-    c.header(
-      'Permissions-Policy',
-      [
-        'camera=()',
-        'microphone=()',
-        'geolocation=()',
-        'payment=()',
-        'usb=()',
-        'magnetometer=()',
-        'gyroscope=()',
-        'accelerometer=()',
-      ].join(', '),
-    );
+    for (const [name, value] of values) {
+      // A route may open its resource to other origins (the embeddable feedback widget).
+      if (name === 'Cross-Origin-Resource-Policy' && c.res.headers.has(name)) continue;
+      c.header(name, value);
+    }
     // Strip framework leaks. Hono doesn't set X-Powered-By; Bun.serve doesn't
     // set Server either, but be defensive — some reverse proxies inject.
     c.header('Server', '');

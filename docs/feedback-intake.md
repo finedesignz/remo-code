@@ -158,6 +158,12 @@ Add one script tag to the app's HTML (anywhere on the page):
 Optional `data-endpoint="https://app.remo-code.com"` overrides the POST origin
 (defaults to the script's own origin).
 
+The widget is built to run on another app's origin, so two things are open cross-origin, and
+only these: `/feedback-widget.js` is sent with `Cross-Origin-Resource-Policy: cross-origin`,
+and `/api/feedback/*` allows any origin for `POST` with no credentials. Every other `/api/*`
+route keeps the app-origin allowlist. An app with its own Content-Security-Policy must allow
+the hub in `script-src` and `connect-src`. Pinned by `hub/test/static-headers.test.ts`.
+
 The widget renders a floating **Report a problem** button → a small form
 (description + optional screenshot) and auto-attaches recent
 `window.onerror` / `unhandledrejection` / `console.error` output. If

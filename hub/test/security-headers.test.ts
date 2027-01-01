@@ -29,7 +29,7 @@ describe('securityHeaders', () => {
     expect(res.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
     const pp = res.headers.get('Permissions-Policy');
     expect(pp).toContain('camera=()');
-    expect(pp).toContain('microphone=()');
+    expect(pp).toContain('microphone=(self)');
     expect(pp).toContain('geolocation=()');
   });
 
