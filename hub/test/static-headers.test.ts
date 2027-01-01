@@ -3,24 +3,28 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-at-least-32-char
 process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'session-secret-at-least-32-chars-long-x';
 
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const { serveStatic } = await import('../src/static-files');
 const { app } = await import('../src/index');
 
+let root: string;
 let dist: string;
 beforeAll(() => {
-  dist = mkdtempSync(join(tmpdir(), 'remo-dist-'));
-  mkdirSync(join(dist, 'assets'));
+  root = mkdtempSync(join(tmpdir(), 'remo-static-'));
+  dist = join(root, 'dist');
+  mkdirSync(join(dist, 'assets'), { recursive: true });
+  mkdirSync(join(root, 'dist-old'));
+  writeFileSync(join(root, 'dist-old', 'k.txt'), 'sibling');
   writeFileSync(join(dist, 'index.html'), '<!doctype html><title>x</title>');
   writeFileSync(join(dist, 'assets', 'a.js'), 'export {}');
 });
-afterAll(() => rmSync(dist, { recursive: true, force: true }));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe('static files carry the security headers', () => {
-  for (const [path, status] of [['/', 200], ['/some/spa/route', 200], ['/assets/a.js', 200], ['/..%2f..%2fetc/passwd', 403]] as const) {
+  for (const [path, status] of [['/', 200], ['/some/spa/route', 200], ['/assets/a.js', 200], ['/..%2f..%2fetc/passwd', 403], ['/..%2fdist-old%2fk.txt', 403], ['/%ff', 400], ['/%', 400], ['/%00', 400]] as const) {
     test(path, async () => {
       const res = await serveStatic(path, dist);
       expect(res.status).toBe(status);
@@ -38,6 +42,14 @@ describe('static files carry the security headers', () => {
     expect(page.headers.get('Content-Security-Policy')).toContain('https://avatars.githubusercontent.com');
     const asset = await serveStatic('/assets/a.js', dist);
     expect(asset.headers.get('Cache-Control')).toContain('immutable');
+    expect(asset.headers.get('Content-Type')).toContain('javascript');
+    expect(page.headers.get('Content-Type')).toContain('text/html');
+  });
+
+  // serveStatic only helps if the server hands static requests to it.
+  test('the server serves the web app through serveStatic', () => {
+    const index = readFileSync(join(import.meta.dir, '..', 'src', 'index.ts'), 'utf8');
+    expect(index).toContain('return serveStatic(url.pathname, webDist)');
   });
 });
 
@@ -55,6 +67,16 @@ describe('the feedback widget works from another site', () => {
     const res = await app.request('/api/feedback/fb_x', {
       method: 'OPTIONS',
       headers: { Origin: origin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type' },
+    });
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    expect(res.headers.get('Access-Control-Allow-Credentials')).toBeNull();
+  });
+
+  test('the submit response itself can be read by that origin', async () => {
+    const res = await app.request('/api/feedback/fb_x', {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: '{"comment":"x"}',
     });
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*');
     expect(res.headers.get('Access-Control-Allow-Credentials')).toBeNull();

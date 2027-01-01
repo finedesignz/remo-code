@@ -162,7 +162,9 @@ The widget is built to run on another app's origin, so two things are open cross
 only these: `/feedback-widget.js` is sent with `Cross-Origin-Resource-Policy: cross-origin`,
 and `/api/feedback/*` allows any origin for `POST` with no credentials. Every other `/api/*`
 route keeps the app-origin allowlist. An app with its own Content-Security-Policy must allow
-the hub in `script-src` and `connect-src`. Pinned by `hub/test/static-headers.test.ts`.
+the hub in `script-src` and `connect-src`, and also needs `style-src 'unsafe-inline'` (the
+widget adds its own `<style>`) and `img-src data:` (screenshot preview). Pinned by
+`hub/test/static-headers.test.ts`.
 
 The widget renders a floating **Report a problem** button → a small form
 (description + optional screenshot) and auto-attaches recent
