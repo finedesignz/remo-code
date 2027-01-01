@@ -33,3 +33,4 @@ supervisor/tauri/ui/dist/
 *.key
 *.key.pub
 
+.dev/work/
