@@ -79,6 +79,8 @@ by layered controls (see the header comment in `feedback-webhook.ts`):
    unbounded bill.
 2. **Rate limit (per-token + per-IP)** — `rateLimitMulti` in `index.ts`:
    20/min per token, 10/min per IP. Most floods 429 before reaching the LLM.
+   The per-IP bucket is checked first, so one refused address does not use up the
+   public token's allowance.
 3. **Hard size caps** — comment ≤5000, screenshot ≤~10MB (the existing
    attachment ceiling), console_errors ≤20000 → `413`/`400` on oversize.
 4. **Disabled key** → `403`. Rotate by minting a new key + disabling the old.

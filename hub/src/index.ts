@@ -297,10 +297,12 @@ app.route('/api/revanote', revanoteWebhookRoutes)
 // inside dispatch. See hub/src/api/feedback-webhook.ts threat model.
 app.use('/api/feedback/*', rateLimitMulti({
   buckets: [
+    // Per source IP: 10/min — bounds a single-origin flood across tokens. First,
+    // because a refused request must not count against the token: the token is
+    // public, so one host could otherwise lock out a widget for everyone.
+    { windowMs: 60_000, max: 10, keyFn: (c) => `fbip:${sourceIpFromHeaders(c.req.raw.headers) || 'anon'}` },
     // Per submit-token: 20/min — bounds a leaked-token flood.
     { windowMs: 60_000, max: 20, keyFn: (c) => `fbtok:${c.req.path}` },
-    // Per source IP: 10/min — bounds a single-origin flood across tokens.
-    { windowMs: 60_000, max: 10, keyFn: (c) => `fbip:${sourceIpFromHeaders(c.req.raw.headers) || 'anon'}` },
   ],
 }))
 app.route('/api/feedback', feedbackWebhookRoutes)

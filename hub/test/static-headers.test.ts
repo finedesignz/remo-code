@@ -82,6 +82,20 @@ describe('the feedback widget works from another site', () => {
     expect(res.headers.get('Access-Control-Allow-Credentials')).toBeNull();
   });
 
+  // The token is in the embedding page's HTML, so anyone can send to it.
+  test('one address over its limit does not lock the widget for others', async () => {
+    const send = (ip: string) =>
+      app.request('/api/feedback/fb_lockout', {
+        method: 'POST',
+        headers: { Origin: origin, 'Content-Type': 'application/json', 'x-forwarded-for': ip },
+        body: '{"comment":"x"}',
+      });
+    let last = 0;
+    for (let i = 0; i < 25; i++) last = (await send('203.0.113.7')).status;
+    expect(last).toBe(429);
+    expect((await send('198.51.100.9')).status).not.toBe(429);
+  });
+
   test('every other API route still refuses that origin', async () => {
     for (const path of ['/api/sessions', '/api/feedback-keys']) {
       const res = await app.request(path, {
