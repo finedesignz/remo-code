@@ -152,3 +152,12 @@ oldest account):
 | Adopt installations from the GitHub App's list | App private key | 403 `operator_only` (`/sync`), no auto-sync |
 
 A GitHub installation linked to one account is not moved to another unless it was revoked. The one exception: the operator connecting that single installation through `/api/github/callback` takes it back from a non-operator. Only the operator can link through the callback or `/sync`.
+
+## Browser security headers
+
+The web app's files are served by `Bun.serve`, outside Hono, so the middleware alone never covers
+them. Both paths take their values from `securityHeaderValues` in
+`hub/src/middleware/security-headers.ts`: the API through `securityHeaders()`, and the built web
+app through `serveStatic` (`hub/src/static-files.ts`). A new image, frame, script or connect
+origin used by the web app has to be added to that policy. Pinned by
+`hub/test/static-headers.test.ts`.

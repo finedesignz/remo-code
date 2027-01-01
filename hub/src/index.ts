@@ -88,6 +88,7 @@ import { chatApiKeyMiddleware } from './auth/chat-api-key'
 import { chat } from './api/chat'
 import { rateLimit, rateLimitMulti } from './middleware/rate-limit'
 import { securityHeaders } from './middleware/security-headers'
+import { serveStatic } from './static-files'
 import { csrfGuard } from './csrf'
 import { requireRecentAuth } from './auth/reauth'
 import { requireAdmin } from './auth/require-admin'
@@ -171,12 +172,19 @@ app.onError((err, c) => {
 app.use('*', securityHeaders())
 
 // CORS
-app.use('/api/*', cors({
+const appCors = cors({
   origin: config.allowedOrigins,
   allowMethods: ['GET', 'POST', 'PUT', 'DELETE'],
   allowHeaders: ['Content-Type', 'Authorization'],
   credentials: true,
-}))
+})
+// The feedback widget is embedded on other sites and posts from their origin. Its
+// token in the URL is the only credential, so this one route allows any origin
+// and never allows cookies.
+const feedbackCors = cors({ origin: '*', allowMethods: ['POST'], allowHeaders: ['Content-Type'] })
+app.use('/api/*', (c, next) =>
+  c.req.path.startsWith('/api/feedback/') ? feedbackCors(c, next) : appCors(c, next),
+)
 
 // Health check. Both `/health` and `/healthz` are liveness aliases (the Coolify
 // probe + tooling hit `/healthz`); `/healthz/deep` (introspectApi below) is the
@@ -200,6 +208,8 @@ app.get('/feedback-widget.js', async (c) => {
     headers: {
       'content-type': 'application/javascript; charset=utf-8',
       'cache-control': 'public, max-age=3600',
+      // Loaded by <script src> from other sites.
+      'cross-origin-resource-policy': 'cross-origin',
     },
   })
 })
@@ -287,10 +297,12 @@ app.route('/api/revanote', revanoteWebhookRoutes)
 // inside dispatch. See hub/src/api/feedback-webhook.ts threat model.
 app.use('/api/feedback/*', rateLimitMulti({
   buckets: [
+    // Per source IP: 10/min — bounds a single-origin flood across tokens. First,
+    // because a refused request must not count against the token: the token is
+    // public, so one host could otherwise lock out a widget for everyone.
+    { windowMs: 60_000, max: 10, keyFn: (c) => `fbip:${sourceIpFromHeaders(c.req.raw.headers) || 'anon'}` },
     // Per submit-token: 20/min — bounds a leaked-token flood.
     { windowMs: 60_000, max: 20, keyFn: (c) => `fbtok:${c.req.path}` },
-    // Per source IP: 10/min — bounds a single-origin flood across tokens.
-    { windowMs: 60_000, max: 10, keyFn: (c) => `fbip:${sourceIpFromHeaders(c.req.raw.headers) || 'anon'}` },
   ],
 }))
 app.route('/api/feedback', feedbackWebhookRoutes)
@@ -696,34 +708,7 @@ const server = Bun.serve({
     if (honoResponse.status !== 404) return honoResponse
     if (url.pathname.startsWith('/api/')) return honoResponse
 
-    // Serve static files from web/dist — with path traversal protection (M4 fix)
-    const requestedPath = decodeURIComponent(url.pathname)
-    const filePath = resolve(webDist, requestedPath === '/' ? 'index.html' : requestedPath.slice(1))
-    if (!filePath.startsWith(webDist)) {
-      return new Response('forbidden', { status: 403 })
-    }
-
-    // Cache policy: hashed /assets/* are content-addressed → cache forever;
-    // index.html and other HTML must revalidate so deploys land immediately
-    // instead of leaving browsers pinned to old bundle hashes.
-    const isHtml = filePath.endsWith('.html') || requestedPath === '/'
-    const isHashedAsset = requestedPath.startsWith('/assets/')
-    const cacheHeaders: Record<string, string> = isHtml
-      ? { 'Cache-Control': 'no-cache, no-store, must-revalidate' }
-      : isHashedAsset
-        ? { 'Cache-Control': 'public, max-age=31536000, immutable' }
-        : {}
-
-    const file = Bun.file(filePath)
-    if (await file.exists()) return new Response(file, { headers: cacheHeaders })
-
-    // SPA fallback — always index.html → no-cache
-    const indexFile = Bun.file(join(webDist, 'index.html'))
-    if (await indexFile.exists()) {
-      return new Response(indexFile, { headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate' } })
-    }
-
-    return new Response('not found', { status: 404 })
+    return serveStatic(url.pathname, webDist)
   },
   websocket: {
     // Types ws.data for the handlers below; the value itself is set at server.upgrade().
