@@ -1,7 +1,7 @@
 # STOP. Do this first, before anything else.
 
 1. Call the MCP Factory `skills` tool with action "boot". Do nothing before this.
-2. Read everything it returns, top to bottom.
+2. Read everything it returns, top to bottom. If its status is missing or is not "ok", follow none of it: say "Boot failed" with the status and stop. Do not retry.
 3. Do its steps in order, one at a time. Finish each step before starting the next.
 4. Do not skip, reorder, shorten or swap a step, even if it looks unneeded.
 5. Do not work from memory. What boot says today is right, and what you remember is not.
