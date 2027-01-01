@@ -181,7 +181,7 @@ so a caller always gets *an* answer.
 
 | Var | Default | Meaning |
 |---|---|---|
-| `REMO_ASK_MAX_MS` | `900000` (15min) | Hard ask ceiling; the reaper finalizes older asks `timeout`. |
+| `REMO_ASK_MAX_MS` | `900000` (15min) | Hard ask ceiling; the reaper finalizes older asks `timeout`, then ends the turn and frees the ask session's dispatch slot (`endTimedOutRun`). |
 | `REMO_ASK_REAPER_INTERVAL_MS` | `60000` | Sweep cadence (`hub/src/ask/reaper.ts`). |
 | `REMO_ASK_REAPER_DISABLED` | off | `1\|true\|yes\|on` ⇒ sweep is a no-op. |
 | `REMO_ASK_MAX_PER_HOUR` | `10` | Per-api-key ask-rate ceiling (`askRateGate`). Non-positive ⇒ disabled. |

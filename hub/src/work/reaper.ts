@@ -48,6 +48,8 @@ export interface WorkReaperDeps {
   isHalted: (args: { userId: string; sessionId: string }) => Promise<boolean>
   /** True while the dispatch pipeline still holds this item and can send it. */
   isWaiting: (workId: string) => boolean
+  /** Ends a timed-out item's turn and frees the session's dispatch slot. */
+  endRun: (workId: string) => Promise<void>
 }
 
 const REAL_DEPS: WorkReaperDeps = {
@@ -57,6 +59,8 @@ const REAL_DEPS: WorkReaperDeps = {
   isWaiting: (workId) => isTokenLiveAnywhere(workId) || getGraceBuffer().has(workId),
   isHalted: async (args) =>
     (await (await import('../dispatch/automation-controls.ts')).isAutomationHalted(args)).halted,
+  endRun: async (workId) =>
+    (await import('../dispatch/stop-runs.ts')).endTimedOutRun(workId, 'work_timeout'),
 }
 
 /** One pass. Returns the work ids this pass actually finalized (won the race for). */
@@ -96,7 +100,9 @@ export async function reapStaleWork(
       if (verifyingNow.has(row.id)) continue
       const won = await d.finalizeWork(
         row.id, 'timeout', { reason: 'work_timeout' }, row.status, row.claimed_at ?? null)
-      if (won) reaped.push(row.id)
+      if (!won) continue
+      reaped.push(row.id)
+      await d.endRun(row.id)
     } catch (err: any) {
       console.warn(`[work-reaper] reap failed work=${row.id}: ${err?.message ?? err}`)
     }

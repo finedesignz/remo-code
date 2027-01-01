@@ -36,9 +36,16 @@ export function askReaperIntervalMs(): number {
 export interface AskReaperDeps {
   loadOpenAsks: typeof loadOpenAsks
   finalizeAsk: typeof finalizeAsk
+  /** Ends a timed-out ask's turn and frees the ask session's dispatch slot. */
+  endRun: (askId: string) => Promise<void>
 }
 
-const REAL_DEPS: AskReaperDeps = { loadOpenAsks, finalizeAsk }
+const REAL_DEPS: AskReaperDeps = {
+  loadOpenAsks,
+  finalizeAsk,
+  endRun: async (askId) =>
+    (await import('../dispatch/stop-runs.ts')).endTimedOutRun(askId, 'ask_timeout'),
+}
 
 /** One pass. Returns the ask ids this pass actually finalized (won the race for). */
 export async function reapStaleAsks(
@@ -61,7 +68,9 @@ export async function reapStaleAsks(
     if (!(now - ask.created_at_ms >= ceiling)) continue
     try {
       const won = await d.finalizeAsk(ask.id, 'timeout', { reason: 'ask_timeout' })
-      if (won) reaped.push(ask.id)
+      if (!won) continue
+      reaped.push(ask.id)
+      await d.endRun(ask.id)
     } catch (err: any) {
       console.warn(`[ask-reaper] reap failed ask=${ask.id}: ${err?.message ?? err}`)
     }

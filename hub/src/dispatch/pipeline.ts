@@ -324,6 +324,15 @@ export function listArmedMachineRuns(userId: string): ArmedRun[] {
   return out
 }
 
+/** The sent, unanswered run holding a slot for `token` (for a reaper that closed the row itself). */
+export function armedRunByToken(token: string): ArmedRun | null {
+  for (const [sessionId, a] of activeBySession) {
+    if (!a.sent || a.stopped || (a.token !== token && a.req.token !== token)) continue
+    return { sessionId, userId: a.req.userId, token: a.token, counterKey: a.req.counterKey ?? null, startedAt: a.startedAt }
+  }
+  return null
+}
+
 /**
  * Stop one armed run. `interrupt` must send the cancel frame and report whether it went out;
  * it runs synchronously with the check, so a run that just finished is never interrupted.

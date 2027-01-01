@@ -15,7 +15,13 @@ import { sql } from '../db/postgres.ts'
 import { getSessionRunnerType } from '../db/dal.ts'
 import { getChannel } from '../ws/registry.ts'
 import { isAutomationHalted } from './automation-controls.ts'
-import { listArmedMachineRuns, stopArmedRun, type ArmedRun } from './pipeline.ts'
+import {
+  armedRunByToken,
+  listArmedMachineRuns,
+  releaseClosedRun,
+  stopArmedRun,
+  type ArmedRun,
+} from './pipeline.ts'
 
 import { STOP_REASON } from './stop-reason.ts'
 export { STOP_REASON }
@@ -240,4 +246,27 @@ export async function stopRunningRuns(
     stopped.push({ ...(await describe(run, null, deps)), recorded })
   }
   return { stopped, left }
+}
+
+/**
+ * A reaper closed this run for taking too long, but its turn still holds the session's slot, so
+ * nothing else reaches the session until that is freed.
+ *
+ * When nobody else is using the session, interrupt the turn first: the slot then frees when the turn
+ * ends, so the next run is never handed this one's late reply. Otherwise just free the slot, as the
+ * other reapers do. Not an owner stop, so no receipt is written.
+ */
+export async function endTimedOutRun(
+  token: string,
+  reason: string,
+  overrides: Partial<StopRunsDeps> = {},
+): Promise<void> {
+  const run = armedRunByToken(token)
+  if (!run) return
+  const deps = { ...prodDeps, ...overrides }
+  if ((await whyLeft(run, deps)) === null) {
+    const outcome = await stopArmedRun(run, reason, () => deps.cancel(run.sessionId))
+    if (outcome !== 'send_failed') return
+  }
+  await releaseClosedRun(run.sessionId, reason, { token: run.token, markFailed: false })
 }

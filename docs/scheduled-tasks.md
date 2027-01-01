@@ -373,6 +373,11 @@ summary — there is **no parallel one-time queue**.
    client site can never be touched twice even if a re-fire slips through. Proven
    by `test/once-tasks.test.ts` (claim-lost dispatches nothing) +
    `test/once-work-idempotency.test.ts`.
+   **A halt never uses the task up.** A claimed once task aimed at one session that the
+   kill switch then refuses (at the gates, at promotion, at launch, or while parked for a
+   session that never connected) is re-armed (`rearmOnceTask`) and its run finalizes as
+   usual; the once-due sweep fires it again after release
+   (`test/scheduler-agent-sender-halt.test.ts`).
 3. **Downstream is UNCHANGED** — the run row, `finalizeRun`, post-run actions, and
    the email summary are exactly what a cron task uses. `bun test
    test/once-tasks.test.ts` proves fire-once + no-re-arm + pipeline reuse.

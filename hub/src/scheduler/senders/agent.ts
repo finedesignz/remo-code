@@ -30,7 +30,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { ScheduledTask } from '../../db/scheduled-tasks-dal.ts'
+import { rearmOnceTask, type ScheduledTask } from '../../db/scheduled-tasks-dal.ts'
 import { insertMessage } from '../../db/dal.ts'
 import { sql } from '../../db/postgres.ts'
 import { getChannel, broadcastToSubscribers } from '../../ws/registry.ts'
@@ -46,6 +46,7 @@ import { thresholdGate, dailyCostCapGate, dailyTokenCapGate } from '../../dispat
 import {
   automationKillSwitchGate,
   automationLifetimeCounterGate,
+  isAutomationHalted,
 } from '../../dispatch/automation-controls.ts'
 import { sharedTreeGate } from '../../sessions/shared-tree.ts'
 import { getGraceBuffer } from '../../dispatch/grace.ts'
@@ -93,6 +94,22 @@ interface RunCtxLike {
   userId: string
   target: { sessionId?: string | null; agentSocket?: any }
   isManual?: boolean
+  onceClaimed?: boolean
+}
+
+/**
+ * The stop switch must not use up a claimed one-time task: put it back, so the once-due sweep fires
+ * it after release. Only a task aimed at one session, where the sweep's own check before it claims
+ * sees the same halt and so cannot loop, and where no other target has already received it.
+ */
+async function keepHaltedOnceTask(task: ScheduledTask, ctx: RunCtxLike, reason: string): Promise<void> {
+  if (task.schedule_kind !== 'once' || ctx.onceClaimed !== true || task.target_kind !== 'session') return
+  if (!reason.startsWith('automation_halted:')) return
+  try {
+    await rearmOnceTask(task.id)
+  } catch (err: any) {
+    log.error('scheduler.agent.once_rearm_failed', { task_id: task.id, error: err?.message })
+  }
 }
 
 /**
@@ -310,6 +327,7 @@ export async function sendAgentTask(task: ScheduledTask, ctx: RunCtxLike): Promi
     if (typeof attempt === 'object') {
       // Definitive non-launchable reason (at_capacity / ambiguous / …). Skip the
       // run with that specific reason — informative, not a bare target_offline.
+      await keepHaltedOnceTask(task, ctx, attempt.skip)
       await finalizeRun(ctx.runId, 'skipped', attempt.skip)
       return
     }
@@ -343,6 +361,7 @@ export async function sendAgentTask(task: ScheduledTask, ctx: RunCtxLike): Promi
     // the existing run via finalizeRun so post-run / history stay consistent.
     async markSkipped(token, reason) {
       const status = reason.startsWith('quota_threshold_reached') ? 'skipped_quota' : 'skipped'
+      await keepHaltedOnceTask(task, ctx, reason)
       await finalizeRun(token, status, reason)
       clearActive(sessionId, token)
     },
@@ -406,6 +425,9 @@ export async function sendAgentTask(task: ScheduledTask, ctx: RunCtxLike): Promi
     },
     // Grace TTL lapse → legacy expire-mark (skipped/target_offline).
     onParkExpire: async () => {
+      // A halted launch parks the run without ever refusing it; keep the task for release.
+      const halt = await isAutomationHalted({ userId: ctx.userId, sessionId })
+      if (halt.halted) await keepHaltedOnceTask(task, ctx, `automation_halted:${halt.scope}`)
       await finalizeRun(ctx.runId, 'skipped', 'target_offline')
       clearActive(sessionId, ctx.runId)
     },
