@@ -11,6 +11,7 @@
  * double-finalize — the loser of the race writes nothing.
  */
 import { finalizeAsk, loadOpenAsks } from '../db/ask-dal.ts'
+import { retireOverdueRun } from '../dispatch/pipeline.ts'
 
 function parsePositiveIntEnv(raw: string | undefined, fallback: number): number {
   if (raw == null || raw === '') return fallback
@@ -36,15 +37,14 @@ export function askReaperIntervalMs(): number {
 export interface AskReaperDeps {
   loadOpenAsks: typeof loadOpenAsks
   finalizeAsk: typeof finalizeAsk
-  /** Ends a timed-out ask's turn and frees the ask session's dispatch slot. */
-  endRun: (askId: string) => Promise<void>
+  /** Lets the ask session's dispatch slot go once the timed-out ask's turn ends. */
+  endRun: (askId: string) => void
 }
 
 const REAL_DEPS: AskReaperDeps = {
   loadOpenAsks,
   finalizeAsk,
-  endRun: async (askId) =>
-    (await import('../dispatch/stop-runs.ts')).endTimedOutRun(askId, 'ask_timeout'),
+  endRun: (askId) => retireOverdueRun(askId),
 }
 
 /** One pass. Returns the ask ids this pass actually finalized (won the race for). */
@@ -70,7 +70,7 @@ export async function reapStaleAsks(
       const won = await d.finalizeAsk(ask.id, 'timeout', { reason: 'ask_timeout' })
       if (!won) continue
       reaped.push(ask.id)
-      await d.endRun(ask.id)
+      d.endRun(ask.id)
     } catch (err: any) {
       console.warn(`[ask-reaper] reap failed ask=${ask.id}: ${err?.message ?? err}`)
     }

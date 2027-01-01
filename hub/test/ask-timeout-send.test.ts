@@ -30,7 +30,7 @@ mock.module('../src/db/ask-dal.ts', () => ({
     reads++
     if (phase === 'snapshot' && reads === 2) {
       status = 'timeout'
-      await endTimedOutRun('ask', 'ask_timeout')
+      retireOverdueRun('ask')
     }
     return snapshot
   },
@@ -40,8 +40,8 @@ mock.module('../src/ws/registry.ts', () => ({
   broadcastToSubscribers: () => {},
 }))
 const { dispatchAsk } = await import('../src/ask/dispatch.ts')
-const { endTimedOutRun } = await import('../src/dispatch/stop-runs.ts')
 const pipeline = await import('../src/dispatch/pipeline.ts')
+const { retireOverdueRun } = pipeline
 const input = { askId: 'ask', userId: 'u', apiKeyId: null, askSessionId: 's', prompt: 'q' }
 
 beforeEach(() => {

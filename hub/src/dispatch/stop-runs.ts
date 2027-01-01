@@ -15,15 +15,7 @@ import { sql } from '../db/postgres.ts'
 import { getSessionRunnerType } from '../db/dal.ts'
 import { getChannel } from '../ws/registry.ts'
 import { isAutomationHalted } from './automation-controls.ts'
-import {
-  armedRunByToken,
-  closeUnsentRun,
-  listArmedMachineRuns,
-  lastStoppedReplyAt,
-  releaseClosedRun,
-  stopArmedRun,
-  type ArmedRun,
-} from './pipeline.ts'
+import { listArmedMachineRuns, stopArmedRun, type ArmedRun } from './pipeline.ts'
 
 import { STOP_REASON } from './stop-reason.ts'
 export { STOP_REASON }
@@ -43,8 +35,6 @@ const QUIET_IDLE_MS = 10 * 60_000
 const idleSince = new Map<string, number>()
 /** When each session was last seen idle and quiet: every turn sent before then is over. */
 const quietAt = new Map<string, number>()
-/** Safety-check cutoff of the last interrupted turn; never includes messages arriving during the check. */
-const settledPromptAt = new Map<string, number>()
 
 /** Every status frame of a session (ws/agent.ts). In memory: after a restart nothing is known. */
 export function noteSessionStatus(sessionId: string, state: string): void {
@@ -59,7 +49,6 @@ export function noteSessionStatus(sessionId: string, state: string): void {
 export function _resetQuietSessions(): void {
   idleSince.clear()
   quietAt.clear()
-  settledPromptAt.clear()
 }
 
 export type LeftReason = 'in_use' | 'terminal' | 'offline'
@@ -105,17 +94,11 @@ export async function sessionInUse(run: ArmedRun, now: number = Date.now()): Pro
   const age = (now - run.startedAt) / 1000 + CLOCK_SLACK_S
   const quiet = quietAt.get(run.sessionId)
   const quietAge = quiet === undefined ? null : (now - quiet) / 1000
-  const settled = settledPromptAt.get(run.sessionId)
-  const settledAge = settled === undefined ? null : (now - settled) / 1000
-  const replyAt = lastStoppedReplyAt(run.sessionId)
-  const replyAge = replyAt === undefined ? null : (now - replyAt) / 1000
-  // Separate cutoffs: the interrupted reply settles no prompt written after the interrupt.
+  // Messages up to the last stop are settled: the stopped prompt never gets a finished reply.
   const rows = await sql<{ role: string; status: string; during: boolean; recent: boolean; latest: boolean | null; since_quiet: boolean | null }[]>`
     WITH start AS (SELECT now() - make_interval(secs => ${age}) AS at),
     stopped AS (
-      -- The in-memory cutoff precedes the safety check; a receipt may be written much later.
-      SELECT COALESCE(now() - make_interval(secs => ${settledAge}::float8), MAX(stopped_at),
-                      '-infinity'::timestamptz) AS at
+      SELECT COALESCE(MAX(stopped_at), '-infinity'::timestamptz) AS at
         FROM automation_stopped_runs WHERE session_id = ${run.sessionId}
     ),
     latest_reply AS (
@@ -134,14 +117,12 @@ export async function sessionInUse(run: ArmedRun, now: number = Date.now()): Pro
      WHERE m.session_id = ${run.sessionId}
        -- A hub-written report answers no prompt.
        AND (m.turn_id IS NULL OR m.turn_id NOT LIKE 'report:%')
+       -- A prompt stored for a run that was closed before it could be sent.
        AND (m.turn_id IS NULL OR m.turn_id NOT LIKE 'unsent:%')
-       -- Apply the stop cutoff even inside the two-second start-clock allowance.
-       AND m.created_at > stopped.at
-       AND (m.role <> 'assistant' OR m.created_at > COALESCE(
-         now() - make_interval(secs => ${replyAge}::float8), '-infinity'::timestamptz))
        AND (m.created_at >= start.at
-            OR m.created_at > start.at - make_interval(secs => ${LONG_RUN_WINDOW_S})
-            OR (m.status = 'streaming' AND m.id IN (SELECT id FROM latest_reply)))
+            OR (m.created_at > stopped.at
+                AND (m.created_at > start.at - make_interval(secs => ${LONG_RUN_WINDOW_S})
+                     OR (m.status = 'streaming' AND m.id IN (SELECT id FROM latest_reply)))))
      ORDER BY m.created_at, m.seq
   `
   const count = (sinceQuiet: boolean): boolean => {
@@ -242,17 +223,12 @@ export async function stopRunningRuns(
   const stopped: RunningRun[] = []
   const left: RunningRun[] = []
   for (const run of await coveredRuns(userId, deps)) {
-    const checkedAt = Date.now()
     const why = await whyLeft(run, deps)
     if (why) {
       left.push(await describe(run, why, deps))
       continue
     }
-    const outcome = await stopArmedRun(run, STOP_REASON, () => {
-      if (!deps.cancel(run.sessionId)) return false
-      settledPromptAt.set(run.sessionId, checkedAt)
-      return true
-    })
+    const outcome = await stopArmedRun(run, STOP_REASON, () => deps.cancel(run.sessionId))
     if (outcome === 'finished') continue
     if (outcome === 'send_failed') {
       left.push(await describe(run, 'offline', deps))
@@ -266,37 +242,4 @@ export async function stopRunningRuns(
     stopped.push({ ...(await describe(run, null, deps)), recorded })
   }
   return { stopped, left }
-}
-
-/**
- * A reaper closed this run for taking too long, but its turn still holds the session's slot, so
- * nothing else reaches the session until that is freed.
- *
- * When nobody else is using the session, interrupt the turn first: the slot then frees when the turn
- * ends, so the next run is never handed this one's late reply. Otherwise just free the slot, as the
- * other reapers do. Not an owner stop, so no receipt is written; `settledPromptAt` settles the prompt in
- * memory so that it does not read as a person's unanswered message.
- */
-export async function endTimedOutRun(
-  token: string,
-  reason: string,
-  overrides: Partial<StopRunsDeps> = {},
-): Promise<void> {
-  closeUnsentRun(token)
-  const run = armedRunByToken(token)
-  if (!run) return
-  const deps = { ...prodDeps, ...overrides }
-  const checkedAt = Date.now()
-  const why = await whyLeft(run, deps)
-  // Only when nobody else is using the session (`in_use` is checked before `offline`).
-  if (why === null) {
-    const outcome = await stopArmedRun(run, reason, () => {
-      if (!deps.cancel(run.sessionId)) return false
-      settledPromptAt.set(run.sessionId, checkedAt)
-      return true
-    })
-    if (outcome !== 'send_failed') return
-  }
-  if (why === 'offline' && armedRunByToken(token)) settledPromptAt.set(run.sessionId, checkedAt)
-  await releaseClosedRun(run.sessionId, reason, { token: run.token, markFailed: false })
 }

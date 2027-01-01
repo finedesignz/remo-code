@@ -344,76 +344,10 @@ maybeDescribe('stop runs in progress e2e', () => {
     expect(finalized).toEqual([])
   })
 
-  /** A run that started, and stored its prompt, five minutes ago: a timeout never follows at once. */
-  async function oldRun(token: string) {
-    setSystemTime(new Date(Date.now() - 5 * 60_000))
-    try {
-      await run(token)
-    } finally {
-      setSystemTime()
-    }
-    await h.sql`UPDATE messages SET created_at = created_at - interval '5 minutes' WHERE session_id = ${h.sessionId}`
-  }
-
-  test('a timed-out turn with no reply does not read as a person using the session', async () => {
-    await oldRun('t1')
-    await stop.endTimedOutRun('t1', 'work_timeout', fake)
-    pipeline.onStoppedTurnIdle(h.sessionId, 10)
-    await new Promise((r) => setTimeout(r, 50))
-    await run('t2')
-    await stop.endTimedOutRun('t2', 'work_timeout', fake)
-    expect(cancels).toEqual([h.sessionId, h.sessionId])
-    const rows = await h.sql`SELECT 1 FROM automation_stopped_runs WHERE session_id = ${h.sessionId}`
-    expect(rows).toHaveLength(0) // not an owner stop
-  })
-
-  test('back-to-back timeouts settle prompts inside the start-clock allowance', async () => {
-    await run('fast-1')
-    await stop.endTimedOutRun('fast-1', 'work_timeout', fake)
-    await pipeline.onSessionReply(h.sessionId, 'interrupted')
-    await run('fast-2')
-    await stop.endTimedOutRun('fast-2', 'work_timeout', fake)
-    expect(cancels).toEqual([h.sessionId, h.sessionId])
-  })
-
-  for (const kind of ['timeout', 'owner'] as const) {
-    test(`${kind}: a late interrupted reply cannot answer a newer human prompt`, async () => {
-      await oldRun('t1')
-      if (kind === 'owner') {
-        await engage()
-        await stop.stopRunningRuns(h.userId, fake)
-        await release()
-      } else {
-        await stop.endTimedOutRun('t1', 'work_timeout', fake)
-      }
-      await insertMessage(h.sessionId, 'user', 'mine, still queued')
-      await insertMessage(h.sessionId, 'assistant', 'interrupted turn reply')
-      await pipeline.onSessionReply(h.sessionId, 'interrupted turn reply')
-      // Put the human prompt before the next run's clock allowance: exercise the balance,
-      // rather than the independent "two user messages during this run" safeguard.
-      await new Promise((r) => setTimeout(r, 2100))
-      await run('t2')
-      await stop.endTimedOutRun('t2', 'work_timeout', fake)
-      expect(cancels).toEqual([h.sessionId])
-    })
-  }
-
-  test('a person who writes after a timeout is still left alone', async () => {
-    await oldRun('t1')
-    await stop.endTimedOutRun('t1', 'work_timeout', fake)
-    pipeline.onStoppedTurnIdle(h.sessionId, 10)
-    await new Promise((r) => setTimeout(r, 50))
-    await run('t2')
-    await insertMessage(h.sessionId, 'user', 'my own message')
-    await stop.endTimedOutRun('t2', 'work_timeout', fake)
-    expect(cancels).toEqual([h.sessionId])
-  })
-
-  test('a timed-out ask is interrupted by the reaper, and a closed ask is never sent', async () => {
+  test('a closed ask is never sent, and its stored prompt holds nothing', async () => {
     const registry = await import('../../src/ws/registry.ts')
     const { insertAsk, finalizeAsk } = await import('../../src/db/ask-dal.ts')
     const { dispatchAsk } = await import('../../src/ask/dispatch.ts')
-    const { reapStaleAsks } = await import('../../src/ask/reaper.ts')
     const frames: any[] = []
     registry.registerChannel(h.sessionId, h.userId, {
       readyState: 1,
@@ -426,17 +360,10 @@ maybeDescribe('stop runs in progress e2e', () => {
       return { askId: row.id, userId: h.userId, apiKeyId: null, askSessionId: h.sessionId, prompt: 'p' }
     }
     try {
-      expect(await dispatchAsk(await ask())).toEqual({ kind: 'dispatched' })
-      await reapStaleAsks(Date.now() + 24 * 60 * 60 * 1000)
-      expect(frames.map((f) => f.type)).toEqual(['user_message', 'cancel'])
-
-      pipeline._reset()
-      frames.length = 0
       const closed = await ask()
       await finalizeAsk(closed.askId, 'timeout', { reason: 'ask_timeout' })
       expect((await dispatchAsk(closed)).kind).toBe('failed')
       expect(frames).toEqual([])
-      expect(pipeline.isTokenLive(h.sessionId, closed.askId)).toBe(false)
 
       // Closed while its prompt was being stored: a trigger stands in for the reaper landing there.
       await h.sql.unsafe(`CREATE FUNCTION close_ask() RETURNS trigger LANGUAGE plpgsql AS
@@ -445,39 +372,14 @@ maybeDescribe('stop runs in progress e2e', () => {
       try {
         expect((await dispatchAsk(await ask())).kind).toBe('failed')
         expect(frames).toEqual([])
-        const unsent = await h.sql`SELECT turn_id FROM messages
-          WHERE session_id = ${h.sessionId} AND role = 'user' ORDER BY seq DESC LIMIT 1`
-        expect(unsent[0].turn_id).toStartWith('unsent:ask:')
       } finally {
         await h.sql.unsafe('DROP TRIGGER close_ask ON messages')
         await h.sql.unsafe('DROP FUNCTION close_ask()')
       }
       // The rejected prompt is history, not a person's unanswered turn.
       await run('after-unsent')
-      await stop.endTimedOutRun('after-unsent', 'work_timeout', fake)
-      expect(cancels).toEqual([h.sessionId])
-    } finally {
-      registry.unregisterChannel(h.sessionId)
-    }
-  })
-
-  test("the work reaper's own wiring interrupts the item it closes", async () => {
-    const registry = await import('../../src/ws/registry.ts')
-    const { reapStaleWork } = await import('../../src/work/reaper.ts')
-    const frames: any[] = []
-    registry.registerChannel(h.sessionId, h.userId, {
-      readyState: 1,
-      send: (raw: string) => (frames.push(JSON.parse(raw)), raw.length),
-    } as any)
-    try {
-      await run('w1')
-      await reapStaleWork(Date.now() + 2 * 24 * 60 * 60 * 1000, {
-        loadOpenWorkRuns: (async () => [
-          { id: 'w1', user_id: h.userId, session_id: h.sessionId, status: 'dispatched', created_at_ms: 0, claimed_at: null },
-        ]) as any,
-        finalizeWork: (async () => true) as any,
-      })
-      expect(frames.map((f) => f.type)).toEqual(['cancel'])
+      await engage()
+      expect((await stop.stopRunningRuns(h.userId, fake)).stopped).toHaveLength(1)
     } finally {
       registry.unregisterChannel(h.sessionId)
     }

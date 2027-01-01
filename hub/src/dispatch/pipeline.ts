@@ -126,8 +126,8 @@ export interface PipelineDeps {
    * Ship the `user_message` to the agent socket. Resolves the socket, builds
    * the wire frame, persists chat history as the subsystem requires. Called
    * exactly once on a successful claim (after all gates pass + queue admits).
-   * Throwing here finalizes the run as failed. Adapters awaiting persistence can check
-   * isOpen immediately before sending to detect a reaper closing their pending hook.
+   * Throwing here finalizes the run as failed. An adapter that awaits storage before
+   * sending checks `isOpen` last: false means a reaper closed the run meanwhile.
    */
   send: (req: DispatchRequest, isOpen?: () => boolean) => Promise<void>
   /**
@@ -222,17 +222,18 @@ interface ActiveHook {
   startedAt: number
   /** STOP-01: the send has happened, so a turn may really be running. */
   sent?: boolean
-  /** A reaper closed the row while the send adapter was awaiting persistence. */
-  closed?: boolean
   /** STOP-01: the owner stopped this run and it is already recorded; never finalize it again. */
   stopped?: boolean
+  /** A reaper closed this run for taking too long; what its turn still sends is discarded. */
+  overdue?: boolean
+  /** A reaper closed this run before its send finished. */
+  closed?: boolean
+  /** The turn's final reply reached the hub and is being stored. */
+  replyArriving?: boolean
 }
+/** How long an overdue turn may stay silent before its slot is freed anyway. */
+export const OVERDUE_REPLY_GRACE_MS = 30 * 60_000
 const activeBySession = new Map<string, ActiveHook>()
-// A stopped turn's persisted reply must never answer a newer human prompt in stop checks.
-const stoppedReplyAt = new Map<string, number>()
-export function lastStoppedReplyAt(sessionId: string): number | undefined {
-  return stoppedReplyAt.get(sessionId)
-}
 
 /**
  * Parked waiter context, keyed by `sessionId\0token`. The queue holds only the
@@ -285,7 +286,6 @@ export function isTokenLiveAnywhere(token: string): boolean {
 export function _reset(): void {
   queue._reset()
   activeBySession.clear()
-  stoppedReplyAt.clear()
   waiterCtx.clear()
 }
 
@@ -333,20 +333,33 @@ export function listArmedMachineRuns(userId: string): ArmedRun[] {
   return out
 }
 
-/** Invalidate a send still awaiting persistence; its adapter unwinds and releases its own slot. */
-export function closeUnsentRun(token: string): void {
-  for (const a of activeBySession.values()) {
-    if (!a.sent && (a.token === token || a.req.token === token)) a.closed = true
+/**
+ * A reaper closed `token`'s run for taking too long, but its hook still holds the session's slot, so
+ * nothing else reaches the session. The turn is left running (a person may be using the session).
+ * Whatever it still sends is discarded, so the next run is never handed a late reply, and the slot
+ * frees when the turn ends (its reply, or an idle report) or after `graceMs`.
+ */
+export function retireOverdueRun(token: string, graceMs: number = OVERDUE_REPLY_GRACE_MS): void {
+  for (const [sessionId, hook] of activeBySession) {
+    if (hook.token !== token && hook.req.token !== token) continue
+    if (!hook.sent) {
+      // The send adapter sees this through `isOpen`, gives up, and frees the slot itself.
+      hook.closed = true
+      continue
+    }
+    if (hook.overdue || hook.stopped) continue
+    hook.overdue = true
+    setTimeout(() => {
+      if (activeBySession.get(sessionId) !== hook) return
+      void finalizeAndPromote(sessionId, hook, '')
+    }, graceMs).unref?.()
   }
 }
 
-/** The sent, unanswered run holding a slot for `token` (for a reaper that closed the row itself). */
-export function armedRunByToken(token: string): ArmedRun | null {
-  for (const [sessionId, a] of activeBySession) {
-    if (!a.sent || a.stopped || (a.token !== token && a.req.token !== token)) continue
-    return { sessionId, userId: a.req.userId, token: a.token, counterKey: a.req.counterKey ?? null, startedAt: a.startedAt }
-  }
-  return null
+/** The session's final reply is being stored: an idle report must not free the slot ahead of it. */
+export function noteReplyArriving(sessionId: string): void {
+  const hook = activeBySession.get(sessionId)
+  if (hook && (hook.stopped || hook.overdue)) hook.replyArriving = true
 }
 
 /**
@@ -388,9 +401,9 @@ export async function stopArmedRun(
  */
 export function onStoppedTurnIdle(sessionId: string, settleMs: number = STOP_IDLE_SETTLE_MS): void {
   const hook = activeBySession.get(sessionId)
-  if (!hook?.stopped) return
+  if (!hook || (!hook.stopped && !hook.overdue)) return
   setTimeout(() => {
-    if (activeBySession.get(sessionId) !== hook) return
+    if (activeBySession.get(sessionId) !== hook || hook.replyArriving) return
     void finalizeAndPromote(sessionId, hook, '')
   }, settleMs).unref?.()
 }
@@ -637,10 +650,7 @@ export async function onSessionReply(sessionId: string, content: string): Promis
   if (!active) return
 
   // STOP-01: the interrupted turn's late reply ends the stopped run, narration or not.
-  if (active.stopped) {
-    stoppedReplyAt.set(sessionId, Date.now())
-    return finalizeAndPromote(sessionId, active, content)
-  }
+  if (active.stopped || active.overdue) return finalizeAndPromote(sessionId, active, content)
 
   // IR-7 narration tolerance: a store may defer finalize until a message
   // actually carries its expected result (e.g. revanote's envelope). Buffer
@@ -713,7 +723,7 @@ export async function releaseClosedRun(
   if (!active) return false
   if (opts.token !== undefined && active.token !== opts.token && active.req.token !== opts.token) return false
   activeBySession.delete(sessionId)
-  if (opts.markFailed !== false && !active.stopped && active.deps.store) {
+  if (opts.markFailed !== false && !active.stopped && !active.overdue && active.deps.store) {
     try {
       await active.deps.store.markFailed(active.token, reason)
     } catch (err: any) {
@@ -759,8 +769,8 @@ export function startHookReaper(intervalMs: number = 60_000): void {
 async function finalizeAndPromote(sessionId: string, active: ActiveHook, content: string): Promise<void> {
   activeBySession.delete(sessionId)
 
-  // Finalize the head-of-queue run. A stopped run was already recorded.
-  if (active.deps.store && !active.stopped) {
+  // Finalize the head-of-queue run. A stopped or overdue run was already recorded.
+  if (active.deps.store && !active.stopped && !active.overdue) {
     try {
       await active.deps.store.onFinalize(active.token, content)
     } catch (err: any) {

@@ -10,7 +10,7 @@
  */
 import { deferWork, finalizeWork, loadOpenWorkRuns } from '../db/work-dal.ts'
 import { getGraceBuffer } from '../dispatch/grace.ts'
-import { isTokenLiveAnywhere } from '../dispatch/pipeline.ts'
+import { isTokenLiveAnywhere, retireOverdueRun } from '../dispatch/pipeline.ts'
 import { verifyingNow } from './verifying.ts'
 
 function parsePositiveIntEnv(raw: string | undefined, fallback: number): number {
@@ -48,8 +48,8 @@ export interface WorkReaperDeps {
   isHalted: (args: { userId: string; sessionId: string }) => Promise<boolean>
   /** True while the dispatch pipeline still holds this item and can send it. */
   isWaiting: (workId: string) => boolean
-  /** Ends a timed-out item's turn and frees the session's dispatch slot. */
-  endRun: (workId: string) => Promise<void>
+  /** Lets the session's dispatch slot go once the timed-out item's turn ends. */
+  endRun: (workId: string) => void
 }
 
 const REAL_DEPS: WorkReaperDeps = {
@@ -59,8 +59,7 @@ const REAL_DEPS: WorkReaperDeps = {
   isWaiting: (workId) => isTokenLiveAnywhere(workId) || getGraceBuffer().has(workId),
   isHalted: async (args) =>
     (await (await import('../dispatch/automation-controls.ts')).isAutomationHalted(args)).halted,
-  endRun: async (workId) =>
-    (await import('../dispatch/stop-runs.ts')).endTimedOutRun(workId, 'work_timeout'),
+  endRun: (workId) => retireOverdueRun(workId),
 }
 
 /** One pass. Returns the work ids this pass actually finalized (won the race for). */
@@ -102,7 +101,7 @@ export async function reapStaleWork(
         row.id, 'timeout', { reason: 'work_timeout' }, row.status, row.claimed_at ?? null)
       if (!won) continue
       reaped.push(row.id)
-      await d.endRun(row.id)
+      d.endRun(row.id)
     } catch (err: any) {
       console.warn(`[work-reaper] reap failed work=${row.id}: ${err?.message ?? err}`)
     }

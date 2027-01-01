@@ -3,17 +3,26 @@
  * forever, so every later prompt to that session queued behind a run nobody would finish.
  */
 import { describe, test, expect, beforeEach } from 'bun:test'
-import { _reset, dispatch, onSessionReply, onStoppedTurnIdle, lastStoppedReplyAt, type PipelineDeps } from '../src/dispatch/pipeline'
-import { endTimedOutRun, type StopRunsDeps } from '../src/dispatch/stop-runs'
+import {
+  _reset,
+  dispatch,
+  KILL_SWITCH_GATE_NAME,
+  listArmedMachineRuns,
+  noteReplyArriving,
+  onSessionReply,
+  onStoppedTurnIdle,
+  retireOverdueRun,
+  stopArmedRun,
+  type PipelineDeps,
+} from '../src/dispatch/pipeline'
 import { reapStaleWork } from '../src/work/reaper'
 import { reapStaleAsks } from '../src/ask/reaper'
 
 const sent: string[] = []
 const finalized: Array<{ token: string; content: string }> = []
-const cancelled: string[] = []
 
 const deps = (): PipelineDeps => ({
-  gates: [],
+  gates: [{ name: KILL_SWITCH_GATE_NAME, check: async () => ({ ok: true }) }],
   store: {
     markSkipped: async () => {},
     onFinalize: async (token, content) => { finalized.push({ token, content }) },
@@ -25,92 +34,94 @@ const deps = (): PipelineDeps => ({
   send: async (req) => { sent.push(req.token) },
 })
 const run = (token: string) => dispatch({ userId: 'u1', sessionId: 's1', token, prompt: token }, deps())
-
-const stopDeps = (over: Partial<StopRunsDeps> = {}): Partial<StopRunsDeps> => ({
-  runnerType: async () => 'stream-json',
-  inUse: async () => false,
-  isOnline: () => true,
-  cancel: (sessionId) => { cancelled.push(sessionId); return true },
-  ...over,
-})
+const wait = () => new Promise((r) => setTimeout(r, 30))
 
 beforeEach(() => {
   _reset()
-  sent.length = finalized.length = cancelled.length = 0
+  sent.length = finalized.length = 0
 })
 
-describe('endTimedOutRun', () => {
-  test('interrupts the turn and frees the slot only when that turn ends', async () => {
+describe('retireOverdueRun', () => {
+  test('frees the slot when the turn ends, and discards its late reply', async () => {
     await run('a')
     await run('b')
-    await endTimedOutRun('a', 'work_timeout', stopDeps())
-    expect(cancelled).toEqual(['s1'])
-    expect(sent).toEqual(['a']) // not yet: the interrupted turn could still reply
+    retireOverdueRun('a')
+    expect(sent).toEqual(['a']) // the turn is still running
     await onSessionReply('s1', 'late reply for a')
     expect(sent).toEqual(['a', 'b'])
-    expect(finalized).toEqual([]) // the late reply was not handed to b
-    expect(lastStoppedReplyAt('s1')).toBeNumber() // stop checks must not credit it to a human
+    expect(finalized).toEqual([]) // not recorded for a, and not handed to b
   })
 
-  test('an interrupted turn that sends no reply frees the slot when the session reports idle', async () => {
+  test('a turn that ends with no reply frees the slot when the session reports idle', async () => {
     await run('a')
     await run('b')
-    await endTimedOutRun('a', 'work_timeout', stopDeps())
+    retireOverdueRun('a')
     onStoppedTurnIdle('s1', 1)
-    await new Promise((r) => setTimeout(r, 30))
+    await wait()
     expect(sent).toEqual(['a', 'b'])
   })
 
-  for (const [name, over] of [
-    ['a person is using the session', { inUse: async () => true }],
-    ['the session is a terminal one', { runnerType: async () => 'pty-interactive' }],
-    ['the session is offline', { isOnline: () => false }],
-    ['the cancel frame does not go out', { cancel: () => false }],
-  ] as const) {
-    test(`frees the slot at once, without an interrupt reaching anyone, when ${name}`, async () => {
-      await run('a')
-      await run('b')
-      await endTimedOutRun('a', 'work_timeout', stopDeps(over as Partial<StopRunsDeps>))
-      expect(cancelled).toEqual([])
-      expect(sent).toEqual(['a', 'b'])
-    })
-  }
+  test('an idle report does not overtake a reply that is still being stored', async () => {
+    await run('a')
+    await run('b')
+    retireOverdueRun('a')
+    noteReplyArriving('s1')
+    onStoppedTurnIdle('s1', 1)
+    await wait()
+    expect(sent).toEqual(['a'])
+    await onSessionReply('s1', 'late reply for a')
+    expect(sent).toEqual(['a', 'b'])
+    expect(finalized).toEqual([])
+  })
 
-  test('a timeout invalidates a send awaiting persistence without releasing a successor early', async () => {
-    let entered!: () => void
-    const ready = new Promise<void>((r) => { entered = r })
+  test('a turn that says nothing is given up on after the grace time', async () => {
+    await run('a')
+    await run('b')
+    retireOverdueRun('a', 1)
+    await wait()
+    expect(sent).toEqual(['a', 'b'])
+    expect(finalized).toEqual([])
+  })
+
+  test('the owner can still stop the turn', async () => {
+    await run('a')
+    retireOverdueRun('a')
+    const [armed] = listArmedMachineRuns('u1')
+    expect(armed?.token).toBe('a')
+    expect(await stopArmedRun(armed!, 'stopped_by_owner', () => true)).toBe('stopped')
+  })
+
+  test('a send still waiting on storage learns that its run was closed', async () => {
     let resume!: () => void
     const pending = new Promise<void>((r) => { resume = r })
     const d = deps()
     d.send = async (req, isOpen) => {
-      entered()
       await pending
       if (isOpen && !isOpen()) throw new Error('closed during send')
       sent.push(req.token)
     }
     const first = dispatch({ userId: 'u1', sessionId: 's1', token: 'a', prompt: 'a' }, d)
-    await ready
+    await wait()
     await run('b')
-    await endTimedOutRun('a', 'ask_timeout', stopDeps())
+    retireOverdueRun('a')
     expect(sent).toEqual([])
     resume()
     expect((await first).kind).toBe('failed')
-    await new Promise((r) => setTimeout(r, 0))
+    await wait()
     expect(sent).toEqual(['b'])
-    expect(cancelled).toEqual([])
   })
 
   test('leaves another run alone', async () => {
     await run('a')
     await run('b')
-    await endTimedOutRun('b', 'work_timeout', stopDeps())
-    await endTimedOutRun('gone', 'work_timeout', stopDeps())
-    expect(cancelled).toEqual([])
-    expect(sent).toEqual(['a'])
+    retireOverdueRun('b')
+    retireOverdueRun('gone')
+    await onSessionReply('s1', 'reply for a')
+    expect(finalized).toEqual([{ token: 'a', content: 'reply for a' }])
   })
 })
 
-describe('the reapers end the run they close', () => {
+describe('the reapers retire the run they close', () => {
   const old = 0
   const now = 24 * 60 * 60 * 1000 * 2
 
@@ -120,7 +131,7 @@ describe('the reapers end the run they close', () => {
     await reapStaleWork(now, {
       loadOpenWorkRuns: (async () => [row('won'), row('lost')]) as any,
       finalizeWork: (async (id: string) => id === 'won') as any,
-      endRun: async (id) => { ended.push(id) },
+      endRun: (id) => { ended.push(id) },
     })
     expect(ended).toEqual(['won'])
   })
@@ -130,8 +141,35 @@ describe('the reapers end the run they close', () => {
     await reapStaleAsks(now, {
       loadOpenAsks: (async () => [{ id: 'won', created_at_ms: old }, { id: 'lost', created_at_ms: old }]) as any,
       finalizeAsk: (async (id: string) => id === 'won') as any,
-      endRun: async (id) => { ended.push(id) },
+      endRun: (id) => { ended.push(id) },
     })
     expect(ended).toEqual(['won'])
+  })
+
+  // No endRun override from here: these fail if a reaper's own wiring is lost.
+  test('work reaper as shipped', async () => {
+    await run('w1')
+    await run('next')
+    await reapStaleWork(now, {
+      loadOpenWorkRuns: (async () => [
+        { id: 'w1', user_id: 'u1', session_id: 's1', status: 'dispatched', created_at_ms: old, claimed_at: null },
+      ]) as any,
+      finalizeWork: (async () => true) as any,
+    })
+    await onSessionReply('s1', 'late')
+    expect(finalized).toEqual([])
+    expect(sent).toEqual(['w1', 'next'])
+  })
+
+  test('ask reaper as shipped', async () => {
+    await run('q1')
+    await run('next')
+    await reapStaleAsks(now, {
+      loadOpenAsks: (async () => [{ id: 'q1', created_at_ms: old }]) as any,
+      finalizeAsk: (async () => true) as any,
+    })
+    await onSessionReply('s1', 'late')
+    expect(finalized).toEqual([])
+    expect(sent).toEqual(['q1', 'next'])
   })
 })

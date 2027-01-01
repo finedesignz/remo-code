@@ -779,6 +779,8 @@ export async function handleAgentMessage(ws: ServerWebSocket<AgentWsData>, raw: 
     // forwarded. Errors inside listeners are isolated by the emitter helper
     // so they cannot tear down the WS handler.
     let finalEventMessageId: string | undefined
+    const { noteReplyArriving } = await import('../dispatch/pipeline.ts')
+    noteReplyArriving(sessionId)
     const st = streamingBySession.get(sessionId)
     if (st) {
       // Cancel any pending throttled flush and overwrite with the fully
