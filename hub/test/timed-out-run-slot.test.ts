@@ -3,7 +3,7 @@
  * forever, so every later prompt to that session queued behind a run nobody would finish.
  */
 import { describe, test, expect, beforeEach } from 'bun:test'
-import { _reset, dispatch, onSessionReply, onStoppedTurnIdle, type PipelineDeps } from '../src/dispatch/pipeline'
+import { _reset, dispatch, onSessionReply, onStoppedTurnIdle, lastStoppedReplyAt, type PipelineDeps } from '../src/dispatch/pipeline'
 import { endTimedOutRun, type StopRunsDeps } from '../src/dispatch/stop-runs'
 import { reapStaleWork } from '../src/work/reaper'
 import { reapStaleAsks } from '../src/ask/reaper'
@@ -49,6 +49,7 @@ describe('endTimedOutRun', () => {
     await onSessionReply('s1', 'late reply for a')
     expect(sent).toEqual(['a', 'b'])
     expect(finalized).toEqual([]) // the late reply was not handed to b
+    expect(lastStoppedReplyAt('s1')).toBeNumber() // stop checks must not credit it to a human
   })
 
   test('an interrupted turn that sends no reply frees the slot when the session reports idle', async () => {
@@ -74,6 +75,30 @@ describe('endTimedOutRun', () => {
       expect(sent).toEqual(['a', 'b'])
     })
   }
+
+  test('a timeout invalidates a send awaiting persistence without releasing a successor early', async () => {
+    let entered!: () => void
+    const ready = new Promise<void>((r) => { entered = r })
+    let resume!: () => void
+    const pending = new Promise<void>((r) => { resume = r })
+    const d = deps()
+    d.send = async (req, isOpen) => {
+      entered()
+      await pending
+      if (isOpen && !isOpen()) throw new Error('closed during send')
+      sent.push(req.token)
+    }
+    const first = dispatch({ userId: 'u1', sessionId: 's1', token: 'a', prompt: 'a' }, d)
+    await ready
+    await run('b')
+    await endTimedOutRun('a', 'ask_timeout', stopDeps())
+    expect(sent).toEqual([])
+    resume()
+    expect((await first).kind).toBe('failed')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(sent).toEqual(['b'])
+    expect(cancelled).toEqual([])
+  })
 
   test('leaves another run alone', async () => {
     await run('a')

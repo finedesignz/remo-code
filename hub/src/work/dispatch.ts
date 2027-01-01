@@ -383,7 +383,7 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
       // Only a waiting item: a parked one was never sent, so a row being published is another attempt's.
       await finalizeWork(workId, 'skipped', { reason: 'session_offline' }, 'queued')
     },
-    async send(req) {
+    async send(req, isOpen = () => true) {
       // A promoted waiter skips the guard at the top of dispatchWork: never send a closed item.
       const assertOpen = async () => {
         const row = await getWorkRun(workId, userId)
@@ -400,7 +400,15 @@ export async function dispatchWork(input: DispatchWorkInput): Promise<WorkDispat
         session_id: req.sessionId,
         message: msg,
       })
-      await assertOpen() // again: it can close while the message is written
+      try {
+        await assertOpen() // again: it can close while the message is written
+        // The reaper can also win after that read took its snapshot.
+        if (!isOpen()) throw new Error('work item closed during send')
+      } catch (err) {
+        // Never reached the runner, so it must not read as somebody's unanswered prompt.
+        await sql`UPDATE messages SET turn_id = ${`unsent:work:${workId}`} WHERE id = ${msg.id}`
+        throw err
+      }
       channel.ws.send(
         JSON.stringify({
           type: 'user_message',

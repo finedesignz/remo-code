@@ -378,6 +378,9 @@ summary — there is **no parallel one-time queue**.
    session that never connected) is re-armed (`rearmOnceTask`) and its run finalizes as
    usual; the once-due sweep fires it again after release
    (`test/scheduler-agent-sender-halt.test.ts`).
+   Owner stops and timeout interrupts keep separate prompt and reply cutoffs: a late
+   interrupted reply cannot answer a person's newer prompt in the stop safety check.
+   In-memory prompt cutoffs precede the safety lookup, rather than the later receipt write.
 3. **Downstream is UNCHANGED** — the run row, `finalizeRun`, post-run actions, and
    the email summary are exactly what a cron task uses. `bun test
    test/once-tasks.test.ts` proves fire-once + no-re-arm + pipeline reuse.

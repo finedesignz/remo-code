@@ -181,21 +181,29 @@ export async function dispatchAsk(input: {
     onParkExpire: async () => {
       await finalizeAsk(askId, 'skipped', { reason: 'session_offline' })
     },
-    send: async (req) => {
+    send: async (req, isOpen = () => true) => {
       const channel = getChannel(req.sessionId)
       if (!channel) throw new Error('session_offline')
       // An ask the reaper timed out while it waited for the session is never sent: nothing would
       // close it again, so its turn would hold the session's slot.
       const assertOpen = async () => {
         const row = await getAsk(askId, userId)
-        if (row && row.status !== 'queued' && row.status !== 'dispatched') throw new Error(`ask already ${row.status}`)
+        if (!row || (row.status !== 'queued' && row.status !== 'dispatched')) throw new Error(`ask already ${row?.status ?? 'missing'}`)
       }
       await assertOpen()
       const msg = await insertMessage(req.sessionId, 'user', req.prompt)
       broadcastToSubscribers(req.sessionId, {
         type: 'message', session_id: req.sessionId, message: msg,
       })
-      await assertOpen()
+      try {
+        await assertOpen()
+        // The reaper can win after getAsk took its snapshot but before it returned.
+        if (!isOpen()) throw new Error('ask closed during send')
+      } catch (err) {
+        // Keep the audit message, but it never reached the runner and answers no turn.
+        await sql`UPDATE messages SET turn_id = ${`unsent:ask:${askId}`} WHERE id = ${msg.id}`
+        throw err
+      }
       channel.ws.send(
         JSON.stringify({ type: 'user_message', id: msg.id, content: req.prompt, ts: msg.created_at }),
       )

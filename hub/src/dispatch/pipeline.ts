@@ -126,9 +126,10 @@ export interface PipelineDeps {
    * Ship the `user_message` to the agent socket. Resolves the socket, builds
    * the wire frame, persists chat history as the subsystem requires. Called
    * exactly once on a successful claim (after all gates pass + queue admits).
-   * Throwing here finalizes the run as failed.
+   * Throwing here finalizes the run as failed. Adapters awaiting persistence can check
+   * isOpen immediately before sending to detect a reaper closing their pending hook.
    */
-  send: (req: DispatchRequest) => Promise<void>
+  send: (req: DispatchRequest, isOpen?: () => boolean) => Promise<void>
   /**
    * Optional grace target key override. Defaults to `req.sessionId`. Scheduler
    * parks supervisor-targeted runs under the supervisorId.
@@ -221,10 +222,17 @@ interface ActiveHook {
   startedAt: number
   /** STOP-01: the send has happened, so a turn may really be running. */
   sent?: boolean
+  /** A reaper closed the row while the send adapter was awaiting persistence. */
+  closed?: boolean
   /** STOP-01: the owner stopped this run and it is already recorded; never finalize it again. */
   stopped?: boolean
 }
 const activeBySession = new Map<string, ActiveHook>()
+// A stopped turn's persisted reply must never answer a newer human prompt in stop checks.
+const stoppedReplyAt = new Map<string, number>()
+export function lastStoppedReplyAt(sessionId: string): number | undefined {
+  return stoppedReplyAt.get(sessionId)
+}
 
 /**
  * Parked waiter context, keyed by `sessionId\0token`. The queue holds only the
@@ -277,6 +285,7 @@ export function isTokenLiveAnywhere(token: string): boolean {
 export function _reset(): void {
   queue._reset()
   activeBySession.clear()
+  stoppedReplyAt.clear()
   waiterCtx.clear()
 }
 
@@ -322,6 +331,13 @@ export function listArmedMachineRuns(userId: string): ArmedRun[] {
     out.push({ sessionId, userId, token: a.token, counterKey: a.req.counterKey ?? null, startedAt: a.startedAt })
   }
   return out
+}
+
+/** Invalidate a send still awaiting persistence; its adapter unwinds and releases its own slot. */
+export function closeUnsentRun(token: string): void {
+  for (const a of activeBySession.values()) {
+    if (!a.sent && (a.token === token || a.req.token === token)) a.closed = true
+  }
 }
 
 /** The sent, unanswered run holding a slot for `token` (for a reaper that closed the row itself). */
@@ -587,7 +603,7 @@ export async function dispatch(req: DispatchRequest, deps: PipelineDeps): Promis
         return { kind: 'skipped', reason: fh.reason }
       }
     }
-    await deps.send(req)
+    await deps.send(req, () => ownsHook() && !hook.closed)
     hook.sent = true
   } catch (err: any) {
     const owner = ownsHook()
@@ -621,7 +637,10 @@ export async function onSessionReply(sessionId: string, content: string): Promis
   if (!active) return
 
   // STOP-01: the interrupted turn's late reply ends the stopped run, narration or not.
-  if (active.stopped) return finalizeAndPromote(sessionId, active, content)
+  if (active.stopped) {
+    stoppedReplyAt.set(sessionId, Date.now())
+    return finalizeAndPromote(sessionId, active, content)
+  }
 
   // IR-7 narration tolerance: a store may defer finalize until a message
   // actually carries its expected result (e.g. revanote's envelope). Buffer

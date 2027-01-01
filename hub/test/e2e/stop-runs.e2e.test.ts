@@ -367,6 +367,37 @@ maybeDescribe('stop runs in progress e2e', () => {
     expect(rows).toHaveLength(0) // not an owner stop
   })
 
+  test('back-to-back timeouts settle prompts inside the start-clock allowance', async () => {
+    await run('fast-1')
+    await stop.endTimedOutRun('fast-1', 'work_timeout', fake)
+    await pipeline.onSessionReply(h.sessionId, 'interrupted')
+    await run('fast-2')
+    await stop.endTimedOutRun('fast-2', 'work_timeout', fake)
+    expect(cancels).toEqual([h.sessionId, h.sessionId])
+  })
+
+  for (const kind of ['timeout', 'owner'] as const) {
+    test(`${kind}: a late interrupted reply cannot answer a newer human prompt`, async () => {
+      await oldRun('t1')
+      if (kind === 'owner') {
+        await engage()
+        await stop.stopRunningRuns(h.userId, fake)
+        await release()
+      } else {
+        await stop.endTimedOutRun('t1', 'work_timeout', fake)
+      }
+      await insertMessage(h.sessionId, 'user', 'mine, still queued')
+      await insertMessage(h.sessionId, 'assistant', 'interrupted turn reply')
+      await pipeline.onSessionReply(h.sessionId, 'interrupted turn reply')
+      // Put the human prompt before the next run's clock allowance: exercise the balance,
+      // rather than the independent "two user messages during this run" safeguard.
+      await new Promise((r) => setTimeout(r, 2100))
+      await run('t2')
+      await stop.endTimedOutRun('t2', 'work_timeout', fake)
+      expect(cancels).toEqual([h.sessionId])
+    })
+  }
+
   test('a person who writes after a timeout is still left alone', async () => {
     await oldRun('t1')
     await stop.endTimedOutRun('t1', 'work_timeout', fake)
@@ -414,10 +445,17 @@ maybeDescribe('stop runs in progress e2e', () => {
       try {
         expect((await dispatchAsk(await ask())).kind).toBe('failed')
         expect(frames).toEqual([])
+        const unsent = await h.sql`SELECT turn_id FROM messages
+          WHERE session_id = ${h.sessionId} AND role = 'user' ORDER BY seq DESC LIMIT 1`
+        expect(unsent[0].turn_id).toStartWith('unsent:ask:')
       } finally {
         await h.sql.unsafe('DROP TRIGGER close_ask ON messages')
         await h.sql.unsafe('DROP FUNCTION close_ask()')
       }
+      // The rejected prompt is history, not a person's unanswered turn.
+      await run('after-unsent')
+      await stop.endTimedOutRun('after-unsent', 'work_timeout', fake)
+      expect(cancels).toEqual([h.sessionId])
     } finally {
       registry.unregisterChannel(h.sessionId)
     }
