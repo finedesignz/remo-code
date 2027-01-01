@@ -406,6 +406,40 @@ maybeDescribe('stop runs in progress e2e', () => {
       expect((await dispatchAsk(closed)).kind).toBe('failed')
       expect(frames).toEqual([])
       expect(pipeline.isTokenLive(h.sessionId, closed.askId)).toBe(false)
+
+      // Closed while its prompt was being stored: a trigger stands in for the reaper landing there.
+      await h.sql.unsafe(`CREATE FUNCTION close_ask() RETURNS trigger LANGUAGE plpgsql AS
+        $$ BEGIN UPDATE session_asks SET status = 'timeout' WHERE status IN ('queued', 'dispatched'); RETURN NEW; END $$`)
+      await h.sql.unsafe(`CREATE TRIGGER close_ask AFTER INSERT ON messages FOR EACH ROW EXECUTE FUNCTION close_ask()`)
+      try {
+        expect((await dispatchAsk(await ask())).kind).toBe('failed')
+        expect(frames).toEqual([])
+      } finally {
+        await h.sql.unsafe('DROP TRIGGER close_ask ON messages')
+        await h.sql.unsafe('DROP FUNCTION close_ask()')
+      }
+    } finally {
+      registry.unregisterChannel(h.sessionId)
+    }
+  })
+
+  test("the work reaper's own wiring interrupts the item it closes", async () => {
+    const registry = await import('../../src/ws/registry.ts')
+    const { reapStaleWork } = await import('../../src/work/reaper.ts')
+    const frames: any[] = []
+    registry.registerChannel(h.sessionId, h.userId, {
+      readyState: 1,
+      send: (raw: string) => (frames.push(JSON.parse(raw)), raw.length),
+    } as any)
+    try {
+      await run('w1')
+      await reapStaleWork(Date.now() + 2 * 24 * 60 * 60 * 1000, {
+        loadOpenWorkRuns: (async () => [
+          { id: 'w1', user_id: h.userId, session_id: h.sessionId, status: 'dispatched', created_at_ms: 0, claimed_at: null },
+        ]) as any,
+        finalizeWork: (async () => true) as any,
+      })
+      expect(frames.map((f) => f.type)).toEqual(['cancel'])
     } finally {
       registry.unregisterChannel(h.sessionId)
     }
