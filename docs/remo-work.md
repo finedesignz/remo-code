@@ -117,7 +117,7 @@ client email
 POST /api/ext/work        (api_keys Bearer, scope ext:work)
    ├─ 403 repo_not_allowlisted / unknown_site / unknown_sender   ← no dispatch, no spend
    ↓ insert work_runs (audit: source email + FULL prompt + nonce + hub-chosen branch)
-   ↓ gates: threshold · dailyCostCap · dailyTokenCap · humanOnlyPty · workRate · workRepoAllowlist
+   ↓ gates: killSwitch · sharedTree · threshold · dailyCostCap · dailyTokenCap · humanOnlyPty · workRate · workRepoAllowlist
    ↓ stream-json session (deploy AND git-push credentials SCRUBBED from its env)
 AGENT: minimal change under site_dir → commit LOCALLY on work/<nonce> → <<WORK:nonce>> envelope
    ↓                    (it cannot push, deploy, or merge; it is not told about auto_publish)
@@ -187,7 +187,7 @@ sufficient.
 | Env | Default | What |
 |---|---|---|
 | `REMO_WORK_MAX_PER_HOUR` | `4` | Per-user work items per rolling hour. Non-positive ⇒ disabled (fail-open). |
-| `REMO_WORK_MAX_MS` | `2700000` (45min) | Reaper ceiling for a wedged work item → `timeout`. |
+| `REMO_WORK_MAX_MS` | `2700000` (45min) | Reaper ceiling for a wedged work item → `timeout`. The clock starts when the item's one-time task is claimed and again when its prompt is sent; an item the kill switch is holding (`queued`, task still enabled) is never timed out, and an item waiting behind the session's other runs is kept for up to 24h. A reply for an already-terminal row pushes and publishes nothing. |
 | `REMO_WORK_REAPER_INTERVAL_MS` | `60000` | Sweep cadence. |
 | `REMO_WORK_REAPER_DISABLED` | unset | `1\|true\|yes\|on` ⇒ sweep is a no-op. |
 | `COOLIFY_TOKEN` / `COOLIFY_URL` | — | HUB-side (never in the agent's env). Needed for the redeploy leg. |
@@ -246,7 +246,8 @@ The daily cost cap and daily token cap are non-bypassable and are not work-speci
 - **Both allowlists default EMPTY; `auto_publish` defaults FALSE.**
 - **Gate list is non-negotiable:** `dailyCostCapGate` + `dailyTokenCapGate` (scanned by
   `hub/test/token-cap-coverage.test.ts`) + `governedAutomationPtyGate` + `workRateGate` +
-  `workRepoAllowlistGate`.
+  `workRepoAllowlistGate`. `sharedTreeGate` (MSESS-08) refuses a session that shares its
+  working tree: `shared_tree` / `shared_tree_check_failed`.
 
 Proofs: `hub/test/ext-work-containment.test.ts` (entry containment + fence + nonce),
 `hub/test/ext-work-gates.test.ts` (repo allowlist, rate), `hub/test/ext-work-publish.test.ts`

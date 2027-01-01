@@ -54,12 +54,18 @@ File: `web/src/components/ChatSurface.tsx`. Owns: input composer, slash menu, at
 
 **Dual data ownership** — the key reuse lever (`:27-34`, `:49-77`):
 
-- **Parent-owned** (`OwnedDataProps`, `:49-57`): caller passes `messages`, `loading`, `activity`, `onSend`, `onPermissionRespond`, `onQuestionRespond`. Surface is purely presentational. Used by `ChatPanel` for `density="full"`.
+- **Parent-owned** (`OwnedDataProps`, `:49-57`): caller passes `messages`, `loading`, `activity`, `onSend`, `onPermissionRespond`, `onQuestionRespond`. Surface makes no message-history request. Used by `ChatPanel` for `density="full"`.
 - **Self-owned** (`SelfOwnedDataProps`, `:63-75`): caller passes the `useWebSocket` tuple — `subscribe`, `send`, `connectionId`, optional `seedMessages`. Surface subscribes itself via `useChatSurface(sessionId)` (`:181-185`). Used by `GridPage` cells + the mobile-expanded variant.
 
-Props union: `export type ChatSurfaceProps = BaseProps & (OwnedDataProps | SelfOwnedDataProps)` (`:77`).
+Props union: `export type ChatSurfaceProps = BaseProps & HostProps & (OwnedDataProps | SelfOwnedDataProps)`.
 
 `BaseProps` (`:36-47`): `sessionId`, `density`, `wsConnected?`, `online?`, `token?`, `className?`, `onActivate?` (focus/click — used by GridPage to mark active cell), `onCancel?` (parent-owned Stop handler).
+
+`HostProps`: optional `host: ChatHost` (`web/src/lib/chat-host.ts`) supplies `listCommands` and `transcribe`. Keep the host object stable (a module constant or `useMemo`); changing it reloads commands. Without it, `hubChatHost(token)` preserves hub URLs and headers. Self-owned history still uses the hub through `useChatSurface`.
+
+Optional host settings, also on `BaseProps`: `emptyState` (node shown instead of "No messages yet."), `suggestions` (buttons on an empty chat; picking one fills the composer and does not send), `composerLabel` (accessible name, default "Message"), `placeholder`, `maxLength` (counts typed characters and blocks Send above the limit; it never cuts text, and attached files are not counted), `sendDisabled` (typing still works), `offlineText`. Self-owned surfaces also take `onHistoryError(error)`; the surface itself shows "Couldn't load messages" with a Retry button.
+
+Accessibility: the message list is `role="log"` named "Conversation" with `aria-live="off"`, because virtualized rows mount while scrolling and streamed text changes many times a second. A visually hidden `role="status"` line announces "Claude is working", "Claude needs your permission", "Claude asked a question" and "Reply finished" instead. Errors use `role="alert"`.
 
 Cancel is unified (`:160-170`): parent-owned routes through `onCancel`; self-owned fires `{ type: 'cancel', session_id }` directly via `send`.
 
@@ -80,7 +86,7 @@ This is **remo-code app chrome**, not part of the portable surface.
 
 ### `MessageBubble` — one persisted message
 
-File: `web/src/components/MessageBubble.tsx`. Renders a single `ChatMessage`. Markdown via **`react-markdown`** with `remark-gfm` (tables/strikethrough/task-lists) and `rehype-sanitize` (XSS-safe) (`:1-3`, `:101-112`). Custom renderers: links open in a new tab with `rel="noopener noreferrer"` (`:105-107`); tables get a horizontal-scroll wrapper (`:108-110`). Prose styling is all CSS-variable driven (code → `--code-bg`, borders → `--border-color`). Strips remo-code-specific message envelopes (`parseScheduledPrefix`, `parseRevanotePrefix`, `:5-6`) — **app-specific, see §8**. Shows timestamp + interrupted status (`:115-117`).
+File: `web/src/components/MessageBubble.tsx`. Renders a single `ChatMessage`. Markdown via **`react-markdown`** with `remark-gfm` (tables/strikethrough/task-lists) and `rehype-sanitize` (XSS-safe) (`:1-3`, `:101-112`). Shared renderers (`web/src/lib/markdown.tsx`, also used for streaming text): links open in a new tab with `rel="noopener noreferrer"`, and **images become links**, because an `<img>` in model output can carry data to any host the moment it renders; tables get a horizontal-scroll wrapper (`:108-110`). Prose styling is all CSS-variable driven (code → `--code-bg`, borders → `--border-color`). Strips remo-code-specific message envelopes (`parseScheduledPrefix`, `parseRevanotePrefix`, `:5-6`) — **app-specific, see §8**. Shows timestamp + interrupted status (`:115-117`).
 
 ### `ActivityFeed` — ephemeral live activity
 
@@ -144,10 +150,11 @@ The per-session data engine for **self-owned** surfaces. Wire-compatible with th
 }
 ```
 
-**Returns:** `{ messages, loading, activity, sendMessage, respondPermission, respondQuestion }`.
+**Returns:** `{ messages, loading, historyError, reloadHistory, activity, sendMessage, respondPermission, respondQuestion }`.
 
 **Responsibilities:**
-- Fetch initial history (`GET …?limit=historyLimit`) unless `seedMessages` given (`:64-91`).
+- Fetch initial history (`GET …?limit=historyLimit`) unless `seedMessages` given, and again after a reconnect. A seeded cell never gains messages older than its seed. The hub currently ignores `limit` and returns the whole history.
+- Merge a fetched history with live messages through `mergeHistory` (`web/src/lib/merge-history.ts`, shared with `useChat`), so a message that arrives during the fetch is kept. A failed fetch leaves the list alone and sets `historyError`.
 - On subscribe: `send({ type:'subscribe', session_ids:[sessionId] })` (`:97`).
 - **`text_delta` RAF-coalescing** (`:99-118`): deltas accumulate in a `createRafBatcher`, flushed **once per animation frame** as a single `setMessages` (grouped by `message_id`, appended to the matching placeholder). Hub-side throttling is **forbidden** — it would break the scheduled-tasks event-ordering contract (`:19-21`).
 - `type:'message'` → upsert by `message.id` (`:124-132`).
@@ -188,12 +195,13 @@ The **remo-code-specific** WS adapter. Provides the `subscribe`/`send`/`connecti
 - Heartbeat (`ping`/`pong`); no auto-reconnect on terminal close codes (e.g. stale JWT → 4001, `:13-15`).
 - `online` reflects `navigator.onLine` for an accurate "Offline" vs "Reconnecting…" banner (`:73-76`).
 
-`subscribe(handler)` registers a handler in a `Set` and returns an unsubscribe (`:81`). **This is the only file an adapting app must replace.**
+`subscribe(handler)` registers a handler in a `Set` and returns an unsubscribe (`:81`). An adapting app supplies its own live transport, `ChatHost`, and parent-owned history.
 
-### Slash-menu command catalog — inline in `ChatSurface.tsx`
+### Slash-menu command catalog — `ChatHost`
 
-Powers the slash menu. `ChatSurface` fetches `GET /api/commands` once per token
-→ `{ commands: SlashItem[] }` into local `slashItems` state (no dedicated
+Powers the slash menu. `ChatSurface` calls `host.listCommands()` once per host
+→ `SlashItem[]` into local `slashItems` state. The default `hubChatHost(token)` fetches
+`GET /api/commands` → `{ commands: SlashItem[] }` (no dedicated
 `useCommands` hook — that hook was removed when the Settings → Prompts tab was
 deleted in milestone v-settings-overhaul). `SlashItem`: `{ kind:'command'|'skill', name, description, source }`. The menu opens for a bare slash token; `applySlash(item)` rewrites the input. The **command catalog endpoint is app-specific**; the menu UI is portable (see §5.6).
 
@@ -201,7 +209,7 @@ deleted in milestone v-settings-overhaul). `SlashItem`: `{ kind:'command'|'skill
 
 ## 4. Transport contract — the reuse seam
 
-**This is the heart of portability.** The surface never knows about WebSockets, cookies, or sessions. It interacts with the host through exactly **two function props** plus a reconnect signal:
+The live-message transport uses **two function props** plus a reconnect signal. Commands and transcription use `ChatHost`; self-owned history still uses the hub:
 
 ```ts
 interface ChatTransport {
@@ -296,16 +304,17 @@ As long as the adapter emits the `ChatEvent` shapes and accepts the `ClientMessa
 3. `MediaRecorder` collects chunks via `ondataavailable`; a `REC_MAX_MS` hard-stop timer caps duration; an elapsed timer drives the UI.
 4. `onstop` → assemble `Blob` (skipped if cancelled) → `transcribeBlob`.
 
-**Transcription** (`transcribeBlob` → `hub/src/api/transcribe.ts`):
+**Transcription** (`transcribeBlob` → `host.transcribe`; the default host posts to `hub/src/api/transcribe.ts`):
 - `POST {hubUrl}/api/transcribe`, `multipart/form-data` field `audio`, `Authorization: Bearer <token>`, `X-CSRF-Token` (cookie echo), `credentials: 'include'`.
-- Hub forwards to OpenAI `https://api.openai.com/v1/audio/transcriptions`, model `OPENAI_TRANSCRIBE_MODEL || 'whisper-1'`. Limits: empty → 400, `> MAX_AUDIO_SIZE` (25 MB) → 413.
+- Hub forwards to OpenAI `https://api.openai.com/v1/audio/transcriptions` with `OPENAI_API_KEY`, model `OPENAI_TRANSCRIBE_MODEL || 'whisper-1'`. Limits: empty → 400, `> MAX_AUDIO_SIZE` (25 MB) → 413.
+- **Another OpenAI-compatible service** (`hub/src/api/transcribe.ts`): set `TRANSCRIBE_BASE_URL` (including its version path; the hub appends `/audio/transcriptions`) and `TRANSCRIBE_API_KEY`; `TRANSCRIBE_MODEL` defaults to `whisper-1` independently of `OPENAI_TRANSCRIBE_MODEL`. The URL must be HTTPS except for HTTP on `localhost`, `127.0.0.1` or `[::1]` (which bypasses proxies), carry no credentials, query or fragment, and redirects are refused. `OPENAI_API_KEY` is never sent there. `TRANSCRIBE_API_KEY` and `TRANSCRIBE_MODEL` are read only with `TRANSCRIBE_BASE_URL` set, so unsetting it alone returns to OpenAI.
 - Response `{ text }` → trimmed → appended to composer input (space-joined), textarea refocused. Empty → "No speech detected".
 
 **UI states:** idle mic icon → red pulsing stop icon while recording (with elapsed) → transcribing spinner → error text (`recError`). Permission denial maps `NotAllowedError` → "Microphone permission denied"; other failures → "Microphone unavailable" / "Network error during transcription".
 
 **Edge cases:** cancel path discards chunks; `cleanupRecording` always clears timers + stops the media stream tracks (also on unmount); slash menu is suppressed while recording.
 
-**Reuse notes:** the client recorder is 100% portable. The **only coupling is the `/api/transcribe` endpoint** — a host app must provide an equivalent (any Whisper-compatible transcription proxy) and the surface keeps the OpenAI key server-side. For a Tauri/desktop app, swap the `fetch` for a local transcription command.
+**Reuse notes:** the recorder calls `host.transcribe(audio, filename)`. Another app supplies a stable `ChatHost` with its own transcription implementation; no hub transcription request is made. The default host uses the hub proxy, which keeps provider keys server-side. Client errors expose neither the configured URL nor key; hub error logs identify the destination host and redact the configured key.
 
 ### 5.3 Streaming activity feed
 
@@ -331,7 +340,7 @@ As long as the adapter emits the `ChatEvent` shapes and accepts the `ClientMessa
 
 **Edge cases:** content is sanitized (XSS-safe) before render; tool input/result are truncated (500 / 1000 chars) in the collapsed/expanded views to bound DOM.
 
-**Reuse notes:** portable. Keep `rehype-sanitize` — these blocks render untrusted agent/tool output.
+**Reuse notes:** portable. Copy `lib/markdown.tsx` too: `rehype-sanitize` alone keeps remote images. Key permission and question blocks by `request_id`. Keep `rehype-sanitize` — these blocks render untrusted agent/tool output.
 
 ### 5.5 Inline permissions
 
@@ -349,13 +358,13 @@ As long as the adapter emits the `ChatEvent` shapes and accepts the `ClientMessa
 
 **Behavior:** typing `/` opens a filtered menu of commands/skills; arrow keys navigate, Tab/Enter applies (inserts `/<name> ` and positions the caret), Escape dismisses.
 
-**Components/hooks:** `ChatSurface.tsx` (`slashItems`/`slashIdx`/`slashOpen`/`slashSuppressedRef`, `applySlash`, the inline `GET /api/commands` fetch, key handling in `handleKeyDown`). No separate `useCommands` hook (removed with the Prompts tab).
+**Components/hooks:** `ChatSurface.tsx` (`slashItems`/`slashIdx`/`slashOpen`/`slashSuppressedRef`, `applySlash`, `host.listCommands()`, key handling in `handleKeyDown`). No separate `useCommands` hook (removed with the Prompts tab).
 
-**Data contract:** the menu opens only for a bare slash token (`/^\/[\w.:-]*$/`). `applySlash(item)` rewrites input to `"/<name> <rest>"` and sets the caret to `name.length + 2`. Items come from `GET /api/commands` (fetched inline in `ChatSurface`). `SlashItem` = `{ kind:'command'|'skill', name, description, source }`.
+**Data contract:** the menu opens only for a bare slash token (`/^\/[\w.:-]*$/`). `applySlash(item)` rewrites input to `"/<name> <rest>"` and sets the caret to `name.length + 2`. Items come from `host.listCommands()` (`hubChatHost` defaults to `GET /api/commands`). `SlashItem` = `{ kind:'command'|'skill', name, description, source }`.
 
 **Edge cases:** menu is suppressed (`slashSuppressedRef`) after applying, after Escape, and while recording; Enter without the menu open submits.
 
-**Reuse notes:** the menu UX is portable; the **command catalog source is app-specific** — replace `GET /api/commands` (or pass a static `SlashItem[]`).
+**Reuse notes:** the menu UX is portable; the **command catalog source is app-specific** — supply a stable `ChatHost` whose `listCommands()` returns `Promise<SlashItem[]>`.
 
 ---
 
@@ -407,6 +416,7 @@ web/src/components/QuestionBlock.tsx
 web/src/hooks/useChatSurface.ts
 web/src/hooks/useActivity.ts                (owns ActivityState + ChatEvent types)
 web/src/lib/raf-batch.ts                    (createRafBatcher)
+web/src/lib/merge-history.ts
 web/src/index.css                           (the token set + .prose + scrollbar rules)
 ```
 
@@ -443,8 +453,8 @@ Promote the core into the shared GitHub Packages libs already designated in `arc
 - **Auth** — the surface takes a `token` prop and remo-code's transport uses opaque-cookie sessions + CSRF echo. Auth is **separable**: a host injects its own token/transport. (Per global rule 16, new apps use Titanium for identity.)
 - **Transport** — `useWebSocket.ts` (`/ws/client`, offline queue, reconnect/backoff, CSRF) is remo-code-specific. Replace per §4. `connectionId`-driven re-subscribe + reconnect backfill must be preserved in any adapter or live deltas are lost after a reconnect.
 - **Session model + supervisor** — `sessionId` maps to a remo-code session backed by a local Claude/Codex CLI via the supervisor. A host substitutes its own session identity; the surface only needs a stable `sessionId` + the event stream.
-- **App-specific endpoints** — `/api/commands` (slash catalog) and `/api/transcribe` (Whisper proxy) must be provided or stubbed.
+- **App-specific endpoints** — the surface reaches the slash catalog and transcription only through its `host` prop (`ChatHost`, `web/src/lib/chat-host.ts`). The default is remo-code's hub (`/api/commands`, `/api/transcribe`); another app passes its own. A parent that passes `messages` gets no history request from the surface.
 - **Message envelopes** — `MessageBubble` parses remo-code-only prefixes (scheduled-task, Revanote). Strip these (`web/src/lib/{scheduled-message,revanote-message}.ts`) when extracting.
-- **History-fetch contract** — `useChatSurface` does a one-shot `GET …?limit=30` and honors `seedMessages` only at mount (Phase-03 cell-history decision). A host's adapter supplies the history fetch shape (`ChatMessage[]`).
+- **History-fetch contract** — `useChatSurface` does a `GET …?limit=30` on mount and after each reconnect, and honors `seedMessages` only at mount (Phase-03 cell-history decision). This fetch remains hub-specific; moving it behind `ChatHost` is a follow-up. Parent-owned mode makes no history request.
 - **No syntax highlighting** — code blocks are styled, not tokenized. Add `rehype-highlight`/Shiki if needed.
 - **Accent hard-coding** — indigo/emerald/amber are inline Tailwind classes in the blocks; not yet tokenized (see §7d).

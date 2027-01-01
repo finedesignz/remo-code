@@ -33,6 +33,7 @@ import {
 import { applyStagePreset } from '../orchestrator/stage-presets.ts';
 import { isKnownCommand } from '../orchestrator/command-set.ts';
 import { getSession } from '../db/dal.ts';
+import { boundedArray } from '../lib/zod-bounded'
 
 export const orchestratorTasks = new Hono();
 
@@ -113,7 +114,7 @@ const PatchRowSchema = z.object({
 });
 
 const ReorderSchema = z.object({
-  ordered_ids: z.array(z.string().min(1)).min(1).max(200),
+  ordered_ids: boundedArray(z.string().min(1), 200, 1),
 });
 
 // ── Task: get / create ───────────────────────────────────────────────────────

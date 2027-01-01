@@ -29,7 +29,7 @@ Design spec: [`.planning/architecture/SESSION-ASK-API-SPEC.md`](../.planning/arc
   it is never silently redirected. The redirect to a stream-json ask-session is an
   explicit *resolution* step that happens BEFORE dispatch.
 - **Every ask rides the shared, non-bypassable gate list**:
-  `thresholdGate → dailyCostCapGate → dailyTokenCapGate → governedAutomationPtyGate → askRateGate`.
+  `automationKillSwitchGate → sharedTreeGate → thresholdGate → dailyCostCapGate → dailyTokenCapGate → governedAutomationPtyGate → askRateGate`.
   `hub/test/token-cap-coverage.test.ts` hard-fails CI if the token cap is ever dropped.
 - **Reads are read-only, on the supervisor host, and byte-capped.** The hub never
   supplies a path — it supplies the session's `project_dir` and the supervisor derives

@@ -116,6 +116,16 @@ maybe('CORCH-01 e2e - fail-closed dispatcher on real Postgres', () => {
     const it = (await h.sql`SELECT attempts FROM corch_work_items WHERE id = ${won[0]!.item.id}`)[0]!
     expect(it.attempts).toBe(1)
   })
+
+  test('STOP-01: a stopped item ends blocked with no attempt used and is not claimed again', async () => {
+    const c = (await storeMod.corchStore.claimNext(h.userId, []))!
+    const r = await storeMod.corchStore.endRunAndRequeue(c.run.id, {
+      endReason: 'stopped_by_owner', consumeAttempt: false, waitReason: 'stopped_by_owner', notBefore: null, block: true,
+    })
+    expect(r).toMatchObject({ changed: true, itemStatus: 'blocked', attempts: c.item.attempts })
+    const next = await storeMod.corchStore.claimNext(h.userId, [])
+    expect(next?.item.id).not.toBe(c.item.id)
+  })
 })
 
 // ── Task 6: criterion 5 on real Postgres ─────────────────────────────────────

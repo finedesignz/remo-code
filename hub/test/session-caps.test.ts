@@ -48,6 +48,22 @@ describe('cap configuration', () => {
 })
 
 describe('decideSessionCaps', () => {
+  test('a CLI the host reports and the unbound run that started it count once', () => {
+    const sessions = [row('a', { connected: true })]
+    const on = (session_id: string | null, supervisor_id: string, reported = false) =>
+      ({ session_id, repo_path: '/repo/app', supervisor_id, reported })
+    expect(collectLiveSessions(sessions, [on(null, 'h1'), on('a', 'h1', true)]).length).toBe(1)
+    // Two unbound runs and one reported CLI: the other run is still pending.
+    expect(collectLiveSessions(sessions, [on(null, 'h1'), on(null, 'h1'), on('a', 'h1', true)]).length).toBe(2)
+    // A reported extra CLI is never the pending primary start.
+    const extra = [row('x', { session_handle: 'h', connected: true })]
+    expect(collectLiveSessions(extra, [on(null, 'h1'), on('x', 'h1', true)]).length).toBe(2)
+    // Another host's unbound run is another CLI.
+    expect(collectLiveSessions(sessions, [on(null, 'h2'), on('a', 'h1', true)]).length).toBe(2)
+    // With a run row of its own, the session's report adds nothing and takes no unbound run.
+    expect(collectLiveSessions(sessions, [on('a', 'h1'), on(null, 'h1'), on('a', 'h1', true)]).length).toBe(2)
+  })
+
   test('refuses the start past the repo cap and says so', () => {
     const sessions = [row('a'), row('b', { session_handle: 'h1' }), row('c', { session_handle: 'h2' })]
     const d = decideSessionCaps({ sessionId: 'c', repoPath: '/repo/app' }, sessions, [run('a'), run('b')], caps)
@@ -134,6 +150,36 @@ describe('collectLiveSessions', () => {
   })
 })
 
+describe('worktrees sharing their repo’s primary session', () => {
+  const sessions = [row('a', { connected: true })]
+  const runs = [run('a'), run('a', '/repo/app-wt1')]
+  const inventory = new Map([1, 2].map((n) => [`/repo/app-wt${n}`, KEY]))
+
+  test('each directory is its own CLI, and restarting one of them is still allowed', () => {
+    expect(collectLiveSessions(sessions, runs, inventory)).toHaveLength(2)
+    expect(decideSessionCaps({ sessionId: null, repoPath: '/repo/app-wt2' }, sessions, runs, caps, inventory))
+      .toEqual({ ok: false, scope: 'repo', running: 2, cap: 2 })
+    expect(decideSessionCaps({ sessionId: null, repoPath: '/repo/app-wt1' }, sessions, runs, caps, inventory).ok).toBe(true)
+    expect(decideSessionCaps({ sessionId: 'a', repoPath: '/repo/app' }, sessions, runs, caps, inventory).ok).toBe(true)
+  })
+
+  test('a session whose only CLI is in a worktree does not make its own directory free', () => {
+    const wt = [run('a', '/repo/app-wt1'), run('b', '/repo/app-wt2')]
+    const two = [row('a'), row('b', { session_handle: 'h' })]
+    expect(decideSessionCaps({ sessionId: 'a', repoPath: '/repo/app' }, two, wt, caps, inventory)).toMatchObject({ ok: false, scope: 'repo' })
+    // A slug names no directory, so it restarts the session's one CLI.
+    expect(decideSessionCaps({ sessionId: 'a', repoPath: 'acme/app' }, two, wt, caps, inventory).ok).toBe(true)
+  })
+
+  test('one path on two hosts is two CLIs, and only the target host\u2019s is replaced', () => {
+    const two = [row('a')]
+    const hosts = [{ ...run('a'), supervisor_id: 'h1' }, { ...run('a'), supervisor_id: 'h2' }]
+    expect(collectLiveSessions(two, hosts)).toHaveLength(2)
+    const on = (supervisorId: string) => decideSessionCaps({ sessionId: 'a', repoPath: '/repo/app', supervisorId }, two, hosts, { perRepo: 1, perUser: 3 })
+    expect(on('h1')).toEqual({ ok: false, scope: 'repo', running: 1, cap: 1 })
+  })
+})
+
 const maybe = HAS_TEST_DB ? describe : describe.skip
 
 maybe('session caps on real Postgres', () => {
@@ -149,9 +195,10 @@ maybe('session caps on real Postgres', () => {
   })
   const addSession = async (over: Record<string, any> = {}): Promise<string> => {
     const s = { project_dir: '/repo/app', repo_key: null, status: 'offline', session_handle: null, ...over }
+    const acknowledged = s.session_handle ? true : null
     const [r] = await sql`
-      INSERT INTO sessions (user_id, name, token_hash, project_dir, repo_key, status, session_handle)
-      VALUES (${userId}, 't', ${randomUUID()}, ${s.project_dir}, ${s.repo_key}, ${s.status}, ${s.session_handle})
+      INSERT INTO sessions (user_id, name, token_hash, project_dir, repo_key, status, session_handle, concurrent_writes_acknowledged)
+      VALUES (${userId}, 't', ${randomUUID()}, ${s.project_dir}, ${s.repo_key}, ${s.status}, ${s.session_handle}, ${acknowledged})
       RETURNING id`
     return r.id
   }
@@ -233,6 +280,27 @@ maybe('session caps on real Postgres', () => {
     expect((await start(1)).ok).toBe(true)
     expect((await start(2)).ok).toBe(true)
     expect(await start(3)).toMatchObject({ ok: false, scope: 'repo', running: 2 })
+  })
+
+  test('CLIs a host reports as running count even with no open run', async () => {
+    const { registerSupervisor, setSupervisorSessionInventory, unregisterSupervisor } = await import('../src/ws/supervisor-registry.ts')
+    const id = await addSession({ project_dir: '/repo/app', repo_key: 'github://acme/app' })
+    registerSupervisor({ ws: { send() {}, close() {}, data: {} } as any, supervisorId: h1, userId, apiKeyId: keyIds[0]!, roots: [], hostname: 'h1' })
+    try {
+      const cli = (project_dir: string) => ({ session_id: id, cli_kind: 'claude' as const, project_dir, started_at: new Date().toISOString(), status: 'running' as const, pid: null, last_activity_at: null })
+      setSupervisorSessionInventory(h1, [cli('/repo/app'), cli('/repo/app-wt1')], new Date().toISOString())
+      expect(await checkSessionCaps(userId, { sessionId: null, repoPath: '/repo/app', additional: true })).toEqual({ ok: false, scope: 'repo', running: 2, cap: 2 })
+      // Ending a run (a refused duplicate start ends one too) says nothing about the
+      // CLI already running there: only the host's report frees its slot.
+      const [ended] = await sql`
+        INSERT INTO session_runs (user_id, session_id, supervisor_id, repo_path)
+        VALUES (${userId}, ${id}, ${h1}, '/repo/app-wt1') RETURNING id`
+      const { endRun } = await import('../src/db/supervisor-dal.ts')
+      await endRun(ended.id, null, 'duplicate_run')
+      expect((await checkSessionCaps(userId, { sessionId: null, repoPath: '/repo/app', additional: true })).ok).toBe(false)
+    } finally {
+      unregisterSupervisor(h1)
+    }
   })
 
   test('a path-only start gets a run bound to the session at that path', async () => {

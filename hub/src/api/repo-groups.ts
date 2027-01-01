@@ -34,6 +34,7 @@ import {
   setCollapseState,
   DuplicateGroupNameError,
 } from '../db/repo-groups-dal.ts'
+import { boundedArray } from '../lib/zod-bounded'
 
 export const repoGroups = new Hono()
 
@@ -53,10 +54,10 @@ const CreateGroupBody = z.object({ name: GroupName })
 const PatchGroupBody = z
   .object({ name: GroupName.optional(), sort_order: z.number().int().min(0).optional() })
   .refine((b) => b.name !== undefined || b.sort_order !== undefined, 'no fields to update')
-const ReorderBody = z.object({ ordered_ids: z.array(z.string().uuid()).max(500) })
+const ReorderBody = z.object({ ordered_ids: boundedArray(z.string().uuid(), 500) })
 const AddMemberBody = z.object({ repo_ident: RepoIdent })
-const ReplaceMembersBody = z.object({ repo_idents: z.array(RepoIdent).max(2000) })
-const CollapseStateBody = z.object({ collapsed_group_ids: z.array(z.string().max(64)).max(2000) })
+const ReplaceMembersBody = z.object({ repo_idents: boundedArray(RepoIdent, 2000) })
+const CollapseStateBody = z.object({ collapsed_group_ids: boundedArray(z.string().max(64), 2000) })
 
 // ── Routes ──────────────────────────────────────────────────────────────────
 

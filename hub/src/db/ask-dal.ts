@@ -22,6 +22,7 @@ export async function verifyApiKeyForExt(keyHash: string): Promise<ExtApiKey | n
     SELECT id, user_id::text AS user_id, scopes
       FROM api_keys
      WHERE key_hash = ${keyHash} AND revoked_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = api_keys.user_id AND u.disabled_at IS NOT NULL)
      LIMIT 1
   `
   const row = rows[0]

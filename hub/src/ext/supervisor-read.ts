@@ -36,6 +36,9 @@ export const EXT_READ_COMMANDS = [
   'corch.worktree_ensure',
   'corch.worktree_remove',
   'corch.pr_lookup',
+  // MSESS-07: issued ONLY by hub/src/sessions/worktree.ts, for a signed-in person.
+  'session.worktree_ensure',
+  'session.worktree_remove',
 ] as const
 export type ExtReadCommand = (typeof EXT_READ_COMMANDS)[number]
 

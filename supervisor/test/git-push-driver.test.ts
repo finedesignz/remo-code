@@ -17,6 +17,13 @@ import { pushLocalRepo, type GitRunner } from '../src/git-push-driver'
 
 function tmp() { return mkdtempSync(join(tmpdir(), 'remo-pushdrv-')) }
 
+// A clean machine (CI) has no git identity, and `git commit` refuses without one.
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t.t',
+  GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t.t',
+}
+
 /** A git runner that runs real git for init/add/commit/remote/branch but stubs
  *  any `push` (so we never hit the network). */
 function realGitExceptPush(pushResult: { code: number; stderr?: string } = { code: 0 }): {
@@ -32,7 +39,7 @@ function realGitExceptPush(pushResult: { code: number; stderr?: string } = { cod
       return { stdout: '', stderr: '', code: 0 }
     }
     // Fall through to a real spawn for the local-only ops.
-    const proc = Bun.spawn(['git', ...args], { cwd, stdout: 'pipe', stderr: 'pipe', windowsHide: true })
+    const proc = Bun.spawn(['git', ...args], { cwd, env: GIT_ENV, stdout: 'pipe', stderr: 'pipe', windowsHide: true })
     const code = await proc.exited
     const stderr = await new Response(proc.stderr).text()
     if (code !== 0) throw new Error(stderr.trim() || `git ${args[0]} exited ${code}`)

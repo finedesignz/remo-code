@@ -24,6 +24,7 @@ const DISABLED_TASK: any = {
 }
 
 const realStDal = await import(`../src/db/scheduled-tasks-dal.ts?bust=${Date.now()}`)
+mock.module('../src/db/accounts-dal', () => ({ isAccountDisabled: async () => false }))
 mock.module('../src/db/scheduled-tasks-dal.ts', () => ({
   ...realStDal,
   getTaskById: async (id: string) => (id === DISABLED_TASK.id ? DISABLED_TASK : null),

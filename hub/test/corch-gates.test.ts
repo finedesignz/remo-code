@@ -50,10 +50,11 @@ const TOKEN = buildCorchRunToken('r1')
 const req = (token = TOKEN) => ({ userId: 'u1', sessionId: 's1', token, prompt: 'p' })
 
 describe('gate list (CORCH-R1.9)', () => {
-  test('buildCorchPipelineDeps gates are the exact 8, in order', () => {
+  test('buildCorchPipelineDeps gates are the exact 9, in order', () => {
     const deps = buildCorchPipelineDeps({ store: fakeStore(), quota: DEFAULT_QUOTA_PROVIDER, pipeline: {} } as any)
     expect(deps.gates.map((g) => g.name)).toEqual([
       automationKillSwitchGate.name,
+      'shared_tree',
       dailyCostCapGate.name,
       dailyTokenCapGate.name,
       'corch_project_budget',

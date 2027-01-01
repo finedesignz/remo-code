@@ -85,6 +85,7 @@ export function createFakeSql() {
     state.statements.push(text)
     if (state.failOn && state.failOn(text)) throw new Error('fake_sql_failure')
 
+    if (text.includes('policy_daily_token_cap')) return [] // GOV-05: no account caps set
     if (text.includes('pg_advisory_xact_lock')) {
       state.lockCalls++
       return []
@@ -217,6 +218,9 @@ export function createFakeSql() {
       state.ledger.push(row)
       return [{ id: row.id }]
     }
+
+    // ── shared-tree gate (MSESS-08): no session shares a directory ──
+    if (text.includes('concurrent_writes_acknowledged')) return []
 
     // ── scheduled task lookup ──
     if (text.includes('FROM scheduled_tasks')) {

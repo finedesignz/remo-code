@@ -157,19 +157,44 @@ function samePath(a: string | null | undefined, b: string | null | undefined): b
   return !!a && !!b && norm(a) === norm(b)
 }
 
+type RepoRef = { ident: string | null; path: string | null; hostname: string | null }
+
+/** Every session of one repo on one machine. */
+function sessionsOfRepo(sessions: CodeSession[], repo: RepoRef): CodeSession[] {
+  const here = sessions.filter((s) => isRepoSession(s)
+    && (!s.hostname || !repo.hostname || s.hostname.toLowerCase() === repo.hostname.toLowerCase()))
+  // A folder whose GitHub repo the hub cannot see is matched by path; its worktrees by that session's repo,
+  // or by the folder they were made from when there is no repo to name.
+  const inFolder = (s: CodeSession) => samePath(s.project_dir, repo.path) || samePath(s.tree_base_dir, repo.path)
+  const repoKeys = new Set([repo.ident, ...here.filter(inFolder).map((s) => s.repo_key)])
+  return here.filter((s) => inFolder(s) || (!!s.repo_key && repoKeys.has(s.repo_key)))
+}
+
+/**
+ * The session another one is created from: the repo's primary that lives in this row's folder, or none.
+ * The hub creates the new session in the base session's folder, so a primary that lives anywhere else
+ * (another clone, listed or not) is never used for this row.
+ */
+export function repoBaseSession(sessions: CodeSession[], repo: RepoRef): CodeSession | null {
+  return sessionsOfRepo(sessions, repo).find((s) => !s.session_handle && samePath(s.project_dir, repo.path)) ?? null
+}
+
+/** Whether a git remote URL points at exactly this GitHub `owner/repo`. */
+export function remoteIsRepo(remote: string | null | undefined, fullName: string): boolean {
+  const path = (remote ?? '').replace(/\/+$/, '').replace(/\.git$/i, '').toLowerCase()
+  const want = fullName.toLowerCase()
+  return path.endsWith(`/${want}`) || path.endsWith(`:${want}`)
+}
+
 /**
  * The sessions to nest under a repo row of the Connections table: every session of that
  * repo on this machine, or none while the repo only has its primary session.
  */
 export function repoRowSessions(
   sessions: CodeSession[],
-  repo: { ident: string | null; path: string | null; hostname: string | null },
+  repo: RepoRef,
 ): CodeSession[] {
-  const here = sessions.filter((s) => isRepoSession(s)
-    && (!s.hostname || !repo.hostname || s.hostname.toLowerCase() === repo.hostname.toLowerCase()))
-  // A folder whose GitHub repo the hub cannot see is matched by path; its worktrees by that session's repo.
-  const repoKeys = new Set([repo.ident, ...here.filter((s) => samePath(s.project_dir, repo.path)).map((s) => s.repo_key)])
-  const own = here.filter((s) => samePath(s.project_dir, repo.path) || (!!s.repo_key && repoKeys.has(s.repo_key)))
+  const own = sessionsOfRepo(sessions, repo)
   return own.some((s) => s.session_handle) ? collapseWorktrees(own).sort(compareSiblings) : []
 }
 
@@ -209,4 +234,24 @@ export function repoSessionList(sessions: CodeSession[]): CodeSession[] {
   if (orchIdx <= 0) return sorted
   const orch = sorted[orchIdx]
   return [orch, ...sorted.filter((_, i) => i !== orchIdx)]
+}
+
+/**
+ * The shared-tree count for each directory on one machine. A row in Connections stands for the
+ * directory's primary session, so that session's count wins; without one, the highest is used.
+ */
+export function treeSharersByPath(
+  sessions: Pick<CodeSession, 'project_dir' | 'hostname' | 'session_handle' | 'shares_tree_with'>[],
+  hostname: string | undefined,
+): Map<string, number> {
+  const primary = new Map<string, number>()
+  const highest = new Map<string, number>()
+  for (const s of sessions) {
+    if (!s.project_dir) continue
+    if (hostname && s.hostname && s.hostname.toLowerCase() !== hostname.toLowerCase()) continue
+    const count = s.shares_tree_with ?? 0
+    if (!s.session_handle) primary.set(s.project_dir, Math.max(count, primary.get(s.project_dir) ?? 0))
+    highest.set(s.project_dir, Math.max(count, highest.get(s.project_dir) ?? 0))
+  }
+  return new Map([...highest, ...primary])
 }
