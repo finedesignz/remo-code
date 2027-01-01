@@ -36,7 +36,7 @@ import { governedAutomationPtyGate } from '../dispatch/governed-pty.ts'
 import { automationKillSwitchGate } from '../dispatch/automation-controls.ts'
 import { sharedTreeGate } from '../sessions/shared-tree.ts'
 import { EXT_ACTOR } from '../auth/ext-api-key-middleware.ts'
-import { finalizeAsk, markAskDispatched } from '../db/ask-dal.ts'
+import { finalizeAsk, getAsk, markAskDispatched } from '../db/ask-dal.ts'
 import { parseAskOutput } from './result-schema.ts'
 import { askNonce } from './prompt.ts'
 
@@ -184,10 +184,18 @@ export async function dispatchAsk(input: {
     send: async (req) => {
       const channel = getChannel(req.sessionId)
       if (!channel) throw new Error('session_offline')
+      // An ask the reaper timed out while it waited for the session is never sent: nothing would
+      // close it again, so its turn would hold the session's slot.
+      const assertOpen = async () => {
+        const row = await getAsk(askId, userId)
+        if (row && row.status !== 'queued' && row.status !== 'dispatched') throw new Error(`ask already ${row.status}`)
+      }
+      await assertOpen()
       const msg = await insertMessage(req.sessionId, 'user', req.prompt)
       broadcastToSubscribers(req.sessionId, {
         type: 'message', session_id: req.sessionId, message: msg,
       })
+      await assertOpen()
       channel.ws.send(
         JSON.stringify({ type: 'user_message', id: msg.id, content: req.prompt, ts: msg.created_at }),
       )

@@ -343,4 +343,71 @@ maybeDescribe('stop runs in progress e2e', () => {
     expect(pipeline.isTokenLive(h.sessionId, 't1')).toBe(false)
     expect(finalized).toEqual([])
   })
+
+  /** A run that started, and stored its prompt, five minutes ago: a timeout never follows at once. */
+  async function oldRun(token: string) {
+    setSystemTime(new Date(Date.now() - 5 * 60_000))
+    try {
+      await run(token)
+    } finally {
+      setSystemTime()
+    }
+    await h.sql`UPDATE messages SET created_at = created_at - interval '5 minutes' WHERE session_id = ${h.sessionId}`
+  }
+
+  test('a timed-out turn with no reply does not read as a person using the session', async () => {
+    await oldRun('t1')
+    await stop.endTimedOutRun('t1', 'work_timeout', fake)
+    pipeline.onStoppedTurnIdle(h.sessionId, 10)
+    await new Promise((r) => setTimeout(r, 50))
+    await run('t2')
+    await stop.endTimedOutRun('t2', 'work_timeout', fake)
+    expect(cancels).toEqual([h.sessionId, h.sessionId])
+    const rows = await h.sql`SELECT 1 FROM automation_stopped_runs WHERE session_id = ${h.sessionId}`
+    expect(rows).toHaveLength(0) // not an owner stop
+  })
+
+  test('a person who writes after a timeout is still left alone', async () => {
+    await oldRun('t1')
+    await stop.endTimedOutRun('t1', 'work_timeout', fake)
+    pipeline.onStoppedTurnIdle(h.sessionId, 10)
+    await new Promise((r) => setTimeout(r, 50))
+    await run('t2')
+    await insertMessage(h.sessionId, 'user', 'my own message')
+    await stop.endTimedOutRun('t2', 'work_timeout', fake)
+    expect(cancels).toEqual([h.sessionId])
+  })
+
+  test('a timed-out ask is interrupted by the reaper, and a closed ask is never sent', async () => {
+    const registry = await import('../../src/ws/registry.ts')
+    const { insertAsk, finalizeAsk } = await import('../../src/db/ask-dal.ts')
+    const { dispatchAsk } = await import('../../src/ask/dispatch.ts')
+    const { reapStaleAsks } = await import('../../src/ask/reaper.ts')
+    const frames: any[] = []
+    registry.registerChannel(h.sessionId, h.userId, {
+      readyState: 1,
+      send: (raw: string) => (frames.push(JSON.parse(raw)), raw.length),
+    } as any)
+    const ask = async () => {
+      const row = await insertAsk({
+        userId: h.userId, sessionId: h.sessionId, targetSessionId: null, apiKeyId: null, question: 'q',
+      })
+      return { askId: row.id, userId: h.userId, apiKeyId: null, askSessionId: h.sessionId, prompt: 'p' }
+    }
+    try {
+      expect(await dispatchAsk(await ask())).toEqual({ kind: 'dispatched' })
+      await reapStaleAsks(Date.now() + 24 * 60 * 60 * 1000)
+      expect(frames.map((f) => f.type)).toEqual(['user_message', 'cancel'])
+
+      pipeline._reset()
+      frames.length = 0
+      const closed = await ask()
+      await finalizeAsk(closed.askId, 'timeout', { reason: 'ask_timeout' })
+      expect((await dispatchAsk(closed)).kind).toBe('failed')
+      expect(frames).toEqual([])
+      expect(pipeline.isTokenLive(h.sessionId, closed.askId)).toBe(false)
+    } finally {
+      registry.unregisterChannel(h.sessionId)
+    }
+  })
 })

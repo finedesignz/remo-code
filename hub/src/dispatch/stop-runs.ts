@@ -41,6 +41,8 @@ const QUIET_IDLE_MS = 10 * 60_000
 const idleSince = new Map<string, number>()
 /** When each session was last seen idle and quiet: every turn sent before then is over. */
 const quietAt = new Map<string, number>()
+/** When the hub last ended a timed-out turn: prompts up to then are settled, like an owner stop's. */
+const timedOutAt = new Map<string, number>()
 
 /** Every status frame of a session (ws/agent.ts). In memory: after a restart nothing is known. */
 export function noteSessionStatus(sessionId: string, state: string): void {
@@ -55,6 +57,7 @@ export function noteSessionStatus(sessionId: string, state: string): void {
 export function _resetQuietSessions(): void {
   idleSince.clear()
   quietAt.clear()
+  timedOutAt.clear()
 }
 
 export type LeftReason = 'in_use' | 'terminal' | 'offline'
@@ -100,11 +103,15 @@ export async function sessionInUse(run: ArmedRun, now: number = Date.now()): Pro
   const age = (now - run.startedAt) / 1000 + CLOCK_SLACK_S
   const quiet = quietAt.get(run.sessionId)
   const quietAge = quiet === undefined ? null : (now - quiet) / 1000
-  // Messages up to the last stop are settled: the stopped prompt never gets a finished reply.
+  const timedOut = timedOutAt.get(run.sessionId)
+  const timedOutAge = timedOut === undefined ? null : (now - timedOut) / 1000
+  // Messages up to the last stop or timeout are settled: that prompt never gets a finished reply.
   const rows = await sql<{ role: string; status: string; during: boolean; recent: boolean; latest: boolean | null; since_quiet: boolean | null }[]>`
     WITH start AS (SELECT now() - make_interval(secs => ${age}) AS at),
     stopped AS (
-      SELECT COALESCE(MAX(stopped_at), '-infinity'::timestamptz) AS at
+      -- GREATEST skips a null, so no timeout leaves the owner stop alone to decide.
+      SELECT COALESCE(GREATEST(MAX(stopped_at), now() - make_interval(secs => ${timedOutAge}::float8)),
+                      '-infinity'::timestamptz) AS at
         FROM automation_stopped_runs WHERE session_id = ${run.sessionId}
     ),
     latest_reply AS (
@@ -254,7 +261,8 @@ export async function stopRunningRuns(
  *
  * When nobody else is using the session, interrupt the turn first: the slot then frees when the turn
  * ends, so the next run is never handed this one's late reply. Otherwise just free the slot, as the
- * other reapers do. Not an owner stop, so no receipt is written.
+ * other reapers do. Not an owner stop, so no receipt is written; `timedOutAt` settles the prompt in
+ * memory so that it does not read as a person's unanswered message.
  */
 export async function endTimedOutRun(
   token: string,
@@ -264,7 +272,10 @@ export async function endTimedOutRun(
   const run = armedRunByToken(token)
   if (!run) return
   const deps = { ...prodDeps, ...overrides }
-  if ((await whyLeft(run, deps)) === null) {
+  const why = await whyLeft(run, deps)
+  // Only when nobody else is using the session (`in_use` is checked before `offline`).
+  if (why === null || why === 'offline') timedOutAt.set(run.sessionId, Date.now())
+  if (why === null) {
     const outcome = await stopArmedRun(run, reason, () => deps.cancel(run.sessionId))
     if (outcome !== 'send_failed') return
   }
